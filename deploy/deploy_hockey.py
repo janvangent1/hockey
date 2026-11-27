@@ -156,7 +156,7 @@ def find_npm(node):
     return [npm] if npm else None
 
 
-def run_local(args, log, cwd):
+def run_local(args, log, cwd, env=None):
     log("$ " + " ".join(args))
     flags = subprocess.CREATE_NO_WINDOW if os.name == "nt" else 0
     proc = subprocess.Popen(
@@ -167,6 +167,7 @@ def run_local(args, log, cwd):
         text=True,
         encoding="utf-8",
         errors="replace",
+        env=env,
         creationflags=flags,
     )
     assert proc.stdout is not None
@@ -186,11 +187,16 @@ def build_site(log):
     npm = find_npm(node)
     if not npm:
         raise RuntimeError("npm was not found next to Node.js.")
+    # npm runs tsc and vite by name. Those commands call "node", so the Node
+    # folder has to be on PATH even when this window was started without it.
+    env = os.environ.copy()
+    node_dir = str(Path(node).parent)
+    env["PATH"] = node_dir + os.pathsep + env.get("PATH", "")
     if not (PROJECT_ROOT / "node_modules" / "vite").exists():
         log("Installing npm dependencies...")
-        run_local([*npm, "install"], log, PROJECT_ROOT)
+        run_local([*npm, "install"], log, PROJECT_ROOT, env)
     log("Building the production site...")
-    run_local([*npm, "run", "build"], log, PROJECT_ROOT)
+    run_local([*npm, "run", "build"], log, PROJECT_ROOT, env)
     if not (DIST / "index.html").is_file():
         raise RuntimeError("The build finished without dist/index.html.")
 
