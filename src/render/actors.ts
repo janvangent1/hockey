@@ -1,0 +1,1019 @@
+import * as THREE from 'three'
+import type { Match, SimEvent } from '../sim/match'
+import { stickPoint } from '../sim/player'
+import type { Player } from '../sim/types'
+import type { OpponentTeam } from '../sim/teams'
+
+/*
+ * Player rendering.
+ *
+ * Each player is a small procedural skeleton in the player's local frame:
+ * +X is the facing direction, +Y up, +Z the player's right.
+ * Every frame a stick "pose" is chosen (ready, dribble, backswing, follow-through,
+ * lunge, ...) and blended; the stick is placed from the pose, then both arms reach the
+ * stick with two-bone IK and both legs reach their (gait-driven) foot targets the same way.
+ */
+
+const SKIN = [0xf0c7a4, 0xd9a47a, 0xc68642, 0x8d5524, 0xf3d3b8]
+const HAIR = [0x2b211c, 0x5a3a22, 0x1a1a1a, 0xb08850, 0x3b2a20, 0x7a4a2a]
+
+interface Kit {
+  shirt: number
+  /** Second shirt colour for vertical stripes (Gantoise: light blue and white). */
+  stripe?: number
+  trim: number
+  shorts: number
+  socks: number
+  number: string
+  stick: number
+}
+
+const KITS = {
+  north: { shirt: 0x6cc0f0, stripe: 0xffffff, trim: 0xffffff, shorts: 0xffffff, socks: 0xffffff, number: '#14325a', stick: 0x14325a },
+  gkNorth: { shirt: 0x7b3fe4, trim: 0xffffff, shorts: 0x2a2a2a, socks: 0xd23b4a, number: '#ffffff', stick: 0x222222 },
+} satisfies Record<string, Kit>
+
+function kitOf(p: Player, opp: OpponentTeam): Kit {
+  if (p.team === 0) return p.role === 'GK' ? KITS.gkNorth : KITS.north
+  if (p.role === 'GK') return { shirt: opp.gk, trim: 0xffffff, shorts: 0x2a2a2a, socks: opp.gk, number: '#ffffff', stick: 0x222222 }
+  return { shirt: opp.shirt, trim: opp.trim, shorts: opp.shorts, socks: opp.socks, number: opp.number, stick: opp.shirt }
+}
+
+const matCache = new Map<string, THREE.MeshStandardMaterial>()
+function mat(color: number, roughness = 0.7, metalness = 0): THREE.MeshStandardMaterial {
+  const key = `${color}-${roughness}-${metalness}`
+  let m = matCache.get(key)
+  if (!m) {
+    m = new THREE.MeshStandardMaterial({ color, roughness, metalness })
+    matCache.set(key, m)
+  }
+  return m
+}
+
+// Unit limb: height 1 from y=0 to y=1, radius 1 at the base tapering to 0.82.
+const LIMB = new THREE.CylinderGeometry(0.82, 1, 1, 16, 1)
+LIMB.translate(0, 0.5, 0)
+const BOXLIMB = new THREE.BoxGeometry(2, 1, 2)
+BOXLIMB.translate(0, 0.5, 0)
+const JOINT = new THREE.SphereGeometry(1, 16, 12)
+const UP = new THREE.Vector3(0, 1, 0)
+
+function part(geo: THREE.BufferGeometry, m: THREE.Material, shadow = true): THREE.Mesh {
+  const x = new THREE.Mesh(geo, m)
+  x.castShadow = shadow
+  return x
+}
+
+const _d = new THREE.Vector3()
+/** Stretch a unit limb mesh from a to b. */
+function seg(mesh: THREE.Mesh, a: THREE.Vector3, b: THREE.Vector3, r: number, rz = r): void {
+  _d.subVectors(b, a)
+  const len = _d.length() || 1e-4
+  mesh.position.copy(a)
+  mesh.quaternion.setFromUnitVectors(UP, _d.divideScalar(len))
+  mesh.scale.set(r, len, rz)
+}
+
+const _dir = new THREE.Vector3()
+const _perp = new THREE.Vector3()
+/** Two-bone IK: writes the middle joint into `mid` and the reachable end into `end`. */
+function ik(a: THREE.Vector3, target: THREE.Vector3, l1: number, l2: number, pole: THREE.Vector3, mid: THREE.Vector3, end: THREE.Vector3): void {
+  _dir.subVectors(target, a)
+  let dist = _dir.length()
+  if (dist < 1e-5) _dir.set(0, -1, 0)
+  else _dir.divideScalar(dist)
+  dist = Math.min(Math.max(dist, Math.abs(l1 - l2) + 0.02), l1 + l2 - 0.002)
+  const cosA = (l1 * l1 + dist * dist - l2 * l2) / (2 * l1 * dist)
+  const sinA = Math.sqrt(Math.max(0, 1 - cosA * cosA))
+  _perp.copy(pole).addScaledVector(_dir, -pole.dot(_dir))
+  if (_perp.lengthSq() < 1e-6) _perp.set(1, 0, 0)
+  _perp.normalize()
+  mid.copy(a).addScaledVector(_dir, l1 * cosA).addScaledVector(_perp, l1 * sinA)
+  end.copy(a).addScaledVector(_dir, dist)
+}
+
+/* ---------------------------------------------------------------- poses */
+
+interface Pose {
+  /** Stick heel (bottom of the shaft) in local space. */
+  hx: number
+  hy: number
+  hz: number
+  /** Where the top of the stick should point toward. */
+  gx: number
+  gy: number
+  gz: number
+  /** Twist of the stick round its shaft (blade face). */
+  roll: number
+  /** Forward bend of the upper body (radians). */
+  lean: number
+  /** Upper body twist; negative turns the chest to the right. */
+  yaw: number
+  /** Sideways tilt. */
+  tilt: number
+  /** How much the hips drop (knee bend). */
+  crouch: number
+  /** Hips pushed forward, as in a lunge or step into a pass. */
+  shift: number
+  /** Right hand position down the shaft, 0 = top. */
+  rightT: number
+  /** 1 = stick in right hand only, left arm free. */
+  oneHand: number
+}
+
+function pose(p: Partial<Pose>): Pose {
+  return { hx: 0.68, hy: 0.05, hz: 0.22, gx: 0.28, gy: 0.95, gz: 0.2, roll: 0, lean: 0.38, yaw: 0, tilt: 0, crouch: 0.1, shift: 0, rightT: 0.32, oneHand: 0, ...p }
+}
+
+const KEYS: (keyof Pose)[] = ['hx', 'hy', 'hz', 'gx', 'gy', 'gz', 'roll', 'lean', 'yaw', 'tilt', 'crouch', 'shift', 'rightT', 'oneHand']
+
+function mix(a: Pose, b: Pose, u: number, out: Pose): Pose {
+  for (const k of KEYS) out[k] = a[k] + (b[k] - a[k]) * u
+  return out
+}
+
+function copyPose(a: Pose): Pose {
+  return { ...a }
+}
+
+const READY = pose({})
+const RUN = pose({ hx: 0.55, hy: 0.25, hz: 0.42, gx: 0.05, gy: 0.95, gz: 0.32, lean: 0.3, crouch: 0.04, rightT: 0.02, oneHand: 1, roll: 0.3 })
+const GK_READY = pose({ hx: 0.62, hy: 0.05, hz: 0.42, gx: 0.3, gy: 0.75, gz: 0.4, lean: 0.5, crouch: 0.26, rightT: 0.1, oneHand: 1 })
+const ADDRESS = pose({ hx: 0.62, hy: 0.05, hz: 0.22, gx: 0.32, gy: 0.85, gz: 0.32, lean: 0.52, crouch: 0.16, rightT: 0.1, yaw: -0.1 })
+const BACK_TOP = pose({ hx: -0.45, hy: 1.6, hz: 0.62, gx: 0.06, gy: 1.12, gz: 0.4, lean: 0.42, yaw: -0.7, crouch: 0.2, rightT: 0.08, roll: 0.2 })
+const IMPACT = pose({ hx: 0.74, hy: 0.04, hz: 0.1, gx: 0.55, gy: 0.82, gz: 0.18, lean: 0.58, yaw: 0.05, crouch: 0.22, rightT: 0.08, shift: 0.12 })
+const FOLLOW = pose({ hx: 1.45, hy: 1.25, hz: -0.5, gx: 0.6, gy: 1.25, gz: -0.08, lean: 0.32, yaw: 0.65, crouch: 0.1, rightT: 0.08, shift: 0.18, roll: -0.3 })
+const PUSH_OUT = pose({ hx: 1.3, hy: 0.12, hz: 0.0, gx: 0.8, gy: 0.9, gz: 0.08, lean: 0.68, crouch: 0.26, rightT: 0.4, shift: 0.3, yaw: 0.2 })
+const LUNGE = pose({ hx: 1.65, hy: 0.04, hz: -0.25, gx: 0.9, gy: 0.55, gz: -0.05, roll: 1.4, lean: 0.85, crouch: 0.3, shift: 0.42, rightT: 0.36, yaw: 0.3 })
+const STUMBLE = pose({ hx: 0.35, hy: 0.7, hz: 0.45, gx: -0.05, gy: 1.15, gz: 0.3, lean: 0.02, crouch: 0.04, shift: -0.22, yaw: -0.35, tilt: 0.16 })
+const TRAP = pose({ hx: 0.8, hy: 0.03, hz: 0.04, gx: 0.42, gy: 0.78, gz: 0.1, roll: 0.7, lean: 0.58, crouch: 0.22, rightT: 0.36, shift: 0.08 })
+const SAVE = pose({ hx: 0.7, hy: 0.04, hz: 0.6, gx: 0.3, gy: 0.7, gz: 0.5, lean: 0.55, crouch: 0.34, shift: 0.12, rightT: 0.1, oneHand: 1 })
+
+interface Action {
+  kind: SimEvent['kind'] | 'robbed'
+  t: number
+  /** Keyframes: time and pose; a null pose means "the player's normal pose now". */
+  keys: { at: number; pose: Pose | null }[]
+  side: number
+  power: number
+}
+
+function smooth(u: number): number {
+  return u * u * (3 - 2 * u)
+}
+
+/* ---------------------------------------------------------------- textures */
+
+const stripeCache = new Map<string, THREE.MeshStandardMaterial>()
+/** Shirt material with vertical stripes running round the body. */
+function stripedShirt(a: number, b: number): THREE.MeshStandardMaterial {
+  const key = `${a}-${b}`
+  let m = stripeCache.get(key)
+  if (m) return m
+  const c = document.createElement('canvas')
+  c.width = 256
+  c.height = 16
+  const g = c.getContext('2d')
+  if (!g) throw new Error('canvas')
+  const stripes = 14
+  for (let i = 0; i < stripes; i++) {
+    g.fillStyle = `#${(i % 2 === 0 ? a : b).toString(16).padStart(6, '0')}`
+    g.fillRect((i * 256) / stripes, 0, 256 / stripes + 1, 16)
+  }
+  const tex = new THREE.CanvasTexture(c)
+  tex.colorSpace = THREE.SRGBColorSpace
+  tex.anisotropy = 4
+  m = new THREE.MeshStandardMaterial({ map: tex, roughness: 0.65 })
+  stripeCache.set(key, m)
+  return m
+}
+
+function numberTexture(n: number, color: string): THREE.CanvasTexture {
+  const c = document.createElement('canvas')
+  c.width = 128
+  c.height = 128
+  const g = c.getContext('2d')
+  if (!g) throw new Error('canvas')
+  g.font = '800 96px "Bahnschrift", "Arial Narrow", "Segoe UI", sans-serif'
+  g.textAlign = 'center'
+  g.textBaseline = 'middle'
+  g.lineWidth = 8
+  g.strokeStyle = color === '#ffffff' ? 'rgba(0,0,0,0.35)' : 'rgba(255,255,255,0.9)'
+  g.lineWidth = 12
+  g.strokeText(String(n), 64, 70)
+  g.fillStyle = color
+  g.fillText(String(n), 64, 70)
+  const tex = new THREE.CanvasTexture(c)
+  tex.colorSpace = THREE.SRGBColorSpace
+  return tex
+}
+
+function blobTexture(): THREE.CanvasTexture {
+  const c = document.createElement('canvas')
+  c.width = 64
+  c.height = 64
+  const g = c.getContext('2d')
+  if (!g) throw new Error('canvas')
+  const grad = g.createRadialGradient(32, 32, 0, 32, 32, 32)
+  grad.addColorStop(0, 'rgba(0,0,0,0.45)')
+  grad.addColorStop(1, 'rgba(0,0,0,0)')
+  g.fillStyle = grad
+  g.fillRect(0, 0, 64, 64)
+  return new THREE.CanvasTexture(c)
+}
+
+/* ---------------------------------------------------------------- rig */
+
+const STICK_LEN = 0.95
+const THIGH = 0.46
+const SHIN = 0.46
+const UPPER_ARM = 0.3
+const FOREARM = 0.29
+const HIP_H = 0.93
+
+/** A solid of revolution from (radius, height) pairs, bottom to top, closed at both ends. */
+function lathe(profile: [number, number][], scale = 1): THREE.LatheGeometry {
+  const pts = profile.map(([r, y]) => new THREE.Vector2(Math.max(0.001, r * scale), y))
+  return new THREE.LatheGeometry(pts, 20)
+}
+
+// Body shapes (radius, height). Scaled flatter front-to-back and wider side-to-side when used.
+const TORSO_PROFILE: [number, number][] = [
+  [0, 0], [0.13, 0], [0.134, 0.08], [0.143, 0.18], [0.156, 0.3], [0.162, 0.4], [0.155, 0.47],
+  [0.13, 0.53], [0.085, 0.57], [0.055, 0.59], [0, 0.59],
+]
+const SHORTS_PROFILE: [number, number][] = [
+  [0, -0.1], [0.148, -0.1], [0.157, -0.04], [0.155, 0.03], [0.142, 0.08], [0.128, 0.1], [0, 0.1],
+]
+
+interface Limb {
+  upper: THREE.Mesh
+  lower: THREE.Mesh
+  /** Bare knee between thigh and sock (outfield players). */
+  knee?: THREE.Mesh
+  joint: THREE.Mesh
+  end: THREE.Mesh
+  sleeve?: THREE.Mesh
+}
+
+class Rig {
+  readonly root = new THREE.Group()
+  readonly spine = new THREE.Group()
+  readonly head = new THREE.Group()
+  readonly stick = new THREE.Group()
+  readonly shorts: THREE.Mesh
+  readonly arms: Limb[] = []
+  readonly legs: Limb[] = []
+  readonly shortLegs: THREE.Mesh[] = []
+  readonly aim: THREE.Mesh
+  readonly gk: boolean
+  readonly team: number
+
+  pose: Pose
+  action: Action | null = null
+  gait = Math.random() * 6
+  /** Velocity measured from how far the player actually moved (smoothed). */
+  private mvx = 0
+  private mvz = 0
+  private lastX = NaN
+  private lastZ = NaN
+  dribble = Math.random() * 6
+  oneHand = 0
+  // Scratch vectors.
+  private P = new THREE.Vector3()
+  private G = new THREE.Vector3()
+  private H = new THREE.Vector3()
+  private S = new THREE.Vector3()
+  private mid = new THREE.Vector3()
+  private end = new THREE.Vector3()
+  private tgt = new THREE.Vector3()
+  private hip = new THREE.Vector3()
+  private q = new THREE.Quaternion()
+  private qr = new THREE.Quaternion()
+
+  constructor(p: Player, opp: OpponentTeam) {
+    const kit = kitOf(p, opp)
+    this.gk = p.role === 'GK'
+    this.team = p.team
+    const gk = this.gk
+    const skin = mat(SKIN[p.skin])
+    this.pose = copyPose(gk ? GK_READY : READY)
+
+    // Legs: thigh (skin), knee, shin (sock / goalkeeper pad), shoe.
+    for (let i = 0; i < 2; i++) {
+      const upper = part(LIMB, skin)
+      const lower = part(gk ? BOXLIMB : LIMB, gk ? mat(0xf4f4f4, 0.55) : mat(kit.socks))
+      const joint = part(JOINT, gk ? mat(0xf4f4f4, 0.55) : skin, false)
+      const knee = gk ? undefined : part(LIMB, skin)
+      if (knee) this.root.add(knee)
+      const shoeGeo = gk ? new THREE.BoxGeometry(0.36, 0.14, 0.2) : new THREE.CapsuleGeometry(0.045, 0.15, 4, 8)
+      if (!gk) shoeGeo.rotateZ(Math.PI / 2)
+      const end = part(shoeGeo, gk ? mat(kit.shirt, 0.5) : mat(p.team === 0 ? 0xf2f2f2 : 0x1d1d1d, 0.45))
+      const shortLeg = part(LIMB, mat(kit.shorts))
+      this.root.add(upper, lower, joint, end, shortLeg)
+      this.legs.push({ upper, lower, joint, end, knee })
+      this.shortLegs.push(shortLeg)
+    }
+
+    // Hips / shorts.
+    this.shorts = part(lathe(SHORTS_PROFILE, gk ? 1.15 : 1), mat(kit.shorts))
+    this.shorts.scale.set(0.78, 1, 1.18)
+    this.root.add(this.shorts)
+
+    // Upper body hangs off the spine group (origin at the hips).
+    const bulk = gk ? 1.28 : 1
+    const shirtMat = kit.stripe !== undefined ? stripedShirt(kit.shirt, kit.stripe) : mat(kit.shirt, 0.65)
+    // Shaped upper body: narrow waist, broader chest, rounded shoulders.
+    const torso = part(lathe(TORSO_PROFILE, bulk), shirtMat)
+    torso.scale.set(0.72, 1, 1.22)
+    this.spine.add(torso)
+    for (const side of [-1, 1]) {
+      if (kit.stripe === undefined) {
+        // Trim stripe down each side of a plain shirt.
+        const stripe = part(new THREE.BoxGeometry(0.045, 0.36, 0.012), mat(kit.trim), false)
+        stripe.position.set(0, 0.27, side * 0.193 * bulk)
+        this.spine.add(stripe)
+      }
+      const shoulder = part(new THREE.SphereGeometry(0.066 * bulk, 12, 10), mat(kit.shirt, 0.65), false)
+      shoulder.position.set(0.0, 0.485, side * 0.185 * bulk)
+      this.spine.add(shoulder)
+    }
+    const collar = part(new THREE.TorusGeometry(0.056, 0.016, 6, 16), mat(kit.trim), false)
+    collar.rotation.x = Math.PI / 2
+    collar.position.y = 0.572
+    this.spine.add(collar)
+    // Number on the back, small badge on the chest.
+    const num = new THREE.Mesh(
+      new THREE.PlaneGeometry(0.22, 0.22),
+      new THREE.MeshStandardMaterial({ map: numberTexture(p.number, kit.number), transparent: true, roughness: 0.7 }),
+    )
+    num.position.set(-0.121 * bulk, 0.34, 0)
+    num.rotation.y = -Math.PI / 2
+    this.spine.add(num)
+    const badge = part(new THREE.CircleGeometry(0.035, 12), mat(kit.trim), false)
+    badge.position.set(0.116 * bulk, 0.43, -0.07)
+    badge.rotation.y = Math.PI / 2
+    this.spine.add(badge)
+
+    // Head: neck, face, hair (style varies by shirt number), keeper helmet.
+    const neck = part(new THREE.CylinderGeometry(0.048, 0.056, 0.12, 10), skin, false)
+    neck.position.y = 0.6
+    this.spine.add(neck)
+    this.head.position.y = 0.66
+    const face = part(new THREE.SphereGeometry(0.115, 16, 12), skin)
+    face.position.y = 0.1
+    face.scale.set(1, 1.12, 0.94)
+    this.head.add(face)
+    const nose = part(new THREE.SphereGeometry(0.02, 8, 6), skin, false)
+    nose.position.set(0.112, 0.09, 0)
+    nose.scale.set(1, 1.2, 0.9)
+    this.head.add(nose)
+    // Face: eyes, eyebrows, mouth, ears.
+    const white = mat(0xffffff, 0.4)
+    const dark = mat(0x1a1410, 0.4)
+    const brow = mat(HAIR[(p.number + p.team * 3) % HAIR.length], 0.9)
+    for (const side of [-1, 1]) {
+      const eye = part(new THREE.SphereGeometry(0.02, 10, 8), white, false)
+      eye.position.set(0.094, 0.118, side * 0.042)
+      eye.scale.set(0.6, 1, 1)
+      this.head.add(eye)
+      const pupil = part(new THREE.SphereGeometry(0.011, 8, 6), dark, false)
+      pupil.position.set(0.105, 0.118, side * 0.042)
+      this.head.add(pupil)
+      const eyebrow = part(new THREE.BoxGeometry(0.012, 0.011, 0.036), brow, false)
+      eyebrow.position.set(0.104, 0.148, side * 0.043)
+      eyebrow.rotation.x = side * 0.12
+      this.head.add(eyebrow)
+      const ear = part(new THREE.SphereGeometry(0.026, 8, 6), skin, false)
+      ear.position.set(-0.005, 0.1, side * 0.108)
+      ear.scale.set(0.8, 1.15, 0.45)
+      this.head.add(ear)
+    }
+    const mouth = part(new THREE.BoxGeometry(0.008, 0.009, 0.04), mat(0x8a3b35, 0.6), false)
+    mouth.position.set(0.106, 0.052, 0)
+    this.head.add(mouth)
+    if (gk) {
+      const helmet = part(new THREE.SphereGeometry(0.15, 16, 12, 0, Math.PI * 2, 0, Math.PI * 0.62), mat(kit.shirt, 0.3))
+      helmet.position.y = 0.12
+      this.head.add(helmet)
+      const cage = part(new THREE.SphereGeometry(0.15, 10, 8, -Math.PI / 2.6, Math.PI / 1.3, Math.PI * 0.35, Math.PI * 0.42), new THREE.MeshStandardMaterial({ color: 0xe8e8e8, wireframe: true }), false)
+      cage.position.set(0.015, 0.1, 0)
+      cage.rotation.y = Math.PI / 2
+      this.head.add(cage)
+    } else {
+      const hairMat = mat(HAIR[(p.number + p.team * 3) % HAIR.length], 0.9)
+      const cap = part(new THREE.SphereGeometry(0.122, 14, 10, 0, Math.PI * 2, 0, Math.PI * 0.52), hairMat, false)
+      cap.position.set(-0.012, 0.115, 0)
+      this.head.add(cap)
+      const style = (p.number * 7 + p.team) % 4
+      if (style === 1) {
+        const back = part(new THREE.SphereGeometry(0.1, 10, 8), hairMat, false)
+        back.position.set(-0.06, 0.08, 0)
+        back.scale.set(0.9, 1.1, 1.1)
+        this.head.add(back)
+      } else if (style === 2) {
+        const bun = part(new THREE.SphereGeometry(0.055, 8, 6), hairMat, false)
+        bun.position.set(-0.1, 0.18, 0)
+        this.head.add(bun)
+      } else if (style === 3) {
+        const band = part(new THREE.TorusGeometry(0.118, 0.014, 6, 16), mat(kit.trim), false)
+        band.rotation.x = Math.PI / 2
+        band.rotation.z = 0.25
+        band.position.set(0, 0.15, 0)
+        this.head.add(band)
+      }
+    }
+    this.spine.add(this.head)
+    this.root.add(this.spine)
+
+    // Arms: short sleeve over the upper arm, forearm, hand (left glove on outfield players).
+    for (let i = 0; i < 2; i++) {
+      const upper = part(LIMB, skin)
+      const sleeve = part(LIMB, mat(kit.shirt, 0.65))
+      const lower = part(LIMB, skin)
+      const joint = part(JOINT, skin, false)
+      const glove = gk ? mat(0xf4f4f4, 0.55) : i === 0 ? mat(0x202020, 0.6) : skin
+      const end = part(new THREE.SphereGeometry(1, 10, 8), glove, false)
+      this.root.add(upper, sleeve, lower, joint, end)
+      this.arms.push({ upper, lower, joint, end, sleeve })
+    }
+
+    // Stick: shaft along local -Y from the grip (origin) to the heel, hook at the bottom.
+    const shaftMat = mat(0x1b1b1b, 0.4)
+    const shaft = part(new THREE.CylinderGeometry(0.019, 0.017, STICK_LEN, 8), shaftMat)
+    shaft.position.y = -STICK_LEN / 2
+    this.stick.add(shaft)
+    const grip = part(new THREE.CylinderGeometry(0.024, 0.024, 0.26, 8), mat(0xe8e8e8, 0.85), false)
+    grip.position.y = -0.13
+    this.stick.add(grip)
+    const accent = part(new THREE.CylinderGeometry(0.021, 0.021, 0.18, 8), mat(kit.stick, 0.35), false)
+    accent.position.y = -STICK_LEN * 0.62
+    this.stick.add(accent)
+    // The hook: a short curve forward and up from the heel.
+    const hook = part(new THREE.TorusGeometry(0.055, 0.022, 6, 12, Math.PI * 0.9), mat(kit.stick === 0x1d1d1d ? 0x444444 : kit.stick, 0.35))
+    hook.position.set(0.055, -STICK_LEN + 0.01, 0)
+    hook.rotation.z = Math.PI
+    this.stick.add(hook)
+    const toe = part(new THREE.CapsuleGeometry(0.021, 0.05, 4, 6), mat(kit.stick, 0.35), false)
+    toe.position.set(0.11, -STICK_LEN + 0.05, 0)
+    this.stick.add(toe)
+    this.root.add(this.stick)
+
+    // Ground aim arrow.
+    const shape = new THREE.Shape()
+    shape.moveTo(0, -0.09)
+    shape.lineTo(0.75, -0.09)
+    shape.lineTo(0.75, -0.22)
+    shape.lineTo(1, 0)
+    shape.lineTo(0.75, 0.22)
+    shape.lineTo(0.75, 0.09)
+    shape.lineTo(0, 0.09)
+    shape.closePath()
+    const aimGeo = new THREE.ShapeGeometry(shape)
+    aimGeo.rotateX(-Math.PI / 2)
+    this.aim = new THREE.Mesh(aimGeo, new THREE.MeshBasicMaterial({ color: 0xffe08a, transparent: true, opacity: 0.85, depthWrite: false, toneMapped: false }))
+    this.aim.position.set(1.05, 0.035, 0)
+    this.aim.visible = false
+    this.aim.renderOrder = 2
+    this.root.add(this.aim)
+  }
+
+  start(kind: Action['kind'], power: number, side: number, lift = 0): void {
+    const now = copyPose(this.pose)
+    let keys: Action['keys']
+    switch (kind) {
+      case 'shot': {
+        const follow = mix(IMPACT, FOLLOW, 0.45 + 0.55 * power, pose({}))
+        // A lifted shot: open blade under the ball and a higher finish.
+        follow.hy += lift * 0.6
+        follow.gy += lift * 0.2
+        follow.roll -= lift * 0.9
+        keys = [
+          { at: 0, pose: now },
+          { at: 0.06, pose: IMPACT },
+          { at: 0.22, pose: follow },
+          { at: 0.36, pose: follow },
+          { at: 0.65, pose: null },
+        ]
+        break
+      }
+      case 'pass': {
+        const hard = power > 0.45
+        const out = hard ? mix(PUSH_OUT, FOLLOW, (power - 0.45) * 1.2, pose({})) : copyPose(PUSH_OUT)
+        // Scoop / aerial: blade opens and the stick lifts the ball up and away.
+        if (lift > 0.05) {
+          out.hy += lift * 1.1
+          out.gy += lift * 0.3
+          out.hx += lift * 0.1
+          out.roll -= lift * 1.2
+          out.lean -= lift * 0.15
+        }
+        keys = [
+          { at: 0, pose: now },
+          { at: 0.06, pose: IMPACT },
+          { at: 0.2, pose: out },
+          { at: 0.3, pose: out },
+          { at: 0.55, pose: null },
+        ]
+        break
+      }
+      case 'tackle':
+        keys = [
+          { at: 0, pose: now },
+          { at: 0.12, pose: LUNGE },
+          { at: 0.3, pose: LUNGE },
+          { at: 0.55, pose: null },
+        ]
+        break
+      case 'steal':
+        keys = [
+          { at: 0, pose: now },
+          { at: 0.1, pose: LUNGE },
+          { at: 0.24, pose: TRAP },
+          { at: 0.45, pose: null },
+        ]
+        break
+      case 'robbed':
+        keys = [
+          { at: 0, pose: now },
+          { at: 0.14, pose: STUMBLE },
+          { at: 0.3, pose: STUMBLE },
+          { at: 0.6, pose: null },
+        ]
+        break
+      case 'trap':
+        keys = [
+          { at: 0, pose: now },
+          { at: 0.08, pose: TRAP },
+          { at: 0.3, pose: null },
+        ]
+        break
+      case 'save': {
+        const save = copyPose(SAVE)
+        save.tilt = -side * 0.32
+        save.hz = side * 0.7
+        keys = [
+          { at: 0, pose: now },
+          { at: 0.09, pose: save },
+          { at: 0.4, pose: save },
+          { at: 0.75, pose: null },
+        ]
+        break
+      }
+      default:
+        return
+    }
+    this.action = { kind, t: 0, keys, side, power }
+  }
+
+  /** The pose the player holds when no action is playing. */
+  private basePose(p: Player, match: Match, speed: number, out: Pose): Pose {
+    const isMe = p.index === match.controlled
+    if (isMe && (match.charging || match.passCharging)) {
+      if (match.charging) mix(ADDRESS, BACK_TOP, 0.25 + 0.75 * match.shotPower, out)
+      else mix(ADDRESS, BACK_TOP, match.passPower * 0.35, out)
+      // Dialling in lift opens the blade and drops the hips to get under the ball.
+      out.roll -= match.lift * 0.9
+      out.crouch += match.lift * 0.08
+      out.lean += match.lift * 0.08
+      return out
+    }
+    const windup = match.windupOf(p.index)
+    if (windup !== null) return mix(ADDRESS, BACK_TOP, 0.3 + 0.7 * smooth(windup), out)
+    if (p.hasBall) {
+      // Indian dribble: the blade sweeps across the ball and flips between forehand and reverse.
+      const s = Math.sin(this.dribble)
+      Object.assign(out, pose({
+        hx: 0.66,
+        hy: 0.04,
+        hz: s * 0.2,
+        gx: 0.34,
+        gy: 0.95,
+        gz: 0.12 + s * 0.06,
+        roll: Math.tanh(Math.cos(this.dribble) * 3) * 1.25,
+        lean: 0.5,
+        crouch: 0.14,
+        rightT: 0.3,
+      }))
+      return out
+    }
+    if (this.gk) return Object.assign(out, GK_READY)
+    // Sprinting without the ball: stick in the right hand, left arm pumping.
+    const run = Math.min(1, Math.max(0, (speed - 4.5) / 2.5))
+    mix(READY, RUN, run, out)
+    out.hz += Math.sin(this.gait) * 0.06 * (1 - run)
+    return out
+  }
+
+  update(p: Player, match: Match, dt: number, ballLocal: THREE.Vector3): void {
+    this.root.position.set(p.x, 0, p.z)
+    this.root.rotation.y = -p.facing
+    this.root.updateMatrix()
+
+    // Animate from real movement, not the sim's velocity: during goals, breaks and pauses
+    // positions are frozen while the stored velocity is not, which made legs run on the spot.
+    if (dt > 0) {
+      const dx = p.x - this.lastX
+      const dz = p.z - this.lastZ
+      if (!Number.isFinite(dx) || Math.hypot(dx, dz) > 3) {
+        this.mvx = 0
+        this.mvz = 0
+      } else {
+        const a = Math.min(1, dt * 14)
+        this.mvx += (dx / dt - this.mvx) * a
+        this.mvz += (dz / dt - this.mvz) * a
+      }
+      this.lastX = p.x
+      this.lastZ = p.z
+    }
+    let speed = Math.hypot(this.mvx, this.mvz)
+    if (speed < 0.15) speed = 0
+    const k = Math.min(1, speed / 3)
+    const stepLen = 0.55 + speed * 0.11
+    this.gait += (speed * dt * Math.PI) / stepLen
+    this.dribble += dt * (6 + speed * 0.9)
+
+    // Choose the pose: an action timeline if one is playing, else the base pose.
+    const base = this.basePose(p, match, speed, pose({}))
+    let target = base
+    if (this.action) {
+      const a = this.action
+      a.t += dt
+      const keys = a.keys
+      const last = keys[keys.length - 1]
+      if (a.t >= last.at) this.action = null
+      else {
+        let i = 0
+        while (i < keys.length - 2 && a.t > keys[i + 1].at) i++
+        const k0 = keys[i]
+        const k1 = keys[i + 1]
+        const u = smooth(Math.min(1, (a.t - k0.at) / Math.max(1e-3, k1.at - k0.at)))
+        target = mix(k0.pose ?? base, k1.pose ?? base, u, pose({}))
+      }
+    }
+    const rate = this.action ? 1 : 1 - Math.exp(-14 * dt)
+    mix(this.pose, target, rate, this.pose)
+    const ps = this.pose
+    this.oneHand += (ps.oneHand - this.oneHand) * Math.min(1, dt * 10)
+
+    // Hips.
+    const bob = Math.abs(Math.cos(this.gait)) * 0.055 * k
+    this.P.set(ps.shift * 0.6, HIP_H - ps.crouch - (this.gk ? 0.04 : 0) + bob - 0.03 * k, 0)
+    this.shorts.position.set(this.P.x, this.P.y - 0.035, 0)
+    this.shorts.rotation.set(0, ps.yaw * 0.3, -(ps.lean + k * 0.08) * 0.25)
+
+    // Upper body.
+    this.spine.position.copy(this.P)
+    this.spine.rotation.set(ps.tilt + Math.sin(this.gait) * 0.04 * k, ps.yaw + Math.sin(this.gait) * 0.08 * k * (1 - this.oneHand * 0.3), -(ps.lean + k * 0.08), 'YZX')
+    this.spine.updateMatrix()
+    // Head keeps an eye on the ball.
+    const look = Math.atan2(-ballLocal.z, ballLocal.x) - ps.yaw
+    this.head.rotation.set(0, Math.max(-0.9, Math.min(0.9, look)), ps.lean * 0.6)
+
+    // Stick from the pose: heel at H, shaft pointing toward the grip hint.
+    this.H.set(ps.hx, ps.hy, ps.hz)
+    this.G.set(ps.gx, ps.gy, ps.gz)
+    _dir.subVectors(this.H, this.G).normalize()
+    this.G.copy(this.H).addScaledVector(_dir, -STICK_LEN)
+    this.stick.position.copy(this.G)
+    this.q.setFromUnitVectors(new THREE.Vector3(0, -1, 0), _dir)
+    this.qr.setFromAxisAngle(UP, ps.roll)
+    this.stick.quaternion.copy(this.q).multiply(this.qr)
+
+    // Arms reach the stick: left hand on top, right hand further down (or the left arm swings free).
+    const bulk = this.gk ? 1.28 : 1
+    for (let i = 0; i < 2; i++) {
+      const side = i === 0 ? -1 : 1
+      const arm = this.arms[i]
+      this.S.set(0.0, 0.5, side * 0.2 * bulk).applyMatrix4(this.spine.matrix)
+      if (i === 0) {
+        this.tgt.copy(this.G).addScaledVector(_dir, 0.02)
+        if (this.oneHand > 0.01) {
+          // Free left arm pumping with the stride.
+          const free = new THREE.Vector3(Math.sin(this.gait) * 0.3 + 0.05, -0.42, -0.08).add(this.S)
+          this.tgt.lerp(free, this.oneHand)
+        }
+      } else {
+        this.tgt.copy(this.G).addScaledVector(_dir, Math.max(0.06, ps.rightT * STICK_LEN))
+      }
+      const pole = new THREE.Vector3(-0.35, -0.5, side * 0.9)
+      ik(this.S, this.tgt, UPPER_ARM, FOREARM, pole, this.mid, this.end)
+      seg(arm.upper, this.S, this.mid, 0.048 * bulk)
+      this.tgt.copy(this.S).lerp(this.mid, 0.55)
+      if (arm.sleeve) seg(arm.sleeve, this.S, this.tgt, 0.066 * bulk)
+      seg(arm.lower, this.mid, this.end, 0.042 * bulk)
+      arm.joint.position.copy(this.mid)
+      arm.joint.scale.setScalar(0.045 * bulk)
+      arm.end.position.copy(this.end)
+      arm.end.scale.setScalar(this.gk ? 0.085 : i === 0 ? 0.052 : 0.046)
+    }
+
+    // Legs: feet follow a stride along the direction of travel; idle in a staggered stance.
+    let lvx = 0
+    let lvz = 0
+    if (speed > 0.05) {
+      const c = Math.cos(p.facing)
+      const s = Math.sin(p.facing)
+      lvx = (this.mvx * c + this.mvz * s) / speed
+      lvz = (-this.mvx * s + this.mvz * c) / speed
+    }
+    for (let i = 0; i < 2; i++) {
+      const side = i === 0 ? -1 : 1
+      const leg = this.legs[i]
+      this.hip.set(this.P.x, this.P.y - 0.06, side * (this.gk ? 0.13 : 0.1))
+      const ph = this.gait + (i === 0 ? 0 : Math.PI)
+      const along = Math.cos(ph) * stepLen * 0.55 * k
+      const lift = Math.max(0, Math.sin(ph)) * Math.min(0.32, 0.06 + speed * 0.03) * k
+      const width = this.gk ? 0.28 : 0.15 + ps.crouch * 0.3
+      const stanceX = (i === 0 ? 0.14 : -0.1) + (i === 0 ? ps.shift * 1.4 : -ps.shift * 0.3)
+      let fx = stanceX * (1 - k) + lvx * along + ps.shift * 0.4 * k
+      // Sideways steps are shorter, and a foot never crosses the body's midline.
+      let fz = side * width + lvz * along * 0.6
+      fz = side < 0 ? Math.min(fz, -0.06) : Math.max(fz, 0.06)
+      let fy = 0.045 + lift
+      // Goalkeeper kick save: the leg on the ball side shoots out.
+      if (this.action?.kind === 'save' && side === this.action.side) {
+        const u = Math.sin(Math.min(1, this.action.t / 0.45) * Math.PI)
+        fx += 0.25 * u
+        fz += side * 0.6 * u
+        fy += 0.2 * u
+      }
+      this.tgt.set(fx, fy, fz)
+      ik(this.hip, this.tgt, THIGH, SHIN, new THREE.Vector3(1, 0, side * 0.15), this.mid, this.end)
+      seg(leg.upper, this.hip, this.mid, this.gk ? 0.1 : 0.082)
+      this.tgt.copy(this.hip).lerp(this.mid, 0.42)
+      seg(this.shortLegs[i], this.hip, this.tgt, this.gk ? 0.11 : 0.092)
+      if (this.gk) seg(leg.lower, this.mid, this.end, 0.1, 0.11)
+      else if (leg.knee) {
+        // Bare knee, then the sock (with shin guard bulk) down to the ankle.
+        this.tgt.copy(this.mid).lerp(this.end, 0.18)
+        seg(leg.knee, this.mid, this.tgt, 0.064)
+        seg(leg.lower, this.tgt, this.end, 0.068)
+      }
+      leg.joint.position.copy(this.mid)
+      leg.joint.scale.setScalar(this.gk ? 0.11 : 0.066)
+      leg.end.position.set(this.end.x + 0.05, Math.max(0.045, this.end.y - 0.01), this.end.z)
+      leg.end.rotation.set(0, Math.atan2(-lvz, Math.max(0.2, lvx)) * k * 0.6, lift * 1.5)
+    }
+  }
+
+  /** The stick heel in world space (where the ball sits while dribbling). */
+  bladeWorld(out: THREE.Vector3): THREE.Vector3 {
+    return out.set(this.pose.hx + 0.14, 0.12, this.pose.hz).applyMatrix4(this.root.matrix)
+  }
+}
+
+/* ---------------------------------------------------------------- particles */
+
+const SPRAY = 260
+
+class Spray {
+  readonly mesh: THREE.InstancedMesh
+  private pos: THREE.Vector3[] = []
+  private vel: THREE.Vector3[] = []
+  private life = new Float32Array(SPRAY)
+  private next = 0
+  private dummy = new THREE.Object3D()
+
+  constructor(scene: THREE.Scene) {
+    this.mesh = new THREE.InstancedMesh(new THREE.BoxGeometry(0.035, 0.035, 0.035), new THREE.MeshBasicMaterial({ color: 0xffffff, toneMapped: false }), SPRAY)
+    this.mesh.frustumCulled = false
+    for (let i = 0; i < SPRAY; i++) {
+      this.pos.push(new THREE.Vector3())
+      this.vel.push(new THREE.Vector3())
+      this.dummy.scale.setScalar(0)
+      this.dummy.updateMatrix()
+      this.mesh.setMatrixAt(i, this.dummy.matrix)
+    }
+    const color = new THREE.Color()
+    for (let i = 0; i < SPRAY; i++) this.mesh.setColorAt(i, color.setHex(i % 3 === 0 ? 0xcfe8c0 : 0xffffff))
+    scene.add(this.mesh)
+  }
+
+  burst(at: THREE.Vector3, dirX: number, dirZ: number, count: number, strength: number): void {
+    for (let n = 0; n < count; n++) {
+      const i = this.next
+      this.next = (this.next + 1) % SPRAY
+      this.pos[i].copy(at)
+      this.pos[i].y = 0.05
+      const a = Math.random() * Math.PI * 2
+      const spread = 0.8 + Math.random() * 1.6
+      this.vel[i].set(Math.cos(a) * spread + dirX * strength * Math.random(), 1.2 + Math.random() * 2.4 * (0.5 + strength * 0.3), Math.sin(a) * spread + dirZ * strength * Math.random())
+      this.life[i] = 0.35 + Math.random() * 0.35
+    }
+  }
+
+  update(dt: number): void {
+    for (let i = 0; i < SPRAY; i++) {
+      if (this.life[i] <= 0) continue
+      this.life[i] -= dt
+      const v = this.vel[i]
+      v.y -= 9 * dt
+      this.pos[i].addScaledVector(v, dt)
+      if (this.pos[i].y < 0.02) {
+        this.pos[i].y = 0.02
+        v.multiplyScalar(0.4)
+      }
+      this.dummy.position.copy(this.pos[i])
+      this.dummy.scale.setScalar(this.life[i] > 0 ? Math.min(1, this.life[i] * 4) : 0)
+      this.dummy.updateMatrix()
+      this.mesh.setMatrixAt(i, this.dummy.matrix)
+    }
+    this.mesh.instanceMatrix.needsUpdate = true
+  }
+}
+
+/* ---------------------------------------------------------------- actors */
+
+const TRAIL = 14
+
+export class Actors {
+  private readonly rigs: Rig[]
+  private readonly scene: THREE.Scene
+  private readonly contact: THREE.MeshBasicMaterial
+  private opponent: OpponentTeam
+  private readonly ring: THREE.Mesh
+  private readonly marker: THREE.Mesh
+  private readonly five: THREE.Mesh
+  private readonly ball: THREE.Mesh
+  private readonly blob: THREE.Mesh
+  private readonly spray: Spray
+  private readonly trail: THREE.Mesh[] = []
+  private readonly trailPos: THREE.Vector3[] = []
+  private readonly carried = new THREE.Vector3()
+  private readonly tmp = new THREE.Vector3()
+  private readonly ballLocal = new THREE.Vector3()
+  private spin = 0
+  private t = 0
+
+  constructor(scene: THREE.Scene, match: Match) {
+    const contact = new THREE.MeshBasicMaterial({ map: blobTexture(), transparent: true, depthWrite: false })
+    this.contact = contact
+    this.scene = scene
+    this.opponent = match.opponent
+    this.rigs = match.players.map((p) => this.makeRig(p))
+
+    this.ring = new THREE.Mesh(
+      new THREE.RingGeometry(0.6, 0.74, 40),
+      new THREE.MeshBasicMaterial({ color: 0xffe08a, side: THREE.DoubleSide, transparent: true, depthWrite: false, toneMapped: false }),
+    )
+    this.ring.rotation.x = -Math.PI / 2
+    this.ring.renderOrder = 1
+    scene.add(this.ring)
+
+    const cone = new THREE.ConeGeometry(0.17, 0.32, 3)
+    cone.rotateX(Math.PI)
+    this.marker = new THREE.Mesh(cone, new THREE.MeshBasicMaterial({ color: 0xff7a59, toneMapped: false }))
+    scene.add(this.marker)
+
+    this.five = new THREE.Mesh(
+      new THREE.RingGeometry(4.9, 5.05, 64),
+      new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.5, side: THREE.DoubleSide, depthWrite: false }),
+    )
+    this.five.rotation.x = -Math.PI / 2
+    this.five.position.y = 0.05
+    scene.add(this.five)
+
+    this.ball = new THREE.Mesh(
+      new THREE.SphereGeometry(match.ball.radius, 16, 12),
+      new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.35, emissive: 0x222222 }),
+    )
+    this.ball.castShadow = true
+    scene.add(this.ball)
+    this.blob = new THREE.Mesh(new THREE.PlaneGeometry(0.5, 0.5), contact)
+    this.blob.rotation.x = -Math.PI / 2
+    this.blob.position.y = 0.025
+    scene.add(this.blob)
+
+    this.spray = new Spray(scene)
+
+    const trailMat = new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, depthWrite: false, toneMapped: false })
+    for (let i = 0; i < TRAIL; i++) {
+      const m = new THREE.Mesh(new THREE.SphereGeometry(match.ball.radius * (1 - i / TRAIL) * 0.9, 8, 6), trailMat.clone())
+      m.visible = false
+      scene.add(m)
+      this.trail.push(m)
+      this.trailPos.push(new THREE.Vector3())
+    }
+  }
+
+  private makeRig(p: Player): Rig {
+    const rig = new Rig(p, this.opponent)
+    const shadow = new THREE.Mesh(new THREE.PlaneGeometry(1.1, 1.1), this.contact)
+    shadow.rotation.x = -Math.PI / 2
+    shadow.position.y = 0.02
+    rig.root.add(shadow)
+    rig.root.matrixAutoUpdate = false
+    this.scene.add(rig.root)
+    return rig
+  }
+
+  private handleEvents(match: Match): void {
+    for (const e of match.events) {
+      const p = match.players[e.player]
+      if (e.kind === 'sub') {
+        // A substitute came on: rebuild the model with the new player's number, skin and hair.
+        this.scene.remove(this.rigs[e.player].root)
+        this.rigs[e.player] = this.makeRig(p)
+        this.spray.burst(this.tmp.set(p.x, 0, p.z), 0, 0, 18, 0)
+        continue
+      }
+      const rig = this.rigs[e.player]
+      const fx = Math.cos(p.facing)
+      const fz = Math.sin(p.facing)
+      if (e.kind === 'save') {
+        // Which side of the keeper the ball is on, in the keeper's frame.
+        const rz = -(match.ball.x - p.x) * fz + (match.ball.z - p.z) * fx
+        rig.start('save', e.power, rz >= 0 ? 1 : -1)
+        this.spray.burst(this.tmp.set(match.ball.x, 0, match.ball.z), fx, fz, 14, 2)
+        continue
+      }
+      rig.start(e.kind, e.power, 1, e.lift ?? 0)
+      if (e.kind === 'shot' || (e.kind === 'pass' && e.power > 0.45)) {
+        this.spray.burst(this.tmp.set(match.ball.x, 0, match.ball.z), fx, fz, 10 + Math.round(e.power * 14), 2 + e.power * 4)
+      } else if (e.kind === 'steal' || e.kind === 'tackle') {
+        rig.bladeWorld(this.tmp)
+        this.spray.burst(this.tmp.set(p.x + fx * 1.4, 0, p.z + fz * 1.4), fx, fz, e.kind === 'steal' ? 16 : 8, 1.5)
+      }
+      if (e.kind === 'steal' && e.victim !== undefined) this.rigs[e.victim].start('robbed', 0, 1)
+    }
+    match.events.length = 0
+  }
+
+  sync(match: Match, dt: number): void {
+    this.t += dt
+    if (match.opponent !== this.opponent) {
+      // A different opponent was picked: dress their players in the new kit.
+      this.opponent = match.opponent
+      match.players.forEach((p, i) => {
+        if (p.team !== 1) return
+        this.scene.remove(this.rigs[i].root)
+        this.rigs[i] = this.makeRig(p)
+      })
+    }
+    this.handleEvents(match)
+    const ball = match.ball
+    match.players.forEach((p, i) => {
+      const rig = this.rigs[i]
+      // Ball position in this player's frame, for head tracking.
+      const c = Math.cos(p.facing)
+      const s = Math.sin(p.facing)
+      const bx = ball.x - p.x
+      const bz = ball.z - p.z
+      this.ballLocal.set(bx * c + bz * s, 0, -bx * s + bz * c)
+      rig.update(p, match, dt, this.ballLocal)
+      rig.root.updateMatrixWorld(true)
+
+      const isMe = p.index === match.controlled
+      const charging = isMe && (match.charging || match.passCharging)
+      rig.aim.visible = isMe && p.team === 0 && (p.hasBall || charging)
+      if (rig.aim.visible) {
+        const power = match.charging ? match.shotPower : match.passCharging ? match.passPower : 0
+        rig.aim.scale.set(1 + power * 2.6, 1, 1 + power * 0.4)
+        ;(rig.aim.material as THREE.MeshBasicMaterial).color.setHex(match.charging ? 0xff6b3d : 0xffe08a)
+      }
+    })
+
+    const me = match.players[match.controlled]
+    const pulse = 1 + Math.sin(this.t * 6) * 0.06
+    this.ring.position.set(me.x, 0.04, me.z)
+    this.ring.scale.setScalar(pulse)
+    this.marker.position.set(me.x, 2.3 + Math.sin(this.t * 4) * 0.07, me.z)
+    this.marker.rotation.y += dt * 2
+
+    const mark = match.setPieceMark()
+    this.five.visible = mark !== null
+    if (mark) this.five.position.set(mark.x, 0.05, mark.z)
+
+    if (ball.carrier !== null) {
+      // The ball rides on the blade, so dribbling is visible.
+      this.rigs[ball.carrier].bladeWorld(this.carried)
+      const p = match.players[ball.carrier]
+      const sp = stickPoint(p)
+      // Keep within a few cm of the sim position along the facing line.
+      this.carried.x += (sp.x - this.carried.x) * 0.35
+      this.carried.z += (sp.z - this.carried.z) * 0.12
+      this.ball.position.copy(this.carried)
+      this.spin += Math.hypot(p.vx, p.vz) * dt
+      this.ball.rotation.z = -this.spin / ball.radius
+    } else {
+      this.ball.position.set(ball.x, ball.y, ball.z)
+      const speed = Math.hypot(ball.vx, ball.vz)
+      this.spin += speed * dt
+      this.ball.rotation.z = -this.spin / ball.radius
+    }
+    this.blob.position.set(this.ball.position.x, 0.025, this.ball.position.z)
+    const air = Math.max(0, this.ball.position.y - 0.12)
+    this.blob.scale.setScalar(1 + air * 0.6)
+
+    const fast = ball.carrier === null && Math.hypot(ball.vx, ball.vz) > 13
+    for (let i = TRAIL - 1; i > 0; i--) this.trailPos[i].copy(this.trailPos[i - 1])
+    this.trailPos[0].copy(this.ball.position)
+    this.trail.forEach((m, i) => {
+      m.visible = fast && i > 0
+      m.position.copy(this.trailPos[i])
+      ;(m.material as THREE.MeshBasicMaterial).opacity = 0.45 * (1 - i / TRAIL)
+    })
+    this.spray.update(dt)
+  }
+}

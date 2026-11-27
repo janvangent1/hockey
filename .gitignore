@@ -1,0 +1,8 @@
+node_modules
+dist
+*.local
+.DS_Store
+.venv/
+__pycache__/
+*.pyc
+deploy/deploy_config.json

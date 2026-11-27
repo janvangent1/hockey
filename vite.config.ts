@@ -1,0 +1,56 @@
+import { defineConfig, type Plugin } from 'vite'
+
+/**
+ * Dev-only: forwards the browser's console errors/warnings and uncaught exceptions
+ * to the dev-server output, so they show up in the terminal (and in launcher.py).
+ */
+function browserLog(): Plugin {
+  const client = `
+(() => {
+  const send = (level, parts) => {
+    try {
+      const text = parts.map((p) => {
+        if (p instanceof Error) return p.stack || p.message
+        if (typeof p === 'object') { try { return JSON.stringify(p) } catch { return String(p) } }
+        return String(p)
+      }).join(' ')
+      fetch('/__browser-log', { method: 'POST', body: JSON.stringify({ level, text }), keepalive: true }).catch(() => {})
+    } catch {}
+  }
+  for (const level of ['error', 'warn']) {
+    const original = console[level].bind(console)
+    console[level] = (...args) => { original(...args); send(level, args) }
+  }
+  window.addEventListener('error', (e) => send('error', [e.error || e.message + ' at ' + e.filename + ':' + e.lineno]))
+  window.addEventListener('unhandledrejection', (e) => send('error', ['Unhandled promise rejection:', e.reason]))
+  send('info', ['page loaded: ' + location.href])
+})()`
+  return {
+    name: 'browser-log',
+    apply: 'serve',
+    configureServer(server) {
+      server.middlewares.use('/__browser-log', (req, res) => {
+        let body = ''
+        req.on('data', (chunk) => (body += chunk))
+        req.on('end', () => {
+          try {
+            const msg = JSON.parse(body) as { level: string; text: string }
+            console.log(`[browser ${msg.level}] ${msg.text}`)
+          } catch {
+            // ignore malformed reports
+          }
+          res.statusCode = 204
+          res.end()
+        })
+      })
+    },
+    transformIndexHtml() {
+      return [{ tag: 'script', injectTo: 'head-prepend', children: client }]
+    },
+  }
+}
+
+export default defineConfig({
+  plugins: [browserLog()],
+  server: { port: 5173, strictPort: true },
+})
