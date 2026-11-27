@@ -216,7 +216,7 @@ body,
 .power {
   position: absolute;
   left: 50%;
-  bottom: 22px;
+  bottom: 64px;
   transform: translateX(-50%);
   display: none;
   align-items: center;
@@ -612,19 +612,36 @@ body,
   font-size: 14px;
 }
 
-/* Sprint stamina, under the player card */
-.stamina {
+/* Stamina (sprint energy): bottom centre */
+.staminabar {
   position: absolute;
-  left: 0;
-  right: 0;
-  bottom: -9px;
-  height: 6px;
-  border-radius: 99px;
+  left: 50%;
+  bottom: 18px;
+  transform: translateX(-50%);
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 6px 12px;
+  border-radius: 8px;
   background: rgba(11, 26, 51, 0.85);
-  overflow: visible;
 }
 
-.stamina .sfill {
+.staminabar .slabel {
+  font-size: 12px;
+  font-weight: 800;
+  letter-spacing: 0.14em;
+  color: rgba(255, 255, 255, 0.8);
+}
+
+.staminabar .strack {
+  width: 220px;
+  height: 12px;
+  border-radius: 99px;
+  background: rgba(255, 255, 255, 0.12);
+  overflow: hidden;
+}
+
+.staminabar .sfill {
   height: 100%;
   width: 100%;
   border-radius: 99px;
@@ -632,25 +649,62 @@ body,
   transition: width 0.1s linear;
 }
 
-.stamina.low .sfill {
+.staminabar.low .sfill {
   background: linear-gradient(90deg, #ee6c4d, #f4d35e);
 }
 
-.stamina span {
-  display: none;
-  position: absolute;
-  left: 0;
-  bottom: 10px;
-  padding: 2px 8px;
-  border-radius: 4px;
-  background: #e63946;
-  font-size: 12px;
-  font-weight: 800;
-  letter-spacing: 0.12em;
-  transform: translateY(-46px);
+.staminabar .stext {
+  min-width: 0;
+  font-size: 13px;
+  font-weight: 700;
+  color: #f4d35e;
 }
 
-.stamina.tired span {
-  display: block;
+.staminabar.tired {
+  background: rgba(150, 25, 35, 0.92);
   animation: pop 0.3s both;
+}
+
+.staminabar.tired .stext {
+  color: #ffffff;
+}
+
+/* Performance readout (F) */
+.perf {
+  position: absolute;
+  left: 18px;
+  bottom: 84px;
+  padding: 4px 8px;
+  border-radius: 4px;
+  background: rgba(0, 0, 0, 0.6);
+  color: #9fe870;
+  font: 12px/1.4 Consolas, "Cascadia Mono", monospace;
+  pointer-events: none;
+}
+
+/* Hit meter: ground/air badge and the mark where a pass becomes a shot */
+.power .track {
+  position: relative;
+}
+
+.power .shotmark {
+  position: absolute;
+  left: 60%;
+  top: -3px;
+  bottom: -3px;
+  width: 2px;
+  background: rgba(255, 255, 255, 0.85);
+}
+
+.power .pkind {
+  font-size: 11px;
+  font-weight: 800;
+  letter-spacing: 0.12em;
+  padding: 2px 6px;
+  border-radius: 4px;
+  background: #3d8b4f;
+}
+
+.power.air .pkind {
+  background: #4f7fd1;
 }

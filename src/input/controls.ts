@@ -49,15 +49,16 @@ export function readStandardPad(
     pass: edge(0),
     passHeld: down[0] === true,
     passReleased: prevDown[0] === true && down[0] !== true,
-    tackle: edge(1),
-    shoot: edge(2),
-    shootHeld: down[2] === true,
-    shootReleased: prevDown[2] === true && down[2] !== true,
+    // A = along the ground, B = lifted, X = tackle.
+    shoot: edge(1),
+    shootHeld: down[1] === true,
+    shootReleased: prevDown[1] === true && down[1] !== true,
+    tackle: edge(2),
     switchPlayer: edge(4),
     toggleCamera: edge(5),
     menu: edge(9),
     sprint: (buttons[7] ?? 0) > 0.55,
-    lift: Math.max(0, Math.min(1, ((buttons[6] ?? 0) - 0.08) / 0.84)),
+    lift: 0,
     moveX,
     moveY,
     aimX,
@@ -181,7 +182,6 @@ export class Controls {
       actions.shoot = this.keyEdge.has('KeyJ') || (this.mouseShoot && !this.prevMouseShoot)
       actions.shootHeld = shootDown
       actions.shootReleased = this.keyWasShoot && !shootDown
-      actions.lift = this.keys.has('Space') ? 1 : 0
       actions.tackle = this.keyEdge.has('KeyL')
       actions.switchPlayer = this.keyEdge.has('KeyQ') || this.keyEdge.has('Tab')
       actions.toggleCamera = this.keyEdge.has('KeyC')
@@ -222,7 +222,7 @@ export class Controls {
     if (!pads.length) return null
     const pad = pads.find((item) => item.mapping === 'standard') ?? pads[0]
     const buttons = pad.buttons.map((button) => button.value)
-    const wasShoot = this.prevPad[2] === true
+    const wasShoot = this.prevPad[1] === true
     const wasPass = this.prevPad[0] === true
     const { reading, nextDown } = readStandardPad(buttons, pad.axes, this.prevPad)
     this.prevPad = nextDown

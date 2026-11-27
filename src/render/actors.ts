@@ -3,6 +3,7 @@ import type { Match, SimEvent } from '../sim/match'
 import { stickPoint } from '../sim/player'
 import type { Player } from '../sim/types'
 import type { OpponentTeam } from '../sim/teams'
+import { ModelBody, type BodyTemplate } from './body'
 
 /*
  * Player rendering.
@@ -268,6 +269,12 @@ class Rig {
   readonly aim: THREE.Mesh
   readonly gk: boolean
   readonly team: number
+  /** The rigged 3D body, once the model has loaded (otherwise the simple shapes are shown). */
+  readonly body: ModelBody | null = null
+  private readonly hipH: number
+  private readonly handT = [new THREE.Vector3(), new THREE.Vector3()] as [THREE.Vector3, THREE.Vector3]
+  private readonly footT = [new THREE.Vector3(), new THREE.Vector3()] as [THREE.Vector3, THREE.Vector3]
+  private headYaw = 0
 
   pose: Pose
   action: Action | null = null
@@ -291,7 +298,7 @@ class Rig {
   private q = new THREE.Quaternion()
   private qr = new THREE.Quaternion()
 
-  constructor(p: Player, opp: OpponentTeam) {
+  constructor(p: Player, opp: OpponentTeam, template: BodyTemplate | null = null) {
     const kit = kitOf(p, opp)
     this.gk = p.role === 'GK'
     this.team = p.team
@@ -476,6 +483,32 @@ class Rig {
     this.aim.visible = false
     this.aim.renderOrder = 2
     this.root.add(this.aim)
+
+    if (template) {
+      const style = p.number % 5 === 4 ? 2 : (p.number + p.team) % 2
+      this.body = new ModelBody(template, {
+        shirt: kit.shirt,
+        stripe: kit.stripe,
+        shorts: kit.shorts,
+        socks: gk ? 0xf4f4f4 : kit.socks,
+        shoes: gk ? kit.shirt : p.team === 0 ? 0x1f3a66 : 0x1d1d1d,
+        numberTex: numberTexture(p.number, kit.number),
+        numberColor: kit.number,
+        skin: p.skin,
+        hair: style,
+        hairColor: HAIR[(p.number + p.team * 3) % HAIR.length],
+        keeper: gk,
+      })
+      this.root.add(this.body.object)
+      // Hide the simple shapes; the stick, aim arrow and shadow stay.
+      this.spine.visible = false
+      this.shorts.visible = false
+      for (const l of [...this.legs, ...this.arms]) {
+        for (const m of [l.upper, l.lower, l.joint, l.end, l.knee, l.sleeve]) if (m) m.visible = false
+      }
+      for (const m of this.shortLegs) m.visible = false
+    }
+    this.hipH = this.body ? this.body.hipHeight : HIP_H
   }
 
   start(kind: Action['kind'], power: number, side: number, lift = 0): void {
@@ -570,8 +603,9 @@ class Rig {
   private basePose(p: Player, match: Match, speed: number, out: Pose): Pose {
     const isMe = p.index === match.controlled
     if (isMe && (match.charging || match.passCharging)) {
-      if (match.charging) mix(ADDRESS, BACK_TOP, 0.25 + 0.75 * match.shotPower, out)
-      else mix(ADDRESS, BACK_TOP, match.passPower * 0.35, out)
+      // Backswing grows with the charge, whichever button is held.
+      const power = match.charging ? match.shotPower : match.passPower
+      mix(ADDRESS, BACK_TOP, 0.1 + 0.9 * power, out)
       // Dialling in lift opens the blade and drops the hips to get under the ball.
       out.roll -= match.lift * 0.9
       out.crouch += match.lift * 0.08
@@ -658,23 +692,40 @@ class Rig {
 
     // Hips.
     const bob = Math.abs(Math.cos(this.gait)) * 0.055 * k
-    this.P.set(ps.shift * 0.6, HIP_H - ps.crouch - (this.gk ? 0.04 : 0) + bob - 0.03 * k, 0)
+    this.P.set(ps.shift * 0.6, this.hipH - ps.crouch - (this.gk ? 0.04 : 0) + bob - 0.03 * k, 0)
     this.shorts.position.set(this.P.x, this.P.y - 0.035, 0)
     this.shorts.rotation.set(0, ps.yaw * 0.3, -(ps.lean + k * 0.08) * 0.25)
 
     // Upper body.
     this.spine.position.copy(this.P)
-    this.spine.rotation.set(ps.tilt + Math.sin(this.gait) * 0.04 * k, ps.yaw + Math.sin(this.gait) * 0.08 * k * (1 - this.oneHand * 0.3), -(ps.lean + k * 0.08), 'YZX')
+    const spineTilt = ps.tilt + Math.sin(this.gait) * 0.04 * k
+    const spineYaw = ps.yaw + Math.sin(this.gait) * 0.08 * k * (1 - this.oneHand * 0.3)
+    const spineLean = ps.lean + k * 0.08
+    this.spine.rotation.set(spineTilt, spineYaw, -spineLean, 'YZX')
     this.spine.updateMatrix()
     // Head keeps an eye on the ball.
     const look = Math.atan2(-ballLocal.z, ballLocal.x) - ps.yaw
-    this.head.rotation.set(0, Math.max(-0.9, Math.min(0.9, look)), ps.lean * 0.6)
+    this.headYaw = Math.max(-0.9, Math.min(0.9, look))
+    this.head.rotation.set(0, this.headYaw, ps.lean * 0.6)
 
     // Stick from the pose: heel at H, shaft pointing toward the grip hint.
     this.H.set(ps.hx, ps.hy, ps.hz)
     this.G.set(ps.gx, ps.gy, ps.gz)
     _dir.subVectors(this.H, this.G).normalize()
     this.G.copy(this.H).addScaledVector(_dir, -STICK_LEN)
+    if (this.body && this.oneHand < 0.5) {
+      // The model's arms are shorter than the simple rig's: tilt the stick (blade stays put)
+      // until the top hand can reach the grip.
+      const shoulder = this.body.shoulders[0]
+      const reach = this.body.armReach * 0.97
+      for (let i = 0; i < 3; i++) {
+        const d = this.G.distanceTo(shoulder)
+        if (d <= reach) break
+        this.G.sub(shoulder).multiplyScalar(reach / d).add(shoulder)
+        _dir.subVectors(this.H, this.G).normalize()
+        this.G.copy(this.H).addScaledVector(_dir, -STICK_LEN)
+      }
+    }
     this.stick.position.copy(this.G)
     this.q.setFromUnitVectors(new THREE.Vector3(0, -1, 0), _dir)
     this.qr.setFromAxisAngle(UP, ps.roll)
@@ -696,6 +747,7 @@ class Rig {
       } else {
         this.tgt.copy(this.G).addScaledVector(_dir, Math.max(0.06, ps.rightT * STICK_LEN))
       }
+      this.handT[i].copy(this.tgt)
       const pole = new THREE.Vector3(-0.35, -0.5, side * 0.9)
       ik(this.S, this.tgt, UPPER_ARM, FOREARM, pole, this.mid, this.end)
       seg(arm.upper, this.S, this.mid, 0.048 * bulk)
@@ -739,6 +791,7 @@ class Rig {
         fy += 0.2 * u
       }
       this.tgt.set(fx, fy, fz)
+      this.footT[i].set(fx, fy, fz)
       ik(this.hip, this.tgt, THIGH, SHIN, new THREE.Vector3(1, 0, side * 0.15), this.mid, this.end)
       seg(leg.upper, this.hip, this.mid, this.gk ? 0.1 : 0.082)
       this.tgt.copy(this.hip).lerp(this.mid, 0.42)
@@ -754,6 +807,18 @@ class Rig {
       leg.joint.scale.setScalar(this.gk ? 0.11 : 0.066)
       leg.end.position.set(this.end.x + 0.05, Math.max(0.045, this.end.y - 0.01), this.end.z)
       leg.end.rotation.set(0, Math.atan2(-lvz, Math.max(0.2, lvx)) * k * 0.6, lift * 1.5)
+    }
+
+    if (this.body) {
+      this.body.pose(this.root, {
+        hip: this.P,
+        lean: spineLean,
+        yaw: spineYaw,
+        tilt: spineTilt,
+        headYaw: this.headYaw,
+        hands: this.handT,
+        feet: this.footT,
+      })
     }
   }
 
@@ -832,6 +897,7 @@ export class Actors {
   private readonly scene: THREE.Scene
   private readonly contact: THREE.MeshBasicMaterial
   private opponent: OpponentTeam
+  private template: BodyTemplate | null = null
   private readonly ring: THREE.Mesh
   private readonly marker: THREE.Mesh
   private readonly five: THREE.Mesh
@@ -898,7 +964,7 @@ export class Actors {
   }
 
   private makeRig(p: Player): Rig {
-    const rig = new Rig(p, this.opponent)
+    const rig = new Rig(p, this.opponent, this.template)
     const shadow = new THREE.Mesh(new THREE.PlaneGeometry(1.1, 1.1), this.contact)
     shadow.rotation.x = -Math.PI / 2
     shadow.position.y = 0.02
@@ -906,6 +972,15 @@ export class Actors {
     rig.root.matrixAutoUpdate = false
     this.scene.add(rig.root)
     return rig
+  }
+
+  /** Swap every player to the rigged 3D body once the model has loaded. */
+  useBodies(template: BodyTemplate, match: Match): void {
+    this.template = template
+    match.players.forEach((p, i) => {
+      this.scene.remove(this.rigs[i].root)
+      this.rigs[i] = this.makeRig(p)
+    })
   }
 
   private handleEvents(match: Match): void {
@@ -962,7 +1037,6 @@ export class Actors {
       const bz = ball.z - p.z
       this.ballLocal.set(bx * c + bz * s, 0, -bx * s + bz * c)
       rig.update(p, match, dt, this.ballLocal)
-      rig.root.updateMatrixWorld(true)
 
       const isMe = p.index === match.controlled
       const charging = isMe && (match.charging || match.passCharging)

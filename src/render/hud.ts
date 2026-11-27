@@ -1,18 +1,16 @@
-import type { Match } from '../sim/match'
+import { SHOT_FROM, type Match } from '../sim/match'
 import { PITCH } from '../sim/pitch'
 import type { Device } from '../sim/types'
 import { DIFFICULTIES, DIFFICULTY_ORDER, type DifficultyId } from '../sim/difficulty'
 import { VENUES, VENUE_ORDER, type VenueId } from './world'
 import { css, OPPONENTS, OPPONENT_ORDER, type OpponentId } from '../sim/teams'
-import { QUALITY_LABEL, type Quality } from './post'
 
 const KEYBOARD = [
   'WASD lopen',
   'Shift sprinten (beperkt!)',
   'Pijltjes richten',
-  'K passen — tik zacht, houd in voor hard',
-  'J schieten — houd in voor kracht',
-  'Spatie (inhouden) bal optillen',
+  'K over de grond — tik = pass, inhouden = schot',
+  'J door de lucht — tik = chip, inhouden = hoog',
   'L tackelen',
   'Q / Tab andere speler',
   'C camera (3 standpunten)',
@@ -22,10 +20,9 @@ const PAD = [
   'Linkerstick lopen',
   'RT sprinten (beperkt!)',
   'Rechterstick richten',
-  'A passen — tik zacht, houd in voor hard',
-  'X schieten — houd in voor kracht',
-  'LT bal optillen',
-  'B tackelen',
+  'A over de grond — tik = pass, inhouden = schot',
+  'B door de lucht — tik = chip, inhouden = hoog',
+  'X tackelen',
   'LB andere speler',
   'RB camera',
   'Start menu',
@@ -37,7 +34,6 @@ export interface MenuHandlers {
   onSelect(id: DifficultyId): void
   onVenue(id: VenueId): void
   onOpponent(id: OpponentId): void
-  onQuality(q: Quality): void
   onPause(): void
   onStart(): void
   onResume(): void
@@ -60,15 +56,13 @@ export class Hud {
   private readonly power: HTMLElement
   private readonly powerLabel: HTMLElement
   private readonly fill: HTMLElement
-  private readonly liftFill: HTMLElement
-  private readonly liftHint: HTMLElement
+  private readonly powerKind: HTMLElement
   private readonly map: HTMLCanvasElement
   private readonly ctx: CanvasRenderingContext2D
   private readonly menu: HTMLElement
   private readonly options: HTMLElement[]
   private readonly venues: HTMLElement[]
   private readonly opps: HTMLElement[]
-  private readonly quals: HTMLElement[]
   private readonly awayName: HTMLElement
   private readonly oppName: HTMLElement
   private readonly scorer: HTMLElement
@@ -81,6 +75,7 @@ export class Hud {
   private lastBench = ''
   private readonly stamina: HTMLElement
   private readonly staminaFill: HTMLElement
+  private readonly staminaText: HTMLElement
 
   constructor(parent: HTMLElement, handlers: MenuHandlers) {
     const cards = DIFFICULTY_ORDER.map((id) => {
@@ -94,10 +89,6 @@ export class Hud {
     const opponents = OPPONENT_ORDER.map((id) => {
       const o = OPPONENTS[id]
       return `<button class="diff opp" data-opp="${id}"><span class="kit" style="background:${css(o.shirt)};border-color:${css(o.trim)}"></span><span class="dname">${o.name}</span></button>`
-    }).join('')
-    const qualities = (['mooi', 'snel'] as Quality[]).map((q) => {
-      const l = QUALITY_LABEL[q]
-      return `<button class="diff qual" data-qual="${q}"><span class="dname">${l.label}</span><span class="dblurb">${l.blurb}</span></button>`
     }).join('')
     parent.innerHTML = `
       <canvas class="view"></canvas>
@@ -115,13 +106,16 @@ export class Hud {
           <span class="num" data-num>7</span>
           <span class="name" data-name></span>
           <span class="role" data-role></span>
-          <div class="stamina" data-stamina><div class="sfill"></div><span>UITGEPUT</span></div>
         </div>
         <button class="pausebtn" data-pause title="Pauze (Esc)"><span></span><span></span></button>
         <canvas class="minimap" width="240" height="144"></canvas>
         <div class="power">
-          <div class="prow"><span class="plabel" data-plabel>SCHOT</span><div class="track"><div class="fill"></div></div></div>
-          <div class="prow lift"><span class="plabel">HOOGTE</span><div class="track"><div class="lfill"></div></div><span class="lhint" data-lhint>houd Spatie in</span></div>
+          <div class="prow"><span class="pkind" data-pkind>GROND</span><span class="plabel" data-plabel>PASS</span><div class="track"><div class="fill"></div><i class="shotmark"></i></div></div>
+        </div>
+        <div class="staminabar" data-stamina>
+          <span class="slabel">CONDITIE</span>
+          <div class="strack"><div class="sfill"></div></div>
+          <span class="stext" data-stext></span>
         </div>
         <div class="hints" data-hints></div>
         <div class="banner" data-banner><div class="stripe"></div><span data-banner-text></span><em data-scorer></em></div>
@@ -136,14 +130,12 @@ export class Hud {
           <div class="diffs four">${opponents}</div>
           <div class="pick">Terrein</div>
           <div class="diffs two">${venues}</div>
-          <div class="pick">Beeldkwaliteit</div>
-          <div class="diffs two">${qualities}</div>
           <div class="actions">
             <button class="primary" data-start>Start wedstrijd</button>
             <button class="secondary" data-resume>Verder spelen</button>
           </div>
-          <p class="help">← → of 1 / 2 / 3 moeilijkheid · T tegenstander · V terrein · G beeldkwaliteit · Enter om te starten · Controller: stick, LB/RB terrein, A</p>
-          <p class="help">Passen: <b>tik</b> K / A voor een zachte pass, <b>houd in</b> voor een harde, lange pass. Houd <b>Spatie</b> / <b>LT</b> in tijdens het opladen om de bal op te tillen.</p>
+          <p class="help">← → of 1 / 2 / 3 moeilijkheid · T tegenstander · V terrein · Enter om te starten · Controller: stick, LB/RB terrein, A</p>
+          <p class="help"><b>K</b> / <b>A</b> speelt de bal <b>over de grond</b>, <b>J</b> / <b>B</b> <b>door de lucht</b>. Tik voor een zachte pass, houd langer in voor een harde pass; helemaal opladen (voorbij het streepje) is een <b>schot</b>. Tackelen: <b>L</b> / <b>X</b>.</p>
           <p class="help">Andere speler: <b>Q</b> / <b>Tab</b> / <b>LB</b> — nog eens drukken voor de volgende ploegmaat.</p>
           <p class="help">Wissels gebeuren vanzelf bij een onderbreking (na een goal, bal uit, …).</p>
         </div>
@@ -158,6 +150,7 @@ export class Hud {
     this.bench = q('[data-bench]')
     this.stamina = q('[data-stamina]')
     this.staminaFill = q('.sfill')
+    this.staminaText = q('[data-stext]')
     this.subToast = q('[data-subtoast]')
     this.subText = q('[data-subtext]')
     this.status = q('[data-status]')
@@ -170,8 +163,7 @@ export class Hud {
     this.power = q('.power')
     this.powerLabel = q('[data-plabel]')
     this.fill = q('.fill')
-    this.liftFill = q('.lfill')
-    this.liftHint = q('[data-lhint]')
+    this.powerKind = q('[data-pkind]')
     this.map = q('.minimap') as HTMLCanvasElement
     const ctx = this.map.getContext('2d')
     if (!ctx) throw new Error('minimap')
@@ -184,8 +176,6 @@ export class Hud {
       el.addEventListener('click', () => handlers.onSelect(el.dataset.diff as DifficultyId))
       el.addEventListener('dblclick', () => handlers.onStart())
     }
-    this.quals = Array.from(parent.querySelectorAll('[data-qual]')) as HTMLElement[]
-    for (const el of this.quals) el.addEventListener('click', () => handlers.onQuality(el.dataset.qual as Quality))
     this.opps = Array.from(parent.querySelectorAll('[data-opp]')) as HTMLElement[]
     for (const el of this.opps) el.addEventListener('click', () => handlers.onOpponent(el.dataset.opp as OpponentId))
     this.awayName = q('[data-awayname]')
@@ -202,10 +192,6 @@ export class Hud {
 
   canvas(): HTMLCanvasElement {
     return this.root.querySelector('canvas.view') as HTMLCanvasElement
-  }
-
-  selectQuality(q: Quality): void {
-    for (const el of this.quals) el.classList.toggle('on', el.dataset.qual === q)
   }
 
   selectOpponent(id: OpponentId): void {
@@ -264,6 +250,7 @@ export class Hud {
     this.staminaFill.style.width = `${Math.round(player.stamina * 100)}%`
     this.stamina.classList.toggle('low', player.stamina < 0.3)
     this.stamina.classList.toggle('tired', player.exhausted > 0)
+    this.staminaText.textContent = player.exhausted > 0 ? 'UITGEPUT — je loopt trager' : player.stamina < 0.3 ? 'bijna op' : ''
     const lines = device === 'gamepad' ? PAD : KEYBOARD
     const extra = padConnected && device === 'keyboard' ? 'Controller verbonden' : ''
     this.hints.innerHTML = [extra, ...lines].filter(Boolean).map((l) => `<div>${l}</div>`).join('')
@@ -283,12 +270,13 @@ export class Hud {
 
     const charging = match.charging || match.passCharging
     this.power.classList.toggle('show', charging)
-    this.power.classList.toggle('pass', match.passCharging)
-    this.powerLabel.textContent = match.passCharging ? 'PASS' : 'SCHOT'
     const value = match.charging ? match.shotPower : match.passPower
+    const shot = value >= SHOT_FROM
+    this.power.classList.toggle('pass', !shot)
+    this.power.classList.toggle('air', match.charging)
+    this.powerKind.textContent = match.charging ? 'LUCHT' : 'GROND'
+    this.powerLabel.textContent = shot ? 'SCHOT' : 'PASS'
     this.fill.style.width = `${Math.round(value * 100)}%`
-    this.liftFill.style.width = `${Math.round(match.lift * 100)}%`
-    this.liftHint.textContent = match.lift > 0.02 ? (match.lift > 0.6 ? 'hoog' : 'opgetild') : device === 'gamepad' ? 'LT' : 'houd Spatie in'
     this.drawMap(match)
   }
 

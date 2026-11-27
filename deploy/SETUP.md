@@ -5,10 +5,12 @@ The match is a static site. Vite builds it on this PC, and the Pi only serves th
 ```
 Browser
   └── Cloudflare Tunnel (jbouquet)
-        ├── regenboog.jbouquet.be  →  localhost:3000
-        ├── trackwise.jbouquet.be  →  localhost:8000
-        ├── misio.jbouquet.be      →  localhost:8765
-        └── hockey.jbouquet.be     →  localhost:8766
+        ├── regenboog.jbouquet.be   →  localhost:3000
+        ├── trackwise.jbouquet.be   →  localhost:8000
+        ├── misio.jbouquet.be       →  localhost:8765
+        ├── automation.jbouquet.be  →  localhost:8800
+        ├── change.jbouquet.be      →  localhost:8810
+        └── hockey.jbouquet.be      →  localhost:8766
 ```
 
 The deployer writes two things:
@@ -16,7 +18,7 @@ The deployer writes two things:
 - the built site in `/home/pi/hockey/site`
 - `serve.py` and the systemd unit `/etc/systemd/system/hockey.service`
 
-It leaves nginx, cloudflared, regenboog, trackwise, and misio as it found them. The Pi does not need Node.js. Each build gives the JavaScript and CSS a new file name, and `index.html` is sent with `Cache-Control: no-cache`, so a new upload is what the browser and Cloudflare fetch.
+It leaves nginx, cloudflared, regenboog, trackwise, misio, automation, and change control as it found them. The Pi does not need Node.js. Each build gives the JavaScript and CSS a new file name, and `index.html` is sent with `Cache-Control: no-cache`, so a new upload is what the browser and Cloudflare fetch.
 
 ## One-time Cloudflare hostname
 
@@ -56,7 +58,7 @@ The contents of `dist/` (the production build) and `deploy/serve.py`. Source, `n
 
 ## Checks the script runs
 
-Before it restarts anything, it records whether cloudflared, trackwise, nginx, misio, and the regenboog/trackwise/misio ports are up. After the restart it records them again. If one of those drops, the log says so.
+Before it restarts anything, it records whether cloudflared, trackwise, nginx, misio, automation, change control, and their ports are up. After the restart it records them again. If one of those drops, the log says so.
 
 On the Pi, the game itself is checked with a request to `http://127.0.0.1:8766/`.
 

@@ -4,14 +4,16 @@
 The match is built on this PC (Vite). The Pi only serves the files,
 on 127.0.0.1:8766 via systemd, beside the sites already there:
 
-  regenboog.jbouquet.be  -> localhost:3000  (pm2)
-  trackwise.jbouquet.be  -> localhost:8000  (systemd)
-  misio.jbouquet.be      -> localhost:8765  (systemd)
-  hockey.jbouquet.be     -> localhost:8766  (this script)
+  regenboog.jbouquet.be   -> localhost:3000  (pm2)
+  trackwise.jbouquet.be   -> localhost:8000  (systemd)
+  misio.jbouquet.be       -> localhost:8765  (systemd)
+  automation.jbouquet.be  -> localhost:8800  (systemd)
+  change.jbouquet.be      -> localhost:8810  (systemd)
+  hockey.jbouquet.be      -> localhost:8766  (this script)
 
 The Cloudflare public hostname is added once in the dashboard.
 This script does not edit nginx or cloudflared, and it does not
-restart regenboog, trackwise, or misio.
+restart regenboog, trackwise, misio, automation, or change control.
 
 Usage:
   .venv/Scripts/python deploy/deploy_hockey.py
@@ -48,6 +50,8 @@ RESERVED_PORTS = {
     3001: "regenboog",
     8000: "trackwise",
     8765: "misio",
+    8800: "automation",
+    8810: "change",
 }
 
 # Watched so a hockey restart cannot quietly take a neighbour down.
@@ -56,10 +60,12 @@ NEIGHBOR_PORTS = {
     3001: "regenboog",
     8000: "trackwise",
     8765: "misio",
+    8800: "automation",
+    8810: "change",
     80: "nginx",
     443: "nginx",
 }
-NEIGHBOR_UNITS = ("cloudflared", "trackwise", "nginx", "misio")
+NEIGHBOR_UNITS = ("cloudflared", "trackwise", "nginx", "misio", "automation-tracker", "change-control")
 
 SERVICE_NAME = "hockey"
 DEFAULT_PORT = 8766
@@ -104,7 +110,7 @@ def validate_remote_dir(remote_dir, username):
         raise ValueError(
             f"Remote folder must be a new directory inside {home}, such as {home}/hockey."
         )
-    blocked = ("regenboog", "trackwise", "misio")
+    blocked = ("regenboog", "trackwise", "misio", "automation", "change-control")
     lowered = path.lower()
     for name in blocked:
         if name in lowered:
@@ -379,7 +385,7 @@ SNAPSHOT_SCRIPT = r"""
 echo PORTS
 ss -ltnH || true
 echo UNITS
-for s in cloudflared trackwise nginx misio hockey; do
+for s in cloudflared trackwise nginx misio automation-tracker change-control hockey; do
   st=$(systemctl is-active "$s" 2>/dev/null || true)
   echo "$s ${st:-unknown}"
 done
@@ -576,7 +582,7 @@ class DeployApp:
 
         ttk.Label(
             app_frame,
-            text="The site is built on this PC, then copied to that folder. The service listens on 127.0.0.1 only. Misio stays on 8765, regenboog on 3000, TrackWise on 8000.",
+            text="The site is built on this PC, then copied to that folder. The service listens on 127.0.0.1 only. Regenboog stays on 3000, TrackWise on 8000, Misio on 8765, automation on 8800, and change control on 8810.",
             wraplength=680,
         ).grid(row=3, column=0, columnspan=2, sticky=tk.W, pady=(6, 0))
 

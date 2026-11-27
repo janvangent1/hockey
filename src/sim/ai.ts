@@ -137,11 +137,17 @@ export function desireFor(p: Player, view: AiSnapshot, pressing: Set<number>): D
   if (pressing.has(p.index)) {
     const leadX = view.ballX + view.ballVx * 0.18
     const leadZ = view.ballZ + view.ballVz * 0.18
+    // Stop short of the ball so the stick (0.82 m in front of the body) lands on it,
+    // instead of running the body onto the ball and overreaching with the stick.
+    const dx = leadX - p.x
+    const dz = leadZ - p.z
+    const d = hypot(dx, dz) || 1
+    const stop = Math.min(0.7, d)
     return {
-      x: leadX,
-      z: leadZ,
+      x: leadX - (dx / d) * stop,
+      z: leadZ - (dz / d) * stop,
       sprint: true,
-      face: Math.atan2(leadZ - p.z, leadX - p.x),
+      face: Math.atan2(dz, dx),
     }
   }
 

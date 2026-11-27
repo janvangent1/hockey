@@ -1,5 +1,6 @@
 import { readStandardPad, applyDeadzone } from '../input/controls'
 import { Match, SUB_INTERVAL } from './match'
+import { DIFFICULTIES } from './difficulty'
 import { inCircle, PITCH } from './pitch'
 import { evaluateBallOut, freeHit, restartForFoul } from './rules'
 import { BASIS_EAST, emptyActions, type InputActions } from './types'
@@ -103,9 +104,11 @@ export function runSimTests(): string[] {
   check('A is a pass', pressed.reading.pass, failures)
   check('left stick up moves forward', pressed.reading.moveY > 0.9, failures)
   check('right stick aims', pressed.reading.aimActive && pressed.reading.aimX > 0.5, failures)
-  const held = readStandardPad([0, 0, 1, 0], [0, 0, 0, 0], [])
+  const held = readStandardPad([0, 1, 0, 0], [0, 0, 0, 0], [])
   const letGo = readStandardPad(new Array(16).fill(0), [0, 0, 0, 0], held.nextDown)
-  check('letting go of X releases the shot', letGo.reading.shootReleased, failures)
+  check('letting go of B releases the lifted hit', letGo.reading.shootReleased, failures)
+  const tackleX = readStandardPad([0, 0, 1, 0], [0, 0, 0, 0], new Array(16).fill(false))
+  check('X tackles', tackleX.reading.tackle && !tackleX.reading.shoot, failures)
 
   // Switching player while the opponent has the ball, and cycling on repeated presses.
   const sw = new Match()
@@ -201,6 +204,24 @@ export function runSimTests(): string[] {
   check('exhausted is slower than jogging', tiredSpeed < 5.7 - 0.5, failures)
   hold(60 * 3, emptyActions())
   check('stamina recovers', runner.exhausted === 0 && runner.stamina > 0.3, failures)
+
+  // Easy mode: an opponent still wins the ball from a player who just stands still with it.
+  const still = new Match()
+  still.difficulty = DIFFICULTIES.easy
+  still.debugForcePlay()
+  const holder = still.players[still.controlled]
+  holder.x = 0
+  holder.z = 0
+  holder.facing = 0
+  still.ball.carrier = holder.index
+  holder.hasBall = true
+  let lost = false
+  for (let i = 0; i < 60 * 20 && !lost; i++) {
+    still.controlled = holder.index
+    step(still, 1)
+    lost = still.ball.carrier !== null && still.players[still.ball.carrier].team === 1
+  }
+  check('easy opponent steals from a standing player', lost, failures)
 
   return failures
 }

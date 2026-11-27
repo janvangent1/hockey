@@ -9,14 +9,14 @@ import { Match } from './sim/match'
 import { runSimTests } from './sim/simtest'
 import { DIFFICULTIES, DIFFICULTY_ORDER, type DifficultyId } from './sim/difficulty'
 import { OPPONENTS, OPPONENT_ORDER, type OpponentId } from './sim/teams'
-import { Post, type Quality } from './render/post'
+import { Post } from './render/post'
+import { loadBodyTemplate } from './render/body'
 import type { InputActions } from './sim/types'
 
 const STEP = 1 / 60
 const STORAGE_KEY = 'fieldhockey.difficulty'
 const VENUE_KEY = 'fieldhockey.venue'
 const OPPONENT_KEY = 'fieldhockey.opponent'
-const QUALITY_KEY = 'fieldhockey.quality'
 
 const app = document.querySelector('#app') as HTMLElement
 
@@ -27,7 +27,6 @@ let menuMode: MenuMode | null = 'start'
 let selected: DifficultyId = loadDifficulty()
 let venue: VenueId = loadVenue()
 let opponentId: OpponentId = loadOpponent()
-let quality: Quality = localStorage.getItem(QUALITY_KEY) === 'snel' ? 'snel' : 'mooi'
 
 function loadOpponent(): OpponentId {
   const saved = localStorage.getItem(OPPONENT_KEY)
@@ -48,7 +47,6 @@ const hud = new Hud(app, {
   onSelect: (id) => select(id),
   onVenue: (id) => selectVenue(id),
   onOpponent: (id) => selectOpponent(id),
-  onQuality: (q) => selectQuality(q),
   onPause: () => {
     if (menuMode === null) openPause()
   },
@@ -57,7 +55,8 @@ const hud = new Hud(app, {
 })
 const canvas = hud.canvas()
 const renderer = new THREE.WebGLRenderer({ canvas, antialias: true })
-renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2))
+// Sharp enough on high-DPI screens without drawing 4x the pixels.
+renderer.setPixelRatio(Math.min(window.devicePixelRatio, 1.25))
 renderer.outputColorSpace = THREE.SRGBColorSpace
 renderer.toneMapping = THREE.ACESFilmicToneMapping
 renderer.toneMappingExposure = 0.92
@@ -73,9 +72,14 @@ match.setOpponent(OPPONENTS[opponentId])
 hud.selectOpponent(opponentId)
 const actors = new Actors(scene, match)
 const camera = new MatchCamera()
+// The rigged player model loads in the background; until then the simple players are shown.
+// Add ?simpel to the address to keep the simple players (for slow computers or comparing).
+if (!new URLSearchParams(location.search).has('simpel')) {
+  loadBodyTemplate()
+    .then((t) => actors.useBodies(t, match))
+    .catch((err) => console.error('Player model could not be loaded, keeping simple players.', err))
+}
 const post = new Post(renderer, scene, camera.camera)
-post.setQuality(quality)
-hud.selectQuality(quality)
 const controls = new Controls()
 
 if (import.meta.env.DEV) {
@@ -95,7 +99,6 @@ function resize(): void {
   const height = window.innerHeight
   renderer.setSize(width, height, false)
   camera.resize(width, height)
-  post.setSize(width, height)
 }
 window.addEventListener('resize', resize)
 resize()
@@ -126,13 +129,6 @@ function selectOpponent(id: OpponentId): void {
   // Boards and crowd show the opponent's colours.
   world.dispose()
   world = buildWorld(scene, venue, OPPONENTS[id])
-}
-
-function selectQuality(q: Quality): void {
-  quality = q
-  localStorage.setItem(QUALITY_KEY, q)
-  post.setQuality(q)
-  hud.selectQuality(q)
 }
 
 function cycleOpponent(): void {
@@ -182,7 +178,6 @@ window.addEventListener('keydown', (event) => {
   else if (event.code === 'Digit3' || event.code === 'Numpad3') select('hard')
   else if (event.code === 'KeyV') toggleVenue()
   else if (event.code === 'KeyT') cycleOpponent()
-  else if (event.code === 'KeyG') selectQuality(quality === 'mooi' ? 'snel' : 'mooi')
   else if (event.code === 'Enter' || event.code === 'Space') {
     event.preventDefault()
     if (menuMode === 'pause') resume()
@@ -226,6 +221,43 @@ function swallowButtons(actions: InputActions): InputActions {
   }
 }
 
+/**
+ * Performance meter: F toggles an on-screen readout; every 5 s a summary is logged
+ * (it shows up in the launcher's log as "[browser info] perf ...").
+ */
+const perf = { frames: 0, worst: 0, logic: 0, draw: 0, players: 0, since: performance.now(), logAt: performance.now() + 5000 }
+const perfBox = document.createElement('div')
+perfBox.className = 'perf'
+perfBox.style.display = 'none'
+app.appendChild(perfBox)
+window.addEventListener('keydown', (event) => {
+  if (event.code === 'KeyF' && !event.repeat) perfBox.style.display = perfBox.style.display === 'none' ? 'block' : 'none'
+})
+
+function perfReport(now: number, frameMs: number, logicMs: number, drawMs: number, playersMs: number): void {
+  perf.frames++
+  perf.players += playersMs
+  perf.worst = Math.max(perf.worst, frameMs)
+  perf.logic += logicMs
+  perf.draw += drawMs
+  const span = now - perf.since
+  if (span < 1000) return
+  const fps = (perf.frames * 1000) / span
+  const info = renderer.info.render
+  const text = `${fps.toFixed(0)} fps · traagste frame ${perf.worst.toFixed(0)} ms · logica ${(perf.logic / perf.frames).toFixed(1)} ms (waarvan spelers ${(perf.players / perf.frames).toFixed(1)} ms) · tekenen ${(perf.draw / perf.frames).toFixed(1)} ms · ${info.calls} tekenopdrachten · ${(info.triangles / 1000).toFixed(0)}k driehoeken`
+  perfBox.textContent = text
+  if (now >= perf.logAt) {
+    perf.logAt = now + 5000
+    console.info(`perf ${text} · ${renderer.domElement.width}x${renderer.domElement.height}px`)
+  }
+  perf.frames = 0
+  perf.worst = 0
+  perf.logic = 0
+  perf.draw = 0
+  perf.players = 0
+  perf.since = now
+}
+
 let last = performance.now()
 let acc = 0
 /** Button taps from frames where no physics step ran (high refresh rate screens), kept for the next step. */
@@ -246,6 +278,8 @@ function withCarry(actions: InputActions): InputActions {
 }
 
 function frame(now: number): void {
+  const frameMs = now - last
+  const t0 = performance.now()
   const dt = Math.min(0.05, (now - last) / 1000) * debug.timeScale
   last = now
   let actions = controls.sample()
@@ -269,16 +303,21 @@ function frame(now: number): void {
       carry = guard === 0 ? actions : null
     }
   }
+  const ta = performance.now()
   actors.sync(match, dt)
-  world.update(dt, match)
+  const playersMs = performance.now() - ta
   if (debug.cam) {
     const [x, y, z, tx, ty, tz] = debug.cam
     const p = match.players[match.controlled]
     camera.camera.position.set(p.x + x, y, p.z + z)
     camera.camera.lookAt(p.x + tx, ty, p.z + tz)
   } else camera.update(match, dt)
+  world.update(dt, match, camera.camera)
   hud.update(match, controls.lastDevice, controls.padConnected)
+  const t1 = performance.now()
   post.render()
+  const t2 = performance.now()
+  perfReport(now, frameMs, t1 - t0, t2 - t1, playersMs)
   requestAnimationFrame(frame)
 }
 

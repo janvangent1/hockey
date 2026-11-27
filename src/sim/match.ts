@@ -44,8 +44,10 @@ const GRAVITY = 12
 /** Pass speed in m/s: a tap gives the minimum, a full hold the maximum. */
 export const PASS_MIN_SPEED = 10
 export const PASS_MAX_SPEED = 24
-/** Seconds of holding pass to reach full power. */
-const PASS_CHARGE_TIME = 0.6
+/** Seconds of holding to reach full power. */
+const CHARGE_TIME = 0.9
+/** Charge from which a hit becomes a shot rather than a pass (shown as a mark on the meter). */
+export const SHOT_FROM = 0.6
 
 interface Restrict {
   traveled: number
@@ -89,7 +91,7 @@ export class Match {
   phaseTime = 0
   team0AttacksPositive = true
   controlled = 0
-  cameraMode: CameraMode = 'broadcast'
+  cameraMode: CameraMode = 'side'
   inputDevice: Device = 'keyboard'
   shotPower = 0
   charging = false
@@ -145,7 +147,7 @@ export class Match {
     this.quarter = 1
     this.clock = QUARTER_SECONDS
     this.team0AttacksPositive = true
-    this.cameraMode = 'broadcast'
+    this.cameraMode = 'side'
     this.endAfterGoal = false
     this.resetSquad()
     this.teleportFormation()
@@ -198,7 +200,7 @@ export class Match {
     this.inputDevice = actions.device
     this.time += dt
     if (actions.toggleCamera && this.phase !== 'full') {
-      this.cameraMode = this.cameraMode === 'broadcast' ? 'side' : this.cameraMode === 'side' ? 'pro' : 'broadcast'
+      this.cameraMode = this.cameraMode === 'side' ? 'broadcast' : this.cameraMode === 'broadcast' ? 'pro' : 'side'
     }
     for (const p of this.players) {
       p.retrap = Math.max(0, p.retrap - dt)
@@ -357,44 +359,56 @@ export class Match {
     this.applyRestart(centerRestart(taker))
   }
 
+  /**
+   * Two buttons, same charge: one plays the ball along the ground, the other lifts it.
+   * Tap = soft pass, hold = harder pass, full charge (past SHOT_FROM) = a shot.
+   * passCharging/passPower track the ground button, charging/shotPower the lifted one.
+   */
   private handleUserStrike(dt: number, actions: InputActions, basis: Basis): void {
     const me = this.players[this.controlled]
     const can = me.hasBall || (this.phase === 'set' && this.taker === me.index && me.team === 0)
-    // Lift rises while the lift control is held (0.5 s to full) and falls back quickly when let go.
-    const liftTarget = Math.max(0, Math.min(1, actions.lift))
-    if (liftTarget > this.lift) this.lift = Math.min(liftTarget, this.lift + dt / 0.5)
-    else this.lift = Math.max(liftTarget, this.lift - dt / 0.25)
     if (!can) {
       this.resetCharge()
       return
     }
-    // Shot: press to start charging, hold to build power, release to hit.
-    if (actions.shoot) {
-      this.passCharging = false
-      this.passPower = 0
+    // Lifted (shoot button).
+    if (actions.shoot && !this.passCharging) {
       this.charging = true
-      this.shotPower = Math.max(this.shotPower, 0.28)
+      this.shotPower = 0
     }
-    if (this.charging && actions.shootHeld) this.shotPower = Math.min(1, this.shotPower + dt / 0.7)
-    const release = this.charging && (actions.shootReleased || (actions.shoot && !actions.shootHeld))
-    if (release) {
+    if (this.charging && actions.shootHeld) this.shotPower = Math.min(1, this.shotPower + dt / CHARGE_TIME)
+    this.lift = this.charging ? 1 : 0
+    if (this.charging && (actions.shootReleased || (actions.shoot && !actions.shootHeld))) {
       const dir = this.aimVector(me, actions, basis)
-      this.strike(me, dir.x, dir.z, this.shotPower, true, this.lift)
+      this.hit(me, dir.x, dir.z, this.shotPower, true)
       this.resetCharge()
       return
     }
     if (this.charging) return
-    // Pass: tap for a soft push pass, hold for a firmer pass, release to play it.
+    // Along the ground (pass button).
     if (actions.pass) {
       this.passCharging = true
       this.passPower = 0
     }
-    if (this.passCharging && actions.passHeld) this.passPower = Math.min(1, this.passPower + dt / PASS_CHARGE_TIME)
-    const passRelease = this.passCharging && (actions.passReleased || (actions.pass && !actions.passHeld))
-    if (passRelease) {
+    if (this.passCharging && actions.passHeld) this.passPower = Math.min(1, this.passPower + dt / CHARGE_TIME)
+    if (this.passCharging && (actions.passReleased || (actions.pass && !actions.passHeld))) {
       const dir = this.aimVector(me, actions, basis)
-      this.strike(me, dir.x, dir.z, this.passPower, false, this.lift)
+      this.hit(me, dir.x, dir.z, this.passPower, false)
       this.resetCharge()
+    }
+  }
+
+  /** Turn one 0..1 charge into a pass or a shot, along the ground or lifted. */
+  private hit(p: Player, dirX: number, dirZ: number, charge: number, lifted: boolean): void {
+    if (charge < SHOT_FROM) {
+      // Passes: 10..24 m/s. Lifted: a chip when soft, a high aerial when hard.
+      const u = charge / SHOT_FROM
+      this.strike(p, dirX, dirZ, u, false, lifted ? 0.55 + 0.45 * u : 0)
+    } else {
+      // Shots: carry on from the hardest pass (24 m/s) up to 32 m/s. Lifted shots rise to goal height.
+      const u = (charge - SHOT_FROM) / (1 - SHOT_FROM)
+      const power = (13 + u * 8) / 21
+      this.strike(p, dirX, dirZ, power, true, lifted ? 0.4 : 0)
     }
   }
 

@@ -36,10 +36,12 @@ export class MatchCamera {
       this.desired.set(p.x - fx * 8.2, 3.5, p.z - fz * 8.2)
       this.lookAt.set(p.x + fx * 7, 1.1, p.z + fz * 7)
     } else if (match.cameraMode === 'side') {
-      // Elevated side-line view, tracking the ball along the pitch.
-      const x = Math.max(-PITCH.halfL + 14, Math.min(PITCH.halfL - 14, ball.x))
-      this.desired.set(x, 26, PITCH.halfW + 26)
-      this.lookAt.set(x, 0, ball.z * 0.45)
+      // High tactical view from the side-line, looking steeply down; the pitch runs left-right
+      // and the camera slides along with the ball. This is the default view.
+      const x = Math.max(-PITCH.halfL + 24, Math.min(PITCH.halfL - 24, ball.x))
+      const z = ball.z * 0.3
+      this.desired.set(x, 46, z + 36)
+      this.lookAt.set(x, 0, z - 3)
     } else {
       if (ball.carrier !== null) {
         const team = match.players[ball.carrier].team

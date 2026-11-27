@@ -17,7 +17,7 @@ function browserLog(): Plugin {
       fetch('/__browser-log', { method: 'POST', body: JSON.stringify({ level, text }), keepalive: true }).catch(() => {})
     } catch {}
   }
-  for (const level of ['error', 'warn']) {
+  for (const level of ['error', 'warn', 'info']) {
     const original = console[level].bind(console)
     console[level] = (...args) => { original(...args); send(level, args) }
   }
