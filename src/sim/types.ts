@@ -1,8 +1,8 @@
 export type TeamId = 0 | 1
 export type Role = 'GK' | 'LB' | 'LCB' | 'RCB' | 'RB' | 'LM' | 'CM' | 'RM' | 'LW' | 'ST' | 'RW'
 export type PhaseKind = 'play' | 'set' | 'goal' | 'break' | 'full'
-export type RestartKind = 'free' | 'sideline' | 'back15' | 'back23' | 'corner' | 'center'
-export type Device = 'keyboard' | 'gamepad'
+export type RestartKind = 'free' | 'sideline' | 'back15' | 'back23' | 'corner' | 'longcorner' | 'center' | 'stroke'
+export type Device = 'keyboard' | 'gamepad' | 'touch'
 export type CameraMode = 'broadcast' | 'side' | 'pro'
 
 export interface Player {

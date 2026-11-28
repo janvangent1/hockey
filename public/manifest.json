@@ -1,0 +1,10 @@
+{
+  "name": "Veldhockey — Gantoise",
+  "short_name": "Hockey",
+  "start_url": "/",
+  "display": "fullscreen",
+  "orientation": "landscape",
+  "background_color": "#071018",
+  "theme_color": "#0b1a33",
+  "icons": [{ "src": "/favicon.svg", "sizes": "any", "type": "image/svg+xml" }]
+}

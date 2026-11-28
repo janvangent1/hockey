@@ -52,5 +52,15 @@ function browserLog(): Plugin {
 
 export default defineConfig({
   plugins: [browserLog()],
-  server: { port: 5173, strictPort: true },
+  server: {
+    port: 5173,
+    strictPort: true,
+    // Multiplayer, statistics and admin come from deploy/serve.py; start it locally on port 8766
+    // (python deploy/serve.py --site dist) to try them out while developing.
+    proxy: {
+      '/ws': { target: 'ws://127.0.0.1:8766', ws: true },
+      '/api': 'http://127.0.0.1:8766',
+      '/admin': 'http://127.0.0.1:8766',
+    },
+  },
 })

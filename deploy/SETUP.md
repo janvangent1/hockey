@@ -20,6 +20,25 @@ The deployer writes two things:
 
 It leaves nginx, cloudflared, regenboog, trackwise, misio, automation, and change control as it found them. The Pi does not need Node.js. Each build gives the JavaScript and CSS a new file name, and `index.html` is sent with `Cache-Control: no-cache`, so a new upload is what the browser and Cloudflare fetch.
 
+## Multiplayer, statistics and admin
+
+`serve.py` does more than serve files. It uses only the Python standard library, so nothing extra is installed on the Pi.
+
+- **`/ws`** is a WebSocket for the online lobby: names, rooms of two, chat, and passing messages between the two players of a room. The player who made the room runs the match in their browser and sends the state about 20 times a second. That is a few tens of kB/s per match through the Pi. Cloudflare tunnels pass WebSockets through without extra settings.
+- **Voice** goes directly between the two browsers (WebRTC). The Pi only passes the set-up messages. Connections go through Google's public STUN server. There is no TURN server, so on some strict networks (some company or school Wi-Fi) voice may not connect, while the match and chat still work.
+- **`/api/event`** counts what is played: matches, training, multiplayer, goals, field or hall, difficulty, opponent.
+- **Visits** to `/` are counted per day. Unique visitors are counted with a salted hash that changes every day. No IP addresses are stored.
+- **`/admin`** shows these statistics. The password is `100`. After 5 wrong tries in 10 minutes, that address is blocked for a while. A login stays valid for 12 hours.
+
+The statistics are in `/home/pi/hockey/data/stats.json`. The deployer replaces only `site/` and `serve.py`, so the statistics survive an update.
+
+To try multiplayer on this PC while developing, run the local server next to the Vite dev server. Vite forwards `/ws`, `/api` and `/admin` to it:
+
+```powershell
+npx vite build
+python deploy/serve.py --port 8766 --site dist --data deploy/data-local
+```
+
 ## One-time Cloudflare hostname
 
 The tunnel is managed in the Cloudflare dashboard, so this step is manual. Do it once, after the service is running.

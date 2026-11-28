@@ -708,3 +708,746 @@ body,
 .power.air .pkind {
   background: #4f7fd1;
 }
+
+/* Touch controls (tablets) */
+#app {
+  touch-action: none;
+  -webkit-user-select: none;
+  user-select: none;
+}
+
+#touch {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  display: none;
+}
+
+#touch.show {
+  display: block;
+}
+
+#touch .t-stickzone {
+  position: absolute;
+  left: 0;
+  bottom: 0;
+  width: 45%;
+  height: 65%;
+  pointer-events: auto;
+}
+
+#touch .t-base {
+  position: fixed;
+  left: 16%;
+  top: 72%;
+  width: 130px;
+  height: 130px;
+  margin: -65px 0 0 -65px;
+  border-radius: 50%;
+  background: rgba(255, 255, 255, 0.12);
+  border: 2px solid rgba(255, 255, 255, 0.35);
+  opacity: 0.6;
+}
+
+#touch .t-base.on {
+  opacity: 1;
+}
+
+#touch .t-knob {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: 58px;
+  height: 58px;
+  border-radius: 50%;
+  background: rgba(255, 255, 255, 0.75);
+  transform: translate(-50%, -50%);
+}
+
+#touch .t-buttons {
+  position: absolute;
+  right: 18px;
+  bottom: 24px;
+  width: 270px;
+  height: 230px;
+  pointer-events: none;
+}
+
+#touch .t-btn {
+  position: absolute;
+  pointer-events: auto;
+  border: none;
+  border-radius: 50%;
+  color: white;
+  font: 800 14px var(--font);
+  letter-spacing: 0.06em;
+  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.35);
+  touch-action: none;
+}
+
+#touch .t-btn.down {
+  transform: scale(0.92);
+  filter: brightness(1.25);
+}
+
+#touch .b-pass { right: 0; bottom: 0; width: 96px; height: 96px; background: rgba(61, 139, 79, 0.9); }
+#touch .b-shoot { right: 104px; bottom: 26px; width: 84px; height: 84px; background: rgba(79, 127, 209, 0.9); }
+#touch .b-tackle { right: 18px; bottom: 108px; width: 74px; height: 74px; background: rgba(214, 40, 57, 0.85); }
+#touch .b-switch { right: 112px; bottom: 120px; width: 64px; height: 64px; background: rgba(11, 26, 51, 0.85); font-size: 12px; }
+#touch .b-sprint { right: 196px; bottom: 6px; width: 70px; height: 70px; background: rgba(240, 162, 2, 0.88); color: #14213d; font-size: 12px; }
+#touch .b-camera { right: 200px; bottom: 150px; width: 50px; height: 50px; background: rgba(11, 26, 51, 0.75); font-size: 20px; }
+
+/* Make room for the on-screen buttons. */
+body.touch .staminabar { bottom: 260px; left: auto; right: 18px; transform: none; }
+body.touch .playercard { bottom: auto; top: 160px; }
+
+/* Training mode: no scoreboard, bench or minimap clutter */
+body.training .scoreboard,
+body.training .bench,
+body.training .level,
+body.training .subtoast {
+  display: none;
+}
+
+body.training .status {
+  font-size: 15px;
+}
+
+/* Loading screen (player model) */
+#menu .loading {
+  display: none;
+  align-items: center;
+  justify-content: center;
+  gap: 12px;
+  margin: 14px 0 0;
+  font-size: 14px;
+  color: rgba(255, 255, 255, 0.8);
+}
+
+#menu .lbar {
+  width: 220px;
+  height: 8px;
+  border-radius: 99px;
+  background: rgba(255, 255, 255, 0.12);
+  overflow: hidden;
+}
+
+#menu .lfill2 {
+  height: 100%;
+  width: 0%;
+  background: linear-gradient(90deg, #6cc0f0, #ffe08a);
+  transition: width 0.2s;
+}
+
+#menu button:disabled {
+  opacity: 0.45;
+  cursor: wait;
+}
+
+/*
+ * Small screens (small tablets, phones in landscape): keep what you need to play,
+ * drop the rest, and make the remaining panels and touch buttons more compact.
+ */
+@media (max-width: 900px), (max-height: 600px) {
+  .minimap,
+  .bench,
+  .level,
+  .hints {
+    display: none !important;
+  }
+
+  .scoreboard {
+    top: 8px;
+    left: 8px;
+    height: 30px;
+  }
+
+  .sb-team .abbr {
+    padding: 0 7px;
+    font-size: 14px;
+  }
+
+  .sb-team .score {
+    min-width: 26px;
+    font-size: 17px;
+  }
+
+  .sb-clock {
+    gap: 6px;
+    padding: 0 8px;
+    font-size: 14px;
+  }
+
+  .status {
+    top: 8px;
+    padding: 4px 10px;
+    font-size: 12px;
+    max-width: 46vw;
+  }
+
+  .pausebtn {
+    top: 8px;
+    right: 8px;
+    width: 32px;
+    height: 32px;
+  }
+
+  .playercard {
+    left: 8px;
+    min-width: 0;
+    height: 32px;
+    gap: 8px;
+  }
+
+  body.touch .playercard {
+    top: 46px;
+  }
+
+  .playercard .num {
+    min-width: 34px;
+    font-size: 17px;
+  }
+
+  .playercard .name {
+    font-size: 13px;
+  }
+
+  .playercard .role {
+    display: none;
+  }
+
+  .staminabar,
+  body.touch .staminabar {
+    padding: 4px 8px;
+    gap: 6px;
+  }
+
+  .staminabar .strack {
+    width: 120px;
+    height: 9px;
+  }
+
+  .staminabar .slabel {
+    font-size: 10px;
+  }
+
+  body.touch .staminabar {
+    bottom: auto;
+    top: 8px;
+    right: 48px;
+  }
+
+  .banner {
+    height: 76px;
+  }
+
+  .banner span {
+    font-size: 40px;
+  }
+
+  .banner em {
+    font-size: 16px;
+  }
+
+  .subtoast {
+    top: 44px;
+    font-size: 13px;
+    padding: 5px 10px;
+  }
+
+  .power {
+    bottom: 12px;
+  }
+
+  #touch .t-buttons {
+    transform: scale(0.78);
+    transform-origin: bottom right;
+  }
+
+  #touch .t-base {
+    width: 104px;
+    height: 104px;
+    margin: -52px 0 0 -52px;
+  }
+
+  #touch .t-knob {
+    width: 46px;
+    height: 46px;
+  }
+
+  #menu .card {
+    padding: 16px 18px 14px;
+    max-height: 94vh;
+    overflow-y: auto;
+  }
+
+  #menu h1 {
+    font-size: 34px;
+    margin-bottom: 8px;
+  }
+
+  #menu .diff {
+    padding: 8px 6px;
+  }
+
+  #menu .dname {
+    font-size: 16px;
+  }
+
+  #menu .dblurb,
+  #menu .help {
+    font-size: 11px;
+  }
+}
+
+#menu .actions {
+  flex-wrap: wrap;
+}
+
+/* Multiplayer lobby */
+#lobby {
+  position: absolute;
+  inset: 0;
+  display: none;
+  align-items: center;
+  justify-content: center;
+  pointer-events: auto;
+  background: radial-gradient(ellipse at center, rgba(4, 10, 18, 0.45), rgba(4, 10, 18, 0.8));
+  color: white;
+  z-index: 5;
+}
+
+#lobby .card {
+  position: relative;
+  width: min(860px, 94vw);
+  max-height: 94vh;
+  overflow: auto;
+  background: linear-gradient(160deg, rgba(19, 40, 77, 0.97), rgba(11, 26, 51, 0.97));
+  padding: 26px 30px 22px;
+  border-radius: 16px;
+  box-shadow: 0 20px 60px rgba(0, 0, 0, 0.5);
+  border-top: 4px solid var(--accent);
+  text-align: left;
+}
+
+#lobby .kicker {
+  font-size: 14px;
+  letter-spacing: 0.3em;
+  font-weight: 700;
+  color: var(--accent);
+}
+
+#lobby h1 {
+  margin: 4px 0 8px;
+  font-size: 44px;
+  font-style: italic;
+  font-weight: 800;
+  letter-spacing: 0.04em;
+  line-height: 1;
+}
+
+#lobby .pick {
+  font-size: 12px;
+  letter-spacing: 0.2em;
+  text-transform: uppercase;
+  color: rgba(255, 255, 255, 0.6);
+  margin: 14px 0 8px;
+}
+
+#lobby button,
+#lobby input,
+#lobby select {
+  font-family: var(--font);
+  font-size: 15px;
+  color: white;
+}
+
+#lobby button {
+  cursor: pointer;
+  border: none;
+}
+
+#lobby input,
+#lobby select {
+  background: rgba(255, 255, 255, 0.08);
+  border: 2px solid rgba(255, 255, 255, 0.14);
+  border-radius: 8px;
+  padding: 8px 10px;
+  outline: none;
+}
+
+#lobby input:focus,
+#lobby select:focus {
+  border-color: var(--accent);
+}
+
+#lobby select option {
+  color: #111;
+}
+
+#lobby .primary,
+#lobby .secondary {
+  font-weight: 800;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  padding: 9px 18px;
+  border-radius: 8px;
+}
+
+#lobby .primary {
+  background: var(--accent);
+  color: var(--navy);
+}
+
+#lobby .primary:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+
+#lobby .secondary {
+  background: rgba(255, 255, 255, 0.12);
+}
+
+#lobby .help {
+  margin: 10px 0 0;
+  font-size: 13px;
+  color: rgba(255, 255, 255, 0.65);
+}
+
+#lobby .help b {
+  color: var(--accent);
+}
+
+.lclose {
+  position: absolute;
+  top: 14px;
+  right: 14px;
+  width: 36px;
+  height: 36px;
+  border-radius: 50%;
+  background: rgba(255, 255, 255, 0.1);
+  font-size: 18px;
+}
+
+.lstatus {
+  font-size: 14px;
+  color: rgba(255, 255, 255, 0.75);
+}
+
+.lname {
+  margin-top: 16px;
+  gap: 10px;
+  align-items: flex-end;
+}
+
+.lname label {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  font-size: 13px;
+  color: rgba(255, 255, 255, 0.7);
+}
+
+.lmain {
+  grid-template-columns: 1.25fr 1fr;
+  gap: 22px;
+}
+
+.lrooms {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  max-height: 190px;
+  overflow: auto;
+}
+
+.lroomrow {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 8px 10px;
+  border-radius: 8px;
+  background: rgba(255, 255, 255, 0.06);
+}
+
+.lroomrow div {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.lroomrow span {
+  font-size: 12px;
+  color: rgba(255, 255, 255, 0.7);
+}
+
+.lroomrow em {
+  font-size: 13px;
+  color: rgba(255, 255, 255, 0.5);
+}
+
+.lempty,
+.lwait {
+  font-size: 14px;
+  color: rgba(255, 255, 255, 0.6);
+  font-style: italic;
+}
+
+.lcreate {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+}
+
+.lcreate .primary {
+  grid-column: span 2;
+}
+
+.lroominfo {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 12px;
+  border-radius: 10px;
+  background: rgba(255, 255, 255, 0.06);
+}
+
+.lsummary {
+  color: var(--accent);
+  font-weight: 700;
+}
+
+.lplayer i {
+  font-style: normal;
+  color: var(--accent);
+}
+
+.lroom .actions {
+  display: flex;
+  gap: 10px;
+  margin-top: 12px;
+}
+
+.lchat {
+  display: flex;
+  flex-direction: column;
+  min-height: 300px;
+}
+
+.lmsgs {
+  flex: 1;
+  min-height: 160px;
+  max-height: 260px;
+  overflow: auto;
+  padding: 8px 10px;
+  border-radius: 8px;
+  background: rgba(0, 0, 0, 0.25);
+  font-size: 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  word-break: break-word;
+}
+
+.lmsgs b {
+  color: var(--accent);
+}
+
+.lmsgs .lsys {
+  color: rgba(255, 255, 255, 0.55);
+  font-style: italic;
+}
+
+.lsay {
+  display: flex;
+  gap: 8px;
+  margin-top: 8px;
+}
+
+.lsay input {
+  flex: 1;
+  min-width: 0;
+}
+
+/* Microphone button (lobby and in-game) */
+.mic {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 10px;
+  padding: 8px 14px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.12);
+  font-weight: 700;
+  font-family: var(--font);
+  color: white;
+  border: none;
+  cursor: pointer;
+}
+
+.mic .micdot {
+  width: 12px;
+  height: 12px;
+  border-radius: 50%;
+  background: rgba(255, 255, 255, 0.4);
+}
+
+.mic.on {
+  background: rgba(40, 170, 90, 0.85);
+}
+
+.mic.on .micdot {
+  background: #fff;
+  box-shadow: 0 0 0 3px rgba(255, 255, 255, 0.35);
+}
+
+.gamemic {
+  position: absolute;
+  top: 18px;
+  right: 68px;
+  margin: 0;
+  height: 40px;
+  padding: 0 12px;
+  font-size: 13px;
+  background: rgba(11, 26, 51, 0.85);
+  pointer-events: auto;
+}
+
+/* In-game chat */
+.gamechat {
+  position: absolute;
+  left: 18px;
+  bottom: 120px;
+  width: min(380px, 60vw);
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  pointer-events: none;
+}
+
+.gmsgs div {
+  display: inline-block;
+  align-self: flex-start;
+  margin-top: 3px;
+  padding: 4px 9px;
+  border-radius: 6px;
+  background: rgba(11, 26, 51, 0.8);
+  font-size: 14px;
+  transition: opacity 1.2s;
+}
+
+.gmsgs div.old {
+  opacity: 0;
+}
+
+.gmsgs b {
+  color: var(--accent);
+  margin-right: 4px;
+}
+
+.gamechat form {
+  display: none;
+}
+
+.gamechat form.open {
+  display: block;
+  pointer-events: auto;
+}
+
+.gamechat input {
+  width: 100%;
+  box-sizing: border-box;
+  font-family: var(--font);
+  font-size: 15px;
+  color: white;
+  background: rgba(11, 26, 51, 0.92);
+  border: 2px solid var(--accent);
+  border-radius: 8px;
+  padding: 7px 10px;
+  outline: none;
+}
+
+@media (max-width: 760px) {
+  .lmain {
+    grid-template-columns: 1fr;
+  }
+  #lobby h1 {
+    font-size: 32px;
+  }
+  .gamemic span:last-child {
+    display: none;
+  }
+}
+
+/* Training instructions */
+.trainhelp {
+  position: absolute;
+  top: 70px;
+  left: 50%;
+  transform: translateX(-50%);
+  display: none;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+  padding: 12px 20px;
+  border-radius: 10px;
+  background: rgba(11, 26, 51, 0.88);
+  border-top: 3px solid var(--accent);
+  font-size: 15px;
+  text-align: center;
+  max-width: min(640px, 90vw);
+}
+
+.trainhelp.show {
+  display: flex;
+}
+
+.trainhelp b {
+  color: var(--accent);
+  letter-spacing: 0.2em;
+}
+
+.trainhelp i {
+  font-style: normal;
+  color: var(--accent);
+  font-weight: 700;
+}
+
+/* Short notice when the graphics are lowered automatically */
+.qtoast {
+  position: absolute;
+  left: 50%;
+  bottom: 70px;
+  transform: translateX(-50%);
+  padding: 6px 14px;
+  border-radius: 999px;
+  background: rgba(11, 26, 51, 0.85);
+  color: rgba(255, 255, 255, 0.85);
+  font-size: 13px;
+  pointer-events: none;
+  opacity: 0;
+}
+
+.qtoast.show {
+  animation: qtoast 3.5s ease forwards;
+}
+
+@keyframes qtoast {
+  0% { opacity: 0; }
+  10% { opacity: 1; }
+  80% { opacity: 1; }
+  100% { opacity: 0; }
+}
+
+#menu .adminlink {
+  display: inline-block;
+  margin-top: 10px;
+  font-size: 12px;
+  color: rgba(255, 255, 255, 0.45);
+  text-decoration: none;
+}
+
+#menu .adminlink:hover {
+  color: var(--accent);
+}

@@ -19,7 +19,7 @@ export interface OpponentTeam {
   number: string
   /** Goalkeeper shirt colour. */
   gk: number
-  /** 8 players, in formation order: keeper, 3 defenders, 3 midfielders, striker. */
+  /** Squad of 10: 8 start (shuffled each match), 2 start on the bench. */
   names: string[]
 }
 
@@ -34,7 +34,7 @@ export const OPPONENTS: Record<OpponentId, OpponentTeam> = {
     socks: 0xd62839,
     number: '#ffffff',
     gk: 0x14a56a,
-    names: ['Wout', 'Seppe', 'Bram', 'Jasper', 'Milan', 'Tuur', 'Senne', 'Lowie'],
+    names: ['Wout', 'Seppe', 'Bram', 'Jasper', 'Milan', 'Tuur', 'Senne', 'Lowie', 'Jarne', 'Arne'],
   },
   draken: {
     id: 'draken',
@@ -46,7 +46,7 @@ export const OPPONENTS: Record<OpponentId, OpponentTeam> = {
     socks: 0x1f8a4c,
     number: '#ffffff',
     gk: 0xf0a202,
-    names: ['Warre', 'Mathis', 'Ferre', 'Rune', 'Stan', 'Jens', 'Cyriel', 'Lander'],
+    names: ['Warre', 'Mathis', 'Ferre', 'Rune', 'Stan', 'Jens', 'Cyriel', 'Lander', 'Gilles', 'Joren'],
   },
   panters: {
     id: 'panters',
@@ -58,7 +58,7 @@ export const OPPONENTS: Record<OpponentId, OpponentTeam> = {
     socks: 0xf5c400,
     number: '#f5c400',
     gk: 0xd23b4a,
-    names: ['Wannes', 'Jef', 'Robbe', 'Sander', 'Thibo', 'Vic', 'Nand', 'Kobe'],
+    names: ['Wannes', 'Jef', 'Robbe', 'Sander', 'Thibo', 'Vic', 'Nand', 'Kobe', 'Daan', 'Toon'],
   },
   zeemeeuwen: {
     id: 'zeemeeuwen',
@@ -70,7 +70,7 @@ export const OPPONENTS: Record<OpponentId, OpponentTeam> = {
     socks: 0x14213d,
     number: '#14213d',
     gk: 0x14a56a,
-    names: ['Briek', 'Pim', 'Odin', 'Mauro', 'Lars', 'Mats', 'Ward', 'Tibo'],
+    names: ['Briek', 'Pim', 'Odin', 'Mauro', 'Lars', 'Mats', 'Ward', 'Tibo', 'Siebe', 'Lukas'],
   },
 }
 

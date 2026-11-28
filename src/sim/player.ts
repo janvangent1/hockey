@@ -1,4 +1,4 @@
-import { PITCH } from './pitch'
+import { MODE, PITCH } from './pitch'
 import type { Player, Role, TeamId } from './types'
 import { clamp, hypot } from './math'
 import { OPPONENTS } from './teams'
@@ -42,7 +42,7 @@ export const TEAM_SIZE = SHAPE.length
 
 /**
  * The user's team (team 0) is always Gantoise: a squad of 10.
- * The first 8 start (the first name is the goalkeeper); the last 2 start on the bench.
+ * Each match the line-up is shuffled: a random keeper, and two random players start on the bench.
  * Shirt numbers follow this order (1..10).
  */
 export const GANTOISE_SQUAD = ['Jeroom', 'Cas', 'Victor', 'Walt', 'Gustave', 'Kasper', 'Raphaël', 'Leo', 'Aster', 'Alexandre']
@@ -100,24 +100,6 @@ export function attacksPositive(team: TeamId, team0AttacksPositive: boolean): bo
   return team === 0 ? team0AttacksPositive : !team0AttacksPositive
 }
 
-/** Formation slot. depth 0 is the team's own goal line. lane -1 is that team's left. */
-export function formationPoint(
-  p: Player,
-  ballX: number,
-  team0AttacksPositive: boolean,
-): { x: number; z: number } {
-  const attacksPos = attacksPositive(p.team, team0AttacksPositive)
-  const defX = attacksPos ? -PITCH.halfL : PITCH.halfL
-  const attX = -defX
-  const span = attX - defX
-  const ballDepth = clamp((ballX - defX) / span, 0, 1)
-  const depth = clamp(p.depth + ballDepth * 0.16, 0.03, 0.9)
-  const x = defX + span * depth
-  const leftSign = attacksPos ? 1 : -1
-  const z = p.lane * leftSign * (PITCH.halfW - 4.2)
-  return { x, z }
-}
-
 export function stickPoint(p: Player): { x: number; z: number } {
   return {
     x: p.x + Math.cos(p.facing) * 0.82,
@@ -159,7 +141,9 @@ export function clampOutfield(p: Player): void {
 export function clampGoalkeeper(p: Player, team0AttacksPositive: boolean): void {
   const defendsPositive = !attacksPositive(p.team, team0AttacksPositive)
   const goalX = defendsPositive ? PITCH.halfL : -PITCH.halfL
-  const inner = goalX + (defendsPositive ? -1 : 1) * PITCH.area23
+  // U10 outdoor: the keeper may not leave the circle plus the 5 m dotted line around it.
+  const reach = MODE.indoor ? PITCH.area23 : PITCH.circleR + PITCH.five
+  const inner = goalX + (defendsPositive ? -1 : 1) * reach
   const minX = Math.min(goalX - 0.3, inner)
   const maxX = Math.max(goalX - 0.3, inner)
   p.x = clamp(p.x, minX, maxX)

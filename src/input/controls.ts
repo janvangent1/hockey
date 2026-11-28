@@ -1,5 +1,6 @@
 import type { Device, InputActions } from '../sim/types'
 import { emptyActions } from '../sim/types'
+import type { TouchControls, TouchState } from './touch'
 
 const DEADZONE = 0.18
 
@@ -22,6 +23,8 @@ export interface PadReading {
   toggleCamera: boolean
   menu: boolean
   sprint: boolean
+  /** D-pad up/down: camera zoom in (+1) or out (-1) while held. */
+  zoom: number
   moveX: number
   moveY: number
   aimX: number
@@ -58,6 +61,7 @@ export function readStandardPad(
     toggleCamera: edge(5),
     menu: edge(9),
     sprint: (buttons[7] ?? 0) > 0.55,
+    zoom: (down[12] ? 1 : 0) - (down[13] ? 1 : 0),
     lift: 0,
     moveX,
     moveY,
@@ -69,8 +73,7 @@ export function readStandardPad(
   return { reading, nextDown: down }
 }
 
-const MOVE_KEYS = new Set(['KeyW', 'KeyA', 'KeyS', 'KeyD'])
-const AIM_KEYS = new Set(['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'])
+const MOVE_KEYS = new Set(['KeyW', 'KeyA', 'KeyS', 'KeyD', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'])
 
 /**
  * Keyboard and Xbox-style pad share one action map.
@@ -88,6 +91,22 @@ export class Controls {
   private prevMouseShoot = false
   private prevPad: boolean[] = []
   private keyEdge = new Set<string>()
+  private touch: TouchControls | null = null
+  private prevTouch: Partial<TouchState> = {}
+  /** Camera zoom asked for since the last `takeZoom` (positive = closer). */
+  private zoomAsk = 0
+  private padZoom = 0
+
+  /** Use the on-screen touch controls as a third input device. */
+  attachTouch(touch: TouchControls): void {
+    this.touch = touch
+  }
+
+  private touchActive(): boolean {
+    const t = this.touch?.state
+    if (!t) return false
+    return t.moveX !== 0 || t.moveY !== 0 || t.pass || t.shoot || t.tackle || t.switchPlayer || t.sprint || t.camera
+  }
 
   constructor(target: Window = window) {
     target.addEventListener('keydown', (event) => {
@@ -96,6 +115,20 @@ export class Controls {
       this.keys.add(event.code)
       this.keyEdge.add(event.code)
     })
+    // Zoom: + and - (main keys or keypad), whatever the keyboard layout.
+    target.addEventListener('keydown', (event) => {
+      if (event.key === '+' || event.key === '=' || event.code === 'NumpadAdd') this.zoomAsk += 0.25
+      else if (event.key === '-' || event.code === 'NumpadSubtract') this.zoomAsk -= 0.25
+    })
+    target.addEventListener(
+      'wheel',
+      (event) => {
+        // Trackpads send many small steps, a mouse wheel ~100 per notch: both feel the same.
+        const lines = event.deltaMode === 0 ? event.deltaY / 100 : event.deltaMode === 1 ? event.deltaY / 3 : event.deltaY
+        this.zoomAsk -= Math.max(-1, Math.min(1, lines)) * 0.15
+      },
+      { passive: true },
+    )
     target.addEventListener('keyup', (event) => {
       this.keys.delete(event.code)
     })
@@ -121,17 +154,48 @@ export class Controls {
     })
   }
 
+  /** Extra camera zoom wanted since the last call (positive = closer). `dt` drives the D-pad. */
+  takeZoom(dt: number): number {
+    const z = this.zoomAsk + this.padZoom * dt * 0.9
+    this.zoomAsk = 0
+    return z
+  }
+
+  /** Add zoom from elsewhere (pinching on the touch screen). */
+  addZoom(amount: number): void {
+    this.zoomAsk += amount
+  }
+
   sample(): InputActions {
     const pad = this.samplePad()
+    this.padZoom = pad?.zoom ?? 0
     const keyActive = this.keyboardActive()
-    if (pad?.active) this.lastDevice = 'gamepad'
+    const touchActive = this.touchActive()
+    if (touchActive) this.lastDevice = 'touch'
+    else if (pad?.active) this.lastDevice = 'gamepad'
     else if (keyActive) this.lastDevice = 'keyboard'
 
     const usePad = this.lastDevice === 'gamepad' && pad
     const actions = emptyActions()
     actions.device = this.lastDevice
 
-    if (usePad && pad) {
+    if (this.lastDevice === 'touch' && this.touch) {
+      const t = this.touch.state
+      const p = this.prevTouch
+      actions.moveX = t.moveX
+      actions.moveY = t.moveY
+      actions.sprint = t.sprint
+      actions.pass = t.pass && !p.pass
+      actions.passHeld = t.pass
+      actions.passReleased = !t.pass && p.pass === true
+      actions.shoot = t.shoot && !p.shoot
+      actions.shootHeld = t.shoot
+      actions.shootReleased = !t.shoot && p.shoot === true
+      actions.tackle = t.tackle && !p.tackle
+      actions.switchPlayer = t.switchPlayer && !p.switchPlayer
+      actions.toggleCamera = t.camera && !p.camera
+      this.prevTouch = { ...t }
+    } else if (usePad && pad) {
       actions.moveX = pad.moveX
       actions.moveY = pad.moveY
       actions.aimX = pad.aimX
@@ -150,29 +214,21 @@ export class Controls {
       actions.toggleCamera = pad.toggleCamera
       actions.menu = pad.menu
     } else {
-      const up = this.keys.has('KeyW')
-      const down = this.keys.has('KeyS')
-      const left = this.keys.has('KeyA')
-      const right = this.keys.has('KeyD')
+      // Keys are read by physical position (event.code): on AZERTY the Z Q S D keys sit where
+      // W A S D are on QWERTY, so both layouts work. The arrow keys move as well.
+      const up = this.keys.has('KeyW') || this.keys.has('ArrowUp')
+      const down = this.keys.has('KeyS') || this.keys.has('ArrowDown')
+      const left = this.keys.has('KeyA') || this.keys.has('ArrowLeft')
+      const right = this.keys.has('KeyD') || this.keys.has('ArrowRight')
       actions.moveX = (right ? 1 : 0) - (left ? 1 : 0)
       actions.moveY = (up ? 1 : 0) - (down ? 1 : 0)
-      const aUp = this.keys.has('ArrowUp')
-      const aDown = this.keys.has('ArrowDown')
-      const aLeft = this.keys.has('ArrowLeft')
-      const aRight = this.keys.has('ArrowRight')
-      actions.aimX = (aRight ? 1 : 0) - (aLeft ? 1 : 0)
-      actions.aimY = (aUp ? 1 : 0) - (aDown ? 1 : 0)
-      const aimMag = Math.hypot(actions.aimX, actions.aimY)
-      if (aimMag > 1) {
-        actions.aimX /= aimMag
-        actions.aimY /= aimMag
-      }
       const moveMag = Math.hypot(actions.moveX, actions.moveY)
       if (moveMag > 1) {
         actions.moveX /= moveMag
         actions.moveY /= moveMag
       }
-      actions.aimActive = aimMag > 0.01
+      // No separate aiming on the keyboard: the ball goes where the player faces.
+      actions.aimActive = false
       actions.sprint = this.keys.has('ShiftLeft') || this.keys.has('ShiftRight')
       actions.pass = this.keyEdge.has('KeyK') || (this.mousePass && !this.prevMousePass)
       const passDown = this.keys.has('KeyK') || this.mousePass
@@ -201,7 +257,7 @@ export class Controls {
 
   private keyboardActive(): boolean {
     for (const code of this.keys) {
-      if (MOVE_KEYS.has(code) || AIM_KEYS.has(code) || code.startsWith('Shift')) return true
+      if (MOVE_KEYS.has(code) || code.startsWith('Shift')) return true
       if (code === 'KeyK' || code === 'KeyJ' || code === 'KeyL' || code === 'KeyQ' || code === 'KeyC' || code === 'Tab' || code === 'Space') {
         return true
       }

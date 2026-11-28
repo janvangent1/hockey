@@ -2,7 +2,7 @@ import { aiSpeed, chooseStrike, desireFor, pressersOf, type AiSnapshot, type Str
 import { Ball } from './ball'
 import { OPPONENTS, type OpponentTeam } from './teams'
 import { DIFFICULTIES, settingsFor, type Difficulty } from './difficulty'
-import { hypot } from './math'
+import { clamp, hypot } from './math'
 import {
   accelerate,
   attacksPositive,
@@ -23,7 +23,7 @@ import {
   stickPoint,
   turnToward,
 } from './player'
-import { inCircle, PITCH } from './pitch'
+import { goalXOf, inAttackingHalf, inCircle, inPitch, intoField, MODE, PITCH } from './pitch'
 import {
   centerRestart,
   evaluateBallOut,
@@ -31,10 +31,15 @@ import {
   pointToSegment,
   restartForFoul,
 } from './rules'
-import type { Basis, CameraMode, Device, InputActions, PhaseKind, Player, Restart, RestartKind, TeamId } from './types'
+import type { Basis, CameraMode, Device, InputActions, PhaseKind, Player, Restart, RestartKind, Role, TeamId } from './types'
 import { otherTeam } from './types'
 
+/** Length of a period in game seconds (outdoor U10: 2 halves; indoor: 4 quarters). */
 export const QUARTER_SECONDS = 180
+/** Indoor (6 against 6): these positions sit out, 2 per team. */
+const INDOOR_PARKED: Role[] = ['LCB', 'CM']
+/** A lifted ball above knee height near a player is dangerous (U10: high balls only at goal). */
+const KNEE = 0.55
 /** Seconds of match time between rolling substitutions (made at the next stoppage). */
 export const SUB_INTERVAL = 60
 
@@ -57,13 +62,70 @@ interface Restrict {
 
 /** Things that happened this step, for animation and effects. The renderer drains the list. */
 export interface SimEvent {
-  kind: 'shot' | 'pass' | 'tackle' | 'steal' | 'trap' | 'save' | 'sub'
+  kind: 'shot' | 'pass' | 'tackle' | 'steal' | 'trap' | 'save' | 'sub' | 'whistle' | 'board'
   player: number
   power: number
   /** 0..1 how much the ball was lifted (shots and passes). */
   lift?: number
   /** For a steal: the player who lost the ball. */
   victim?: number
+  /** For a whistle: which umpire signal to show. */
+  signal?: UmpireSignal
+  /** For an offence: the penalty signal that follows ('free' or 'corner'). */
+  penalty?: UmpireSignal
+  /** For a whistle: the team that gets the ball, and where it happened. */
+  team?: TeamId
+  x?: number
+  z?: number
+}
+
+/**
+ * Umpire hand signals, after the FIH Rules of Hockey (Umpiring, Rule 4). For an offence
+ * ('foot', 'obstruction') the umpire first shows the offence, then the penalty.
+ */
+export type UmpireSignal = 'free' | 'foot' | 'obstruction' | 'dangerous' | 'sideline' | 'back15' | 'longcorner' | 'corner' | 'stroke' | 'goal' | 'end'
+
+/** The match state the host sends to the guest in multiplayer (about 20 times a second). */
+export interface NetSnapshot {
+  /** Per player: x, z, facing, vx, vz, hasBall, stamina, exhausted, retrap. */
+  p: number[]
+  /** Per player: name, number, skin. */
+  id: (string | number)[]
+  /** Players sitting out (indoor 6 against 6, training). */
+  pk: number[]
+  /** Ball: x, y, z, vx, vy, vz, carrier (-1 = loose). */
+  b: number[]
+  s: [number, number]
+  q: number
+  c: number
+  ph: PhaseKind
+  pt: number
+  msg: string
+  st: string
+  sd: string
+  stop: number
+  /** Humans: controlled, charging, shotPower, passCharging, passPower, lift. */
+  h: number[][]
+  gt: TeamId
+  sc: string
+  t0: boolean
+  mark: [number, number] | null
+  bench: Identity[]
+  benchOpp: Identity[]
+  sub: string
+  subAt: number
+  time: number
+  ev: SimEvent[]
+}
+
+export interface HumanState {
+  controlled: number
+  team: TeamId
+  charging: boolean
+  shotPower: number
+  passCharging: boolean
+  passPower: number
+  lift: number
 }
 
 interface Windup {
@@ -78,7 +140,9 @@ const RESTART_LABEL: Record<RestartKind, string> = {
   sideline: 'Inslag',
   back15: '15 m-slag',
   back23: '23 m-slag',
+  longcorner: 'Lange corner',
   corner: 'Strafcorner',
+  stroke: 'Strafbal',
 }
 
 export class Match {
@@ -86,7 +150,7 @@ export class Match {
   readonly ball = new Ball()
   readonly score: [number, number] = [0, 0]
   quarter = 1
-  clock = QUARTER_SECONDS
+  clock = PITCH.periodSeconds
   phase: PhaseKind = 'set'
   phaseTime = 0
   team0AttacksPositive = true
@@ -103,6 +167,39 @@ export class Match {
   readonly events: SimEvent[] = []
   private windups = new Map<number, Windup>()
   time = 0
+  /**
+   * Multiplayer: the second human (team 1 when playing against each other, team 0 together).
+   * The first human uses the fields `controlled`, `charging`, `shotPower`, ... as before.
+   */
+  human2: HumanState | null = null
+  /** Team of the human currently being processed (0 for the first human). */
+  private userTeam: TeamId = 0
+  /*
+   * Training mode: just the user and the opponents' keeper, a slalom of cones in front of goal,
+   * a lap timer from the start line to the goal, and the ball straight back after a goal or out.
+   */
+  training = false
+  trainingGoals = 0
+  /** Lap time of the last goal in training, and the best one (seconds). */
+  lastLap: number | null = null
+  bestLap: number | null = null
+  /** Training gates: the centre of each pair of cones, and whether the user went through. */
+  readonly cones: { x: number; z: number; state: 'open' | 'done' | 'missed' }[] = []
+  private lapStart: number | null = null
+  private trainingResetAt = -1
+  private trainingStartX = 0
+  /** Training: where the start line is (x). */
+  get trainingLine(): number {
+    return this.trainingStartX
+  }
+  /** Players left out of a training session (kept off the field and hidden). */
+  private readonly parked = new Set<number>()
+  /** Penalty corner set-up: where each player waits until the ball is injected. */
+  private readonly cornerHold = new Map<number, { x: number; z: number; face: number }>()
+  /** After a corner injection: the goal (+1 / -1) where the ball must leave the circle before a goal counts. */
+  private cornerExit = 0
+  /** Computer players sprinting this step (they don't recover stamina meanwhile). */
+  private readonly aiSprinting = new Set<number>()
   private sinceSub = 0
   /** Seconds each Gantoise player has been on the field since they last came on. */
   private stint = new Map<string, number>()
@@ -116,6 +213,15 @@ export class Match {
   scorer = ''
   /** Last player of each team to play the ball (to credit goals). */
   private lastTouchBy: [number, number] = [-1, -1]
+  /** A stoppage: play is frozen for a moment to show what the umpire whistled for. */
+  stopTitle = ''
+  stopDetail = ''
+  private stopTime = 0
+  /** Seconds the ball carrier has been standing (almost) still. */
+  private carrierStill = 0
+  private pendingRestart: Restart | null = null
+  /** Opponent players waiting on the bench. */
+  benchOpp: Identity[] = []
   /** Gantoise players waiting on the bench. */
   bench: Identity[] = []
   /** Latest substitution, e.g. "Aster ⇄ Cas", and the match time it happened (for the HUD). */
@@ -128,8 +234,12 @@ export class Match {
   private restrict: Restrict | null = null
   private whistleCool = 0.4
   private lastTouch: TeamId = 0
-  private lastTouchHit = false
-  private lastTouchIsGk = false
+  /** The last touch was a defender's hit towards their own back-line (over it = penalty corner). */
+  private deliberateOut = false
+  /** A lifted ball in the air: who played it, from where, and whether it was a shot at goal. */
+  private highBall: { team: TeamId; by: number; x: number; z: number; atGoal: boolean } | null = null
+  /** A penalty stroke being taken: until when, and which goal. */
+  private strokeLive: { team: TeamId; goalPositive: boolean; until: number } | null = null
   private eligiblePos = false
   private eligibleNeg = false
   private lastCarrier: number | null = null
@@ -142,13 +252,17 @@ export class Match {
   }
 
   startMatch(): void {
+    this.training = false
+    this.parked.clear()
     this.score[0] = 0
     this.score[1] = 0
     this.quarter = 1
-    this.clock = QUARTER_SECONDS
+    this.clock = PITCH.periodSeconds
     this.team0AttacksPositive = true
     this.cameraMode = 'side'
     this.endAfterGoal = false
+    this.strokeLive = null
+    this.highBall = null
     this.resetSquad()
     this.teleportFormation()
     this.applyRestart(centerRestart(0))
@@ -173,6 +287,7 @@ export class Match {
 
   hudStatus(): string {
     if (this.phase === 'full') return 'Einde wedstrijd — druk K of A om opnieuw te spelen'
+    if (this.stopTime > 0) return this.stopTitle
     if (this.phase === 'goal') return 'Goal!'
     if (this.phase === 'break') return this.message
     if (this.phase === 'set') return this.message
@@ -184,6 +299,7 @@ export class Match {
   }
 
   banner(): string {
+    if (this.stopTime > 0) return this.stopTitle
     if (this.phase === 'goal') return `Goal  ·  ${this.teamName(this.goalTeam)}`
     if (this.phase === 'full') return 'Einde wedstrijd'
     if (this.phase === 'break') return this.message
@@ -191,12 +307,17 @@ export class Match {
   }
 
   /** Where the 5 m ring should sit, if a restart has not been taken. */
+  /** The kind of restart being set up, or null in open play. */
+  restartKind(): RestartKind | null {
+    return this.phase === 'set' && this.restart ? this.restart.kind : null
+  }
+
   setPieceMark(): { x: number; z: number } | null {
     if (this.phase !== 'set' || !this.restart) return null
     return { x: this.restart.x, z: this.restart.z }
   }
 
-  step(dt: number, actions: InputActions, basis: Basis): void {
+  step(dt: number, actions: InputActions, basis: Basis, actions2: InputActions | null = null, basis2: Basis | null = null): void {
     this.inputDevice = actions.device
     this.time += dt
     if (actions.toggleCamera && this.phase !== 'full') {
@@ -209,8 +330,23 @@ export class Match {
     }
     this.whistleCool = Math.max(0, this.whistleCool - dt)
 
+    // Whistle: everything stands still while the decision is shown, then the restart follows.
+    if (this.stopTime > 0) {
+      this.stopTime -= dt
+      if (this.pendingRestart) this.retreat(this.pendingRestart, dt)
+      if (this.stopTime <= 0 && this.pendingRestart) {
+        const r = this.pendingRestart
+        this.pendingRestart = null
+        this.stopTitle = ''
+        this.stopDetail = ''
+        this.applyRestart(r)
+      }
+      return
+    }
+
     if (this.phase === 'goal') {
       this.phaseTime -= dt
+      this.walkToKickoff(dt, otherTeam(this.goalTeam))
       if (this.phaseTime <= 0) {
         if (this.endAfterGoal) this.endQuarter()
         else this.applyRestart(centerRestart(otherTeam(this.goalTeam)))
@@ -227,8 +363,12 @@ export class Match {
       return
     }
 
-    if (actions.switchPlayer && (this.phase === 'play' || (this.phase === 'set' && this.taker !== this.controlled))) {
+    if (!this.training && actions.switchPlayer && (this.phase === 'play' || (this.phase === 'set' && this.taker !== this.controlled))) {
       this.switchControl()
+    }
+    const a2 = this.human2 && actions2 && basis2 ? actions2 : null
+    if (a2 && a2.switchPlayer && (this.phase === 'play' || (this.phase === 'set' && this.taker !== this.human2?.controlled))) {
+      this.asHuman2(() => this.switchControl())
     }
 
     const prevX = this.ball.x
@@ -236,16 +376,20 @@ export class Match {
     const prevZ = this.ball.z
 
     this.handleUserStrike(dt, actions, basis)
+    if (a2 && basis2) this.asHuman2(() => this.handleUserStrike(dt, a2, basis2))
     if (this.phase === 'set') this.phaseTime += dt
     this.handleAiStrike(dt)
 
     const selfPass = this.wantsSelfPass(actions, basis)
-    this.movePlayers(dt, actions, basis, selfPass)
+    const selfPass2 = a2 && basis2 ? this.asHuman2(() => this.wantsSelfPass(a2, basis2)) : false
+    this.movePlayers(dt, actions, basis, selfPass || selfPass2, a2, basis2)
     if (selfPass) this.giveBall(this.players[this.controlled])
+    else if (selfPass2 && this.human2) this.giveBall(this.players[this.human2.controlled])
 
     if (this.phase === 'set') {
       this.pinTaker()
       this.pushOpponents()
+      if (this.restart?.kind === 'center') this.keepOwnHalf()
     } else if (this.ball.carrier !== null) {
       this.carryBall()
     } else if (!this.goalkeeperSave(dt)) {
@@ -256,46 +400,68 @@ export class Match {
 
     const offPitch = Math.abs(this.ball.x) > PITCH.halfL || Math.abs(this.ball.z) > PITCH.halfW
     if (this.phase !== 'set' && this.ball.carrier === null && !offPitch) this.pickup()
-    this.tackles(actions)
+    // How long the carrier has been standing (almost) still: a ball that isn't moving is easy to win.
+    const holder = this.ball.carrier !== null ? this.players[this.ball.carrier] : null
+    this.carrierStill = holder && this.phase === 'play' && hypot(holder.vx, holder.vz) < 1.2 ? this.carrierStill + dt : 0
+    this.tackles(actions, a2)
 
     if (this.phase !== 'play' && this.phase !== 'set') return
+
+    if (this.training) {
+      this.trainingStep(prevX, prevY, prevZ)
+      return
+    }
+
+    if (this.cornerExit !== 0 && !inCircle(this.ball.x, this.ball.z, this.cornerExit > 0)) this.cornerExit = 0
 
     if (this.restrict) {
       this.restrict.traveled += hypot(this.ball.x - prevX, this.ball.z - prevZ)
       const attack = this.restrict.team
-      if (this.lastTouch !== attack || this.restrict.traveled >= 5) {
+      if (this.lastTouch !== attack || this.restrict.traveled >= PITCH.freeDist) {
         this.restrict = null
       } else if (inCircle(this.ball.x, this.ball.z, this.restrict.attackPositive)) {
-        this.applyRestart(freeHit(otherTeam(attack), prevX, prevZ, this.team0AttacksPositive))
-        this.message = 'Te vroeg in de cirkel gespeeld'
+        this.callStop(freeHit(otherTeam(attack), prevX, prevZ, this.team0AttacksPositive), 'TE VROEG IN DE CIRKEL', 'free')
         return
       }
     }
 
+    if (this.dangerousBall()) return
     const event = evaluateBallOut(
       { prevX, prevY, prevZ, x: this.ball.x, y: this.ball.y, z: this.ball.z },
       this.lastTouch,
-      this.lastTouchHit,
-      this.lastTouchIsGk,
+      this.deliberateOut,
       this.eligiblePos,
       this.eligibleNeg,
       this.team0AttacksPositive,
     )
     if (event?.type === 'goal') {
+      this.strokeLive = null
       this.scoreGoal(event.team)
     } else if (event?.type === 'restart') {
-      this.applyRestart(event.restart)
+      if (this.strokeLive) {
+        this.endStroke()
+        return
+      }
+      const r = event.restart
+      const title = r.kind === 'sideline' ? 'INSLAG' : r.kind === 'back15' ? '15 M-SLAG' : r.kind === 'longcorner' ? 'LANGE CORNER' : RESTART_LABEL[r.kind].toUpperCase()
+      const why = r.kind === 'sideline' ? 'Bal over de zijlijn' : r.kind === 'corner' ? 'Verdediger speelde de bal bewust over de achterlijn' : 'Bal over de achterlijn'
+      this.callStop(r, title, r.kind === 'sideline' ? 'sideline' : r.kind === 'back15' ? 'back15' : r.kind === 'longcorner' ? 'longcorner' : 'corner', why)
       return
     } else if (this.phase === 'play') {
       if (!inCircle(this.ball.x, this.ball.z, true)) this.eligiblePos = false
       if (!inCircle(this.ball.x, this.ball.z, false)) this.eligibleNeg = false
-      if (this.whistleCool <= 0) this.fouls()
+      if (this.strokeLive && this.strokeOver()) {
+        this.endStroke()
+        return
+      }
+      if (this.whistleCool <= 0 && !this.strokeLive) this.fouls()
     }
 
     if (this.phase === 'play' || this.phase === 'set') {
       this.sinceSub += dt
       for (const p of this.players) {
-        if (p.team === 0) this.stint.set(p.name, (this.stint.get(p.name) ?? 0) + dt)
+        const key = `${p.team}:${p.name}`
+        this.stint.set(key, (this.stint.get(key) ?? 0) + dt)
       }
       this.clock -= dt
       if (this.clock < 0) this.clock = 0
@@ -304,6 +470,154 @@ export class Match {
     this.followPossession()
   }
 
+  /** Is this player sitting out a training session? */
+  isParked(index: number): boolean {
+    return this.parked.has(index)
+  }
+
+  /**
+   * Start a training session: the user against the opponents' keeper. Dribble through the gates
+   * (pairs of cones) and score as fast as possible. The clock starts at the white start line; a
+   * missed gate costs 2 seconds. After each attempt the result is shown, then the ball comes back.
+   */
+  startTraining(): void {
+    this.startMatch()
+    this.training = true
+    this.trainingGoals = 0
+    this.lastLap = null
+    this.lapStart = null
+    this.stopTime = 0
+    this.pendingRestart = null
+    this.team0AttacksPositive = true
+    const me = this.activeRole(0, ['CM', 'ST'])
+    this.controlled = me.index
+    const keeper = this.playerByRole(1, 'GK')
+    this.parked.clear()
+    for (const p of this.players) {
+      if (p === me || p === keeper) continue
+      this.parked.add(p.index)
+      const spot = this.parkSpot(p)
+      p.x = spot.x
+      p.z = spot.z
+      p.vx = 0
+      p.vz = 0
+    }
+    // Gates zig-zagging towards the goal.
+    this.cones.length = 0
+    const n = 5
+    const fromX = -PITCH.halfL * 0.12
+    const toX = PITCH.halfL - PITCH.circleR - 5
+    for (let i = 0; i < n; i++) {
+      this.cones.push({ x: fromX + ((toX - fromX) * i) / (n - 1), z: (i % 2 === 0 ? 1 : -1) * PITCH.halfW * 0.18, state: 'open' })
+    }
+    this.trainingStartX = -PITCH.halfL * 0.3
+    this.trainingResult = null
+    this.trainingReset()
+  }
+
+  /** Half the opening of a training gate (m). */
+  static readonly GATE_HALF = 1.4
+
+  /** Training: the ball back at the user's stick behind the start line. */
+  private trainingReset(): void {
+    const me = this.players[this.controlled]
+    me.x = this.trainingStartX - 3
+    me.z = 0
+    me.vx = 0
+    me.vz = 0
+    me.facing = 0
+    this.clearCarrier()
+    this.ball.vx = 0
+    this.ball.vy = 0
+    this.ball.vz = 0
+    this.giveBall(me)
+    this.phase = 'play'
+    this.restart = null
+    this.restrict = null
+    this.lapStart = null
+    this.lapX = me.x
+    this.trainingResetAt = -1
+    this.trainingResult = null
+    for (const c of this.cones) c.state = 'open'
+    const keeper = this.playerByRole(1, 'GK')
+    keeper.x = PITCH.halfL - 2
+    keeper.z = 0
+  }
+
+  /** The result of the last attempt, shown big on screen for a moment (or null). */
+  trainingResult: { title: string; detail: string; good: boolean } | null = null
+  private lapX = 0
+
+  /** Seconds added for missed gates in the current attempt. */
+  private penalty(): number {
+    return this.cones.filter((c) => c.state === 'missed').length * 2
+  }
+
+  private trainingStep(prevX: number, prevY: number, prevZ: number): void {
+    const me = this.players[this.controlled]
+    if (this.trainingResetAt > 0) {
+      if (this.time >= this.trainingResetAt) this.trainingReset()
+      return
+    }
+    // The clock starts when the user crosses the start line with the ball.
+    if (this.lapStart === null && me.x > this.trainingStartX && this.lapX <= this.trainingStartX) this.lapStart = this.time
+    // Gates: crossing a gate's line counts as through it when the player is between the cones.
+    if (this.lapStart !== null) {
+      for (const c of this.cones) {
+        if (c.state !== 'open' || !(this.lapX < c.x && me.x >= c.x)) continue
+        c.state = Math.abs(me.z - c.z) <= Match.GATE_HALF + 0.25 ? 'done' : 'missed'
+      }
+    }
+    this.lapX = me.x
+    const finish = (title: string, detail: string, good: boolean, wait: number) => {
+      this.trainingResult = { title, detail, good }
+      this.trainingResetAt = this.time + wait
+      this.resultLap = good ? this.lastLap : null
+    }
+    // The keeper has it: try again.
+    if (this.ball.carrier !== null && this.players[this.ball.carrier].team === 1) {
+      finish('GERED DOOR DE KEEPER', 'Probeer opnieuw: schiet naar een hoek, weg van de keeper.', false, 2.4)
+      return
+    }
+    const event = evaluateBallOut(
+      { prevX, prevY, prevZ, x: this.ball.x, y: this.ball.y, z: this.ball.z },
+      this.lastTouch,
+      false,
+      this.eligiblePos,
+      this.eligibleNeg,
+      this.team0AttacksPositive,
+    )
+    const shotFromInside = this.lastTouch === 0 && this.eligiblePos
+    if (!inCircle(this.ball.x, this.ball.z, true)) this.eligiblePos = false
+    if (event?.type === 'goal' && event.team === 0) {
+      this.trainingGoals++
+      this.scorer = me.name
+      this.emit({ kind: 'whistle', player: -1, power: 1, signal: 'goal', team: 0, x: 0, z: 0 })
+      if (this.lapStart === null) {
+        finish('GOAL!', 'Zonder tijd: start achter de witte lijn om je tijd te meten.', true, 3.2)
+        return
+      }
+      const missed = this.cones.filter((c) => c.state === 'missed' || c.state === 'open').length
+      for (const c of this.cones) if (c.state === 'open') c.state = 'missed'
+      const total = this.time - this.lapStart + this.penalty()
+      const record = this.bestLap === null || total < this.bestLap
+      this.lastLap = total
+      if (record) this.bestLap = total
+      const extra = missed ? `${missed} ${missed === 1 ? 'poortje' : 'poortjes'} gemist (+${missed * 2} s)` : 'Alle poortjes gehaald!'
+      finish(`GOAL!  ${total.toFixed(1)} s`, `${extra} · ${record ? 'NIEUW RECORD!' : `Beste: ${this.bestLap?.toFixed(1)} s`}`, true, 3.4)
+    } else if (event) {
+      finish(shotFromInside ? 'NAAST!' : 'GEEN GOAL', shotFromInside ? 'Mik tussen de palen. Opnieuw!' : 'Een doelpunt telt alleen als je schiet vanuit de cirkel.', false, 2.4)
+    }
+  }
+
+  /** Seconds on the clock of the current training lap (with penalties so far), or null. */
+  lapTime(): number | null {
+    // While the result is shown the clock stands still.
+    if (this.trainingResult) return this.resultLap
+    return this.lapStart === null ? null : this.time - this.lapStart + this.penalty()
+  }
+  private resultLap: number | null = null
+
   teamName(team: TeamId): string {
     return team === 0 ? HOME_NAME : this.opponent.name
   }
@@ -311,7 +625,126 @@ export class Match {
   /** Switch opponent: their players take the new team's names. */
   setOpponent(team: OpponentTeam): void {
     this.opponent = team
-    for (const p of this.players) if (p.team === 1) p.name = team.names[p.index - TEAM_SIZE]
+    this.resetOpponentSquad()
+  }
+
+  /** The opponent's line-up for a new match: shuffled squad of 10, 8 on the field, 2 on the bench. */
+  private resetOpponentSquad(): void {
+    const names = this.opponent.names
+    const order = names.map((_, i) => i)
+    for (let i = order.length - 1; i > 0; i--) {
+      const j = Math.floor(Math.random() * (i + 1))
+      ;[order[i], order[j]] = [order[j], order[i]]
+    }
+    this.benchOpp = []
+    const slots = this.players.filter((p) => p.team === 1 && !this.parked.has(p.index))
+    order.forEach((squadIndex, k) => {
+      const id: Identity = { name: names[squadIndex], number: squadIndex + 1, skin: (squadIndex * 2 + 3) % 5 }
+      if (k < slots.length) Object.assign(slots[k], id)
+      else this.benchOpp.push(id)
+    })
+  }
+
+  /** Blow the whistle: freeze, show the decision, then restart. */
+  private callStop(restart: Restart, title: string, signal: UmpireSignal, why = '', penalty?: UmpireSignal): void {
+    this.pendingRestart = restart
+    this.stopTime = 1.8
+    this.stopTitle = title
+    const forTeam = `voor ${this.teamName(restart.team)}`
+    this.stopDetail = why ? `${why} — ${forTeam}` : forTeam
+    this.clearCarrier()
+    this.resetCharge()
+    this.windups.clear()
+    this.ball.vx = 0
+    this.ball.vy = 0
+    this.ball.vz = 0
+    for (const p of this.players) {
+      p.vx = 0
+      p.vz = 0
+    }
+    this.restrict = null
+    this.emit({ kind: 'whistle', player: -1, power: 0, signal, penalty, team: restart.team, x: restart.x, z: restart.z })
+  }
+
+  /*
+   * Render interpolation. The simulation runs at a fixed 60 steps per second; screens often run
+   * faster (120/144 Hz). Before each step the previous state is kept, and while drawing a frame
+   * the players and ball are placed between the last two steps, so motion stays smooth.
+   */
+  /**
+   * Players who aren't alert for the current pass: they don't turn towards the ball in time,
+   * so it can still hit their feet. Re-rolled every time the ball is played.
+   */
+  private readonly unaware = new Set<number>()
+  /** Chance per player per pass of not reacting in time. */
+  static readonly UNAWARE_CHANCE = 0.05
+
+  private readonly prevX = new Float32Array(32)
+  private readonly prevZ = new Float32Array(32)
+  private readonly prevF = new Float32Array(32)
+  private readonly prevBall = new Float32Array(3)
+  private readonly saved = new Float32Array(32 * 3 + 3)
+  private rendering = false
+
+  savePrevious(): void {
+    this.players.forEach((p, i) => {
+      this.prevX[i] = p.x
+      this.prevZ[i] = p.z
+      this.prevF[i] = p.facing
+    })
+    this.prevBall[0] = this.ball.x
+    this.prevBall[1] = this.ball.y
+    this.prevBall[2] = this.ball.z
+  }
+
+  /** Put players and ball at their in-between positions for drawing (alpha 0..1). */
+  beginRender(alpha: number): void {
+    if (this.rendering) return
+    this.rendering = true
+    const a = Math.max(0, Math.min(1, alpha))
+    this.players.forEach((p, i) => {
+      this.saved[i * 3] = p.x
+      this.saved[i * 3 + 1] = p.z
+      this.saved[i * 3 + 2] = p.facing
+      const jump = Math.abs(p.x - this.prevX[i]) + Math.abs(p.z - this.prevZ[i]) > 3
+      if (jump) return // teleported (restart): no smearing across the pitch
+      p.x = this.prevX[i] + (p.x - this.prevX[i]) * a
+      p.z = this.prevZ[i] + (p.z - this.prevZ[i]) * a
+      let d = p.facing - this.prevF[i]
+      while (d > Math.PI) d -= Math.PI * 2
+      while (d < -Math.PI) d += Math.PI * 2
+      p.facing = this.prevF[i] + d * a
+    })
+    const b = this.ball
+    const o = 32 * 3
+    this.saved[o] = b.x
+    this.saved[o + 1] = b.y
+    this.saved[o + 2] = b.z
+    if (Math.abs(b.x - this.prevBall[0]) + Math.abs(b.z - this.prevBall[2]) < 3) {
+      b.x = this.prevBall[0] + (b.x - this.prevBall[0]) * a
+      b.y = this.prevBall[1] + (b.y - this.prevBall[1]) * a
+      b.z = this.prevBall[2] + (b.z - this.prevBall[2]) * a
+    }
+  }
+
+  /** Restore the real simulation state after drawing. */
+  endRender(): void {
+    if (!this.rendering) return
+    this.rendering = false
+    this.players.forEach((p, i) => {
+      p.x = this.saved[i * 3]
+      p.z = this.saved[i * 3 + 1]
+      p.facing = this.saved[i * 3 + 2]
+    })
+    const o = 32 * 3
+    this.ball.x = this.saved[o]
+    this.ball.y = this.saved[o + 1]
+    this.ball.z = this.saved[o + 2]
+  }
+
+  /** True while play is frozen for a decision. */
+  get stopped(): boolean {
+    return this.stopTime > 0
   }
 
   private scoreGoal(team: TeamId): void {
@@ -319,6 +752,7 @@ export class Match {
     this.scorer = by >= 0 ? this.players[by].name : ''
     this.score[team] += 1
     this.goalTeam = team
+    this.emit({ kind: 'whistle', player: -1, power: 1, signal: 'goal', team, x: 0, z: 0 })
     this.phase = 'goal'
     this.phaseTime = 2.15
     this.endAfterGoal = this.clock <= 0.02
@@ -331,7 +765,10 @@ export class Match {
   }
 
   private endQuarter(): void {
-    if (this.quarter >= 4) {
+    this.emit({ kind: 'whistle', player: -1, power: 2, signal: 'end', team: 0, x: this.ball.x, z: this.ball.z })
+    this.strokeLive = null
+    this.highBall = null
+    if (this.quarter >= PITCH.periods) {
       this.phase = 'full'
       this.message = 'Einde wedstrijd'
       this.clearCarrier()
@@ -339,7 +776,7 @@ export class Match {
       this.ball.vz = 0
       return
     }
-    this.swapEnds = this.quarter === 2
+    this.swapEnds = this.quarter === PITCH.periods / 2
     this.pendingQuarter = this.quarter + 1
     this.phase = 'break'
     this.phaseTime = 2.6
@@ -351,7 +788,7 @@ export class Match {
 
   private beginQuarter(): void {
     this.quarter = this.pendingQuarter
-    this.clock = QUARTER_SECONDS
+    this.clock = PITCH.periodSeconds
     if (this.swapEnds) this.team0AttacksPositive = !this.team0AttacksPositive
     this.swapEnds = false
     this.teleportFormation()
@@ -366,7 +803,7 @@ export class Match {
    */
   private handleUserStrike(dt: number, actions: InputActions, basis: Basis): void {
     const me = this.players[this.controlled]
-    const can = me.hasBall || (this.phase === 'set' && this.taker === me.index && me.team === 0)
+    const can = me.hasBall || (this.phase === 'set' && this.taker === me.index && me.team === this.userTeam)
     if (!can) {
       this.resetCharge()
       return
@@ -380,7 +817,8 @@ export class Match {
     this.lift = this.charging ? 1 : 0
     if (this.charging && (actions.shootReleased || (actions.shoot && !actions.shootHeld))) {
       const dir = this.aimVector(me, actions, basis)
-      this.hit(me, dir.x, dir.z, this.shotPower, true)
+      const aimed = this.assistAim(me, dir.x, dir.z, this.shotPower >= SHOT_FROM, actions.device)
+      this.hit(me, aimed.x, aimed.z, this.shotPower, true)
       this.resetCharge()
       return
     }
@@ -393,22 +831,74 @@ export class Match {
     if (this.passCharging && actions.passHeld) this.passPower = Math.min(1, this.passPower + dt / CHARGE_TIME)
     if (this.passCharging && (actions.passReleased || (actions.pass && !actions.passHeld))) {
       const dir = this.aimVector(me, actions, basis)
-      this.hit(me, dir.x, dir.z, this.passPower, false)
+      const aimed = this.assistAim(me, dir.x, dir.z, this.passPower >= SHOT_FROM, actions.device)
+      this.hit(me, aimed.x, aimed.z, this.passPower, false)
       this.resetCharge()
     }
   }
 
   /** Turn one 0..1 charge into a pass or a shot, along the ground or lifted. */
+  /**
+   * Aim assist for keyboard and touch, which only have 8 directions. A shot roughly towards
+   * goal bends part of the way towards a random spot inside the goal; a pass roughly towards
+   * a team-mate bends part of the way towards where they are running. Directions far off are
+   * left alone, and the bend is partial, so aiming still matters. No assist on a gamepad.
+   */
+  private assistAim(p: Player, dx: number, dz: number, shot: boolean, device: InputActions['device']): { x: number; z: number } {
+    if (device === 'gamepad') return { x: dx, z: dz }
+    const facing = Math.atan2(dz, dx)
+    const bend = (target: number, maxAngle: number, strength: number): { x: number; z: number } | null => {
+      let d = target - facing
+      while (d > Math.PI) d -= Math.PI * 2
+      while (d < -Math.PI) d += Math.PI * 2
+      if (Math.abs(d) > maxAngle) return null
+      const a = facing + d * strength
+      return { x: Math.cos(a), z: Math.sin(a) }
+    }
+    if (shot) {
+      const attacksPos = attacksPositive(p.team, this.team0AttacksPositive)
+      const goalX = attacksPos ? PITCH.halfL : -PITCH.halfL
+      if (Math.abs(goalX - p.x) < 25) {
+        // A random spot inside the goal, towards the side the player is aiming at.
+        const aimSide = Math.sign(p.z + dz * 10) || 1
+        const spot = aimSide * PITCH.post * (0.1 + Math.random() * 0.6)
+        const bent = bend(Math.atan2(spot - p.z, goalX - p.x), (40 * Math.PI) / 180, 0.85)
+        if (bent) return bent
+      }
+      return { x: dx, z: dz }
+    }
+    // Pass: the team-mate closest to the aimed direction, where they will be in a moment.
+    let best: { angle: number; target: number } | null = null
+    for (const q of this.players) {
+      if (q.team !== p.team || q === p || q.role === 'GK') continue
+      const tx = q.x + q.vx * 0.35 - p.x
+      const tz = q.z + q.vz * 0.35 - p.z
+      const dist = Math.hypot(tx, tz)
+      if (dist < 5 || dist > 30) continue
+      const target = Math.atan2(tz, tx)
+      let d = Math.abs(target - facing)
+      if (d > Math.PI) d = Math.PI * 2 - d
+      if (!best || d < best.angle) best = { angle: d, target }
+    }
+    if (best) {
+      const bent = bend(best.target, (30 * Math.PI) / 180, 0.7)
+      if (bent) return bent
+    }
+    return { x: dx, z: dz }
+  }
+
   private hit(p: Player, dirX: number, dirZ: number, charge: number, lifted: boolean): void {
     if (charge < SHOT_FROM) {
       // Passes: 10..24 m/s. Lifted: a chip when soft, a high aerial when hard.
       const u = charge / SHOT_FROM
-      this.strike(p, dirX, dirZ, u, false, lifted ? 0.55 + 0.45 * u : 0)
+      // vy = 0.15 + lift * 8.5 m/s: from a ~1.5 m chip to an aerial peaking around 5 m.
+      this.strike(p, dirX, dirZ, u, false, lifted ? 0.7 + 0.6 * u : 0)
     } else {
       // Shots: carry on from the hardest pass (24 m/s) up to 32 m/s. Lifted shots rise to goal height.
       const u = (charge - SHOT_FROM) / (1 - SHOT_FROM)
       const power = (13 + u * 8) / 21
-      this.strike(p, dirX, dirZ, power, true, lifted ? 0.4 : 0)
+      // A raised shot: about 1.1 m high at the goal from the edge of the circle.
+      this.strike(p, dirX, dirZ, power, true, lifted ? 0.75 : 0)
     }
   }
 
@@ -431,15 +921,30 @@ export class Match {
   }
 
   private handleAiStrike(dt: number): void {
-    if (this.phase === 'set' && this.phaseTime > 1 && this.players[this.taker].index !== this.controlled) {
+    if (this.phase === 'set' && this.phaseTime > 1 && !this.isHuman(this.taker)) {
       const taker = this.players[this.taker]
+      if (this.restart?.kind === 'stroke') {
+        // Penalty stroke: a push towards one corner of the goal, sometimes flicked up.
+        const goalPositive = attacksPositive(taker.team, this.team0AttacksPositive)
+        const aimZ = (Math.random() < 0.5 ? -1 : 1) * PITCH.post * (0.45 + Math.random() * 0.4)
+        this.strike(taker, goalXOf(goalPositive) - this.ball.x, aimZ - this.ball.z, 0.55 + Math.random() * 0.3, true, Math.random() < 0.4 ? 0.35 : 0)
+        return
+      }
+      if (this.restart?.kind === 'corner') {
+        // Inject hard along the ground to the striker at the top of the circle.
+        const striker = this.players.find((q) => q.team === taker.team && q.role === 'ST')
+        if (striker) {
+          this.strike(taker, striker.x - this.ball.x, striker.z - this.ball.z, 1, false)
+          return
+        }
+      }
       const choice = chooseStrike(taker, this.snapshot(), true)
       if (choice) this.strike(taker, choice.dirX, choice.dirZ, choice.power, choice.shot)
       return
     }
     if (this.phase !== 'play' || this.ball.carrier === null) return
     const carrier = this.players[this.ball.carrier]
-    if (carrier.index === this.controlled) return
+    if (this.isHuman(carrier.index)) return
     const level = settingsFor(carrier.team, this.difficulty)
     // A shot is telegraphed by a short backswing; the ball can still be tackled away meanwhile.
     const pending = this.windups.get(carrier.index)
@@ -467,20 +972,54 @@ export class Match {
   }
 
   private wantsSelfPass(actions: InputActions, basis: Basis): boolean {
-    if (this.phase !== 'set' || this.taker !== this.controlled) return false
-    if (this.players[this.controlled].team !== 0 || this.charging || this.passCharging) return false
+    if (this.phase !== 'set' || this.taker !== this.controlled || this.restart?.kind === 'corner' || this.restart?.kind === 'stroke') return false
+    if (this.players[this.controlled].team !== this.userTeam || this.charging || this.passCharging) return false
     const wish = this.wish(actions, basis)
     return wish.mag > 0.45
   }
 
-  private movePlayers(dt: number, actions: InputActions, basis: Basis, selfPass: boolean): void {
+  private movePlayers(dt: number, actions: InputActions, basis: Basis, selfPass: boolean, actions2: InputActions | null = null, basis2: Basis | null = null): void {
     const view = this.snapshot()
     const pressing = pressersOf(view)
     const wish = this.wish(actions, basis)
+    // The humans: which player each steers, with their own input and camera.
+    const humans: { index: number; team: TeamId; actions: InputActions; basis: Basis; wish: { x: number; z: number; mag: number } }[] = [
+      { index: this.controlled, team: this.players[this.controlled]?.team ?? 0, actions, basis, wish },
+    ]
+    if (this.human2 && actions2 && basis2) {
+      humans.push({ index: this.human2.controlled, team: this.human2.team, actions: actions2, basis: basis2, wish: this.wish(actions2, basis2) })
+    }
+    // A loose ball rolling towards a player: they turn to face it so the stick, not the feet, takes it.
+    const ball = this.ball
+    const ballSpeed = hypot(ball.vx, ball.vz)
+    const incoming = (p: Player): boolean => {
+      if (ball.carrier !== null || this.phase !== 'play' || ballSpeed < 2 || this.unaware.has(p.index)) return false
+      const dx = p.x - ball.x
+      const dz = p.z - ball.z
+      const d = hypot(dx, dz)
+      if (d > 7 || d < 0.05) return false
+      return (ball.vx * dx + ball.vz * dz) / (ballSpeed * d) > 0.55
+    }
+    const faceBall = (p: Player) => turnToward(p, Math.atan2(ball.z - p.z, ball.x - p.x), dt)
+    const cornerSet = this.cornerHold.size > 0 && (this.phase === 'set' || this.strokeLive !== null)
+    const attackingTeam = this.restart?.team
     for (const p of this.players) {
+      if (this.parked.has(p.index)) continue
       const pinned = this.phase === 'set' && p.index === this.taker && !selfPass
       if (pinned) continue
-      if (p.index === this.controlled && p.team === 0) {
+      // Penalty corner: everyone waits on their mark (the user may still move an attacker).
+      const mark = cornerSet ? this.cornerHold.get(p.index) : undefined
+      if (mark && !(this.isHuman(p.index) && p.team === attackingTeam && this.restart?.kind === 'corner')) {
+        p.x = mark.x
+        p.z = mark.z
+        p.vx = 0
+        p.vz = 0
+        p.facing = mark.face
+        continue
+      }
+      const human = humans.find((h) => h.index === p.index)
+      if (human) {
+        const { actions, basis, wish } = human
         // Sprinting is limited: it drains stamina, and an empty tank leaves you slower than a jog for a moment.
         const sprinting = actions.sprint && wish.mag > 0.2 && p.exhausted <= 0 && p.stamina > 0
         if (sprinting) {
@@ -499,31 +1038,105 @@ export class Match {
         } else if (wish.mag > 0.2) {
           turnToward(p, Math.atan2(wish.z, wish.x), dt)
         }
+        if (incoming(p)) faceBall(p)
       } else {
         const desire = desireFor(p, view, pressing)
+        // At a restart the computer players respect the distance to the ball. Team-mates of the
+        // taker may stand closer in their own half, but they keep clear as well so nobody stands
+        // inside the circle drawn on the field.
+        if (this.phase === 'set' && this.restart && (this.mustKeepDistance(p, this.restart) || this.givesRoom(p, this.restart))) {
+          const r = this.restart
+          const ox = desire.x - r.x
+          const oz = desire.z - r.z
+          const od = hypot(ox, oz)
+          const need = PITCH.freeDist + 0.4
+          if (od < need) {
+            const ux = od > 0.05 ? ox / od : p.x - r.x || 1
+            const uz = od > 0.05 ? oz / od : p.z - r.z
+            const ul = hypot(ux, uz) || 1
+            desire.x = r.x + (ux / ul) * need
+            desire.z = r.z + (uz / ul) * need
+            desire.sprint = false
+          }
+        }
         const dx = desire.x - p.x
         const dz = desire.z - p.z
         const d = hypot(dx, dz)
-        if (d < 0.4) accelerate(p, 0, 0, dt)
-        else {
-          const sp = aiSpeed(desire.sprint || d > 10) * (p.hasBall ? 0.94 : 1) * settingsFor(p.team, this.difficulty).speed
-          accelerate(p, (dx / d) * sp, (dz / d) * sp, dt)
+        if (d < 0.4) {
+          accelerate(p, 0, 0, dt)
+          // Arrived (e.g. right next to the ball): still turn to face it, or the stick never gets there.
+          if (desire.face !== null) turnToward(p, desire.face, dt)
+        } else {
+          const level = settingsFor(p.team, this.difficulty)
+          // Computer players have the same sprint energy as the user: they save it when low,
+          // unless they are on the ball or pressing it, and slow down when they run out.
+          const wants = desire.sprint || d > 10
+          const urgent = p.hasBall || pressing.has(p.index)
+          const sprinting = wants && p.exhausted <= 0 && p.stamina > 0 && (urgent || p.stamina > 0.3) && p.role !== 'GK'
+          if (sprinting) {
+            this.aiSprinting.add(p.index)
+            p.stamina -= dt / SPRINT_SECONDS
+            if (p.stamina <= 0) {
+              p.stamina = 0
+              p.exhausted = EXHAUSTED_SECONDS
+            }
+          }
+          const base = p.exhausted > 0 ? TIRED : sprinting || (p.role === 'GK' && wants) ? aiSpeed(true) : aiSpeed(false)
+          const sp = base * (p.hasBall ? 0.94 : 1) * (p.role === 'GK' ? level.keeperSpeed : level.speed)
+          const dir = this.steerAround(p, dx / d, dz / d, pressing.has(p.index))
+          accelerate(p, dir.x * sp, dir.z * sp, dt)
           turnToward(p, desire.face ?? Math.atan2(dz, dx), dt)
         }
+        if (incoming(p)) faceBall(p)
       }
       if (p.role === 'GK') clampGoalkeeper(p, this.team0AttacksPositive)
       else clampOutfield(p)
+      // Penalty corner: attackers steered by a human stay outside the circle until the injection.
+      if (cornerSet && this.restart?.kind === 'corner' && p.team === attackingTeam && this.isHuman(p.index) && p.index !== this.taker) this.keepOutOfCircle(p)
     }
-    // Everyone who isn't sprinting under the user's control gets their breath back.
+    // Everyone who isn't sprinting gets their breath back.
     for (const p of this.players) {
-      const userSprinting = p.index === this.controlled && p.team === 0 && actions.sprint && wish.mag > 0.2 && p.exhausted <= 0
-      if (!userSprinting) p.stamina = Math.min(1, p.stamina + dt / RECOVER_SECONDS)
+      const h = humans.find((x) => x.index === p.index)
+      const userSprinting = h !== undefined && h.actions.sprint && h.wish.mag > 0.2 && p.exhausted <= 0
+      if (!userSprinting && !this.aiSprinting.has(p.index)) p.stamina = Math.min(1, p.stamina + dt / RECOVER_SECONDS)
     }
+    this.aiSprinting.clear()
     this.separate()
     for (const p of this.players) {
+      if (cornerSet && this.cornerHold.has(p.index)) continue
+      if (this.parked.has(p.index)) continue
       if (p.role === 'GK') clampGoalkeeper(p, this.team0AttacksPositive)
       else clampOutfield(p)
     }
+  }
+
+  /**
+   * Walk around players standing in the way instead of pushing into them (two players running
+   * straight at each other would otherwise get stuck). A player chasing the ball keeps going for it.
+   */
+  private steerAround(p: Player, ux: number, uz: number, chasing: boolean): { x: number; z: number } {
+    let sx = 0
+    let sz = 0
+    for (const q of this.players) {
+      if (q === p || this.parked.has(q.index)) continue
+      if (chasing && q.index === this.ball.carrier) continue
+      const ox = q.x - p.x
+      const oz = q.z - p.z
+      const along = ox * ux + oz * uz
+      if (along <= 0 || along > 2.4) continue
+      const lat = ox * -uz + oz * ux
+      if (Math.abs(lat) > 1) continue
+      // Step to the side away from them (a fixed side when exactly in line).
+      const away = lat > 0.02 ? -1 : lat < -0.02 ? 1 : p.index % 2 ? 1 : -1
+      const w = (1 - along / 2.4) * (1 - Math.abs(lat))
+      sx += -uz * away * w * 1.6
+      sz += ux * away * w * 1.6
+    }
+    if (sx === 0 && sz === 0) return { x: ux, z: uz }
+    const nx = ux + sx
+    const nz = uz + sz
+    const n = hypot(nx, nz) || 1
+    return { x: nx / n, z: nz / n }
   }
 
   private separate(): void {
@@ -569,9 +1182,22 @@ export class Match {
       ball.y = ball.radius
       if (ball.vy < 0) ball.vy *= -0.28
       if (Math.abs(ball.vy) < 0.45) ball.vy = 0
-      const drag = Math.exp(-BALL_DRAG * dt)
+      // Indoor the ball runs on a smooth floor and slows down much less.
+      const drag = Math.exp(-(MODE.indoor ? 0.55 : BALL_DRAG) * dt)
       ball.vx *= drag
       ball.vz *= drag
+    }
+    // Indoor side-boards: the ball rebounds off them.
+    if (MODE.indoor) {
+      const edge = PITCH.halfW - ball.radius
+      if (Math.abs(ball.z) > edge && Math.abs(ball.x) < PITCH.halfL) {
+        ball.z = Math.sign(ball.z) * edge
+        if (Math.sign(ball.vz) === Math.sign(ball.z)) {
+          ball.vz *= -0.7
+          ball.vx *= 0.9
+          this.emit({ kind: 'board', player: -1, power: Math.min(1, Math.abs(ball.vz) / 12) })
+        }
+      }
     }
     if (ball.y <= ball.radius && hypot(ball.vx, ball.vz) < 0.12) {
       ball.vx = 0
@@ -592,14 +1218,20 @@ export class Match {
     const nextX = fromX + this.ball.vx * dt
     const nextZ = fromZ + this.ball.vz * dt
     for (const gk of this.players) {
-      if (gk.role !== 'GK') continue
+      // A keeper who just missed can't grab the same ball again straight away.
+      if (gk.role !== 'GK' || gk.retrap > 0) continue
       const defendsPositive = !attacksPositive(gk.team, this.team0AttacksPositive)
       if (!inCircle(this.ball.x, this.ball.z, defendsPositive) && !inCircle(gk.x, gk.z, defendsPositive)) continue
       // A lifted ball above head height sails over the keeper.
       if (this.ball.y > 2.1) continue
       const d = pointToSegment(gk.x, gk.z, fromX, fromZ, nextX, nextZ)
-      const reach = (speed > 20 ? 0.85 : 1.25) * settingsFor(gk.team, this.difficulty).keeperReach
+      const level = settingsFor(gk.team, this.difficulty)
+      const reach = (speed > 20 ? 0.85 : 1.25) * level.keeperReach
       if (d <= reach) {
+        if (level.keeperSaveChance < 1 && Math.random() > level.keeperSaveChance) {
+          gk.retrap = 0.6
+          continue
+        }
         this.giveBall(gk)
         this.emit({ kind: 'save', player: gk.index, power: Math.min(1, speed / 28) })
         return true
@@ -616,7 +1248,7 @@ export class Match {
       if (p.retrap > 0) continue
       const stick = stickPoint(p)
       const d = hypot(this.ball.x - stick.x, this.ball.z - stick.z)
-      const reach = p.index === this.controlled ? 1.05 : 0.9
+      const reach = this.isHuman(p.index) ? 1.05 : 0.9
       if (d < reach && d < bestD) {
         best = p
         bestD = d
@@ -624,6 +1256,13 @@ export class Match {
     }
     if (!best) return
     const speed = hypot(this.ball.vx, this.ball.vz)
+    // On easier levels opponents often fail to stop a fast ball going past them.
+    const level = settingsFor(best.team, this.difficulty)
+    const stopChance = best.role === 'GK' ? level.keeperSaveChance : level.interceptChance
+    if (speed > 12 && stopChance < 1 && Math.random() > stopChance) {
+      best.retrap = 0.3
+      return
+    }
     if (speed < 16 || bestD < 0.48) {
       this.giveBall(best)
       this.emit({ kind: 'trap', player: best.index, power: Math.min(1, speed / 16) })
@@ -636,9 +1275,12 @@ export class Match {
     }
   }
 
-  private tackles(actions: InputActions): void {
+  private tackles(actions: InputActions, actions2: InputActions | null = null): void {
     if (actions.tackle && this.phase === 'play' && this.ball.carrier !== this.controlled) {
       this.emit({ kind: 'tackle', player: this.controlled, power: 0 })
+    }
+    if (actions2?.tackle && this.human2 && this.phase === 'play' && this.ball.carrier !== this.human2.controlled) {
+      this.emit({ kind: 'tackle', player: this.human2.controlled, power: 0 })
     }
     if (this.phase !== 'play' || this.ball.carrier === null) return
     const carrier = this.players[this.ball.carrier]
@@ -654,8 +1296,12 @@ export class Match {
       const toZ = this.ball.z - p.z
       const toLen = hypot(toX, toZ) || 1
       const facingBall = (faceX * toX + faceZ * toZ) / toLen > 0.15
-      if (body < 1.5 && stickD < level.tackleReach && facingBall) {
-        if (level.tackleChance < 1 && Math.random() > level.tackleChance) {
+      // Face to face with the stick on the ball, the bodies are about 1.6 m apart.
+      if (body < 1.9 && stickD < level.tackleReach && facingBall) {
+        // Standing still with the ball: after a second or so every tackle gets more likely,
+        // also on easy, so the ball can't be kept forever by not moving.
+        const chance = level.tackleChance + (1 - level.tackleChance) * clamp((this.carrierStill - 1.2) / 3, 0, 1)
+        if (chance < 1 && Math.random() > chance) {
           p.think = level.tackleCooldown
           this.emit({ kind: 'tackle', player: p.index, power: 0 })
           return false
@@ -668,6 +1314,7 @@ export class Match {
       return false
     }
     if (actions.tackle) trySteal(this.players[this.controlled], true)
+    if (this.ball.carrier !== null && actions2?.tackle && this.human2) trySteal(this.players[this.human2.controlled], true)
     if (this.ball.carrier === null) return
     const view = this.snapshot()
     for (const index of pressersOf(view)) {
@@ -689,20 +1336,29 @@ export class Match {
         if (body < 0.68 && stickD > 0.95) {
           const inAttackCircle = inCircle(carrier.x, carrier.z, attacksPositive(carrier.team, this.team0AttacksPositive))
           if (!inAttackCircle) continue
-          this.clearCarrier()
-          this.applyRestart(restartForFoul(p.team, carrier.x, carrier.z, this.team0AttacksPositive))
+          // Stopping a likely goal (close in front of the goal) counts as deliberate: penalty stroke.
+          const goalX = goalXOf(attacksPositive(carrier.team, this.team0AttacksPositive))
+          const probable = Math.abs(goalX - carrier.x) < 9 && Math.abs(carrier.z) < 5
+          const r = restartForFoul(p.team, carrier.x, carrier.z, this.team0AttacksPositive, probable)
+          const title = r.kind === 'stroke' ? 'OBSTRUCTIE — STRAFBAL' : r.kind === 'corner' ? 'OBSTRUCTIE — STRAFCORNER' : 'OBSTRUCTIE'
+          this.callStop(r, title, 'obstruction', r.kind === 'stroke' ? 'Fout die een doelpunt verhinderde' : 'Lichaamscontact', r.kind === 'stroke' ? 'stroke' : r.kind === 'corner' ? 'corner' : 'free')
           return
         }
       }
-    } else if (this.ball.y < 0.28) {
+    } else if (this.ball.y < 0.35) {
+      // Foot foul ("voetfout"): a low ball strikes a field player's feet instead of the stick,
+      // either because it was played at them or because they ran into it.
+      const ballSpeed = hypot(this.ball.vx, this.ball.vz)
       for (const p of this.players) {
-        if (p.role === 'GK' || p.retrap > 0) continue
+        if (p.role === 'GK' || p.retrap > 0 || this.parked.has(p.index)) continue
         const body = hypot(this.ball.x - p.x, this.ball.z - p.z)
+        if (body > 0.32) continue
         const stick = stickPoint(p)
         const stickD = hypot(stick.x - this.ball.x, stick.z - this.ball.z)
         const into = (p.vx * (this.ball.x - p.x) + p.vz * (this.ball.z - p.z)) / (body || 1)
-        if (body < 0.3 && stickD > 0.7 && into > 1.2) {
-          this.applyRestart(restartForFoul(p.team, p.x, p.z, this.team0AttacksPositive))
+        if (stickD > 0.55 && (ballSpeed > 2.5 || into > 1.2)) {
+          const r = restartForFoul(p.team, p.x, p.z, this.team0AttacksPositive)
+          this.callStop(r, r.kind === 'corner' ? 'VOETFOUT — STRAFCORNER' : 'VOETFOUT', 'foot', `Bal tegen de voet van ${p.name}`, r.kind === 'corner' ? 'corner' : 'free')
           return
         }
       }
@@ -711,21 +1367,34 @@ export class Match {
 
   private followPossession(): void {
     if (this.ball.carrier === this.lastCarrier) return
-    if (this.ball.carrier !== null && this.players[this.ball.carrier].team === 0) {
-      this.controlled = this.ball.carrier
-    } else if (
-      this.ball.carrier !== null &&
-      this.players[this.ball.carrier].team === 1 &&
-      (this.lastCarrier === null || this.players[this.lastCarrier].team === 0)
-    ) {
-      this.controlled = this.nearestField(0)
+    const carrier = this.ball.carrier !== null ? this.players[this.ball.carrier] : null
+    const lastTeam = this.lastCarrier !== null ? this.players[this.lastCarrier].team : null
+    const humans = this.humanList()
+    for (const h of humans) {
+      if (carrier && carrier.team === h.team) {
+        // Our team won the ball: steer the carrier (in co-op, the human whose player is nearer).
+        const other = humans.find((o) => o !== h && o.team === h.team)
+        if (this.isHuman(carrier.index)) continue
+        if (other) {
+          const mine = this.players[h.get()]
+          const theirs = this.players[other.get()]
+          if (Math.hypot(theirs.x - carrier.x, theirs.z - carrier.z) < Math.hypot(mine.x - carrier.x, mine.z - carrier.z)) continue
+        }
+        h.set(carrier.index)
+      } else if (carrier && (lastTeam === null || lastTeam === h.team)) {
+        // The other team won it: take the defender nearest the ball (not the other human's).
+        const other = humans.find((o) => o !== h)
+        h.set(this.nearestField(h.team, h.get(), other ? other.get() : -1))
+      }
     }
     this.lastCarrier = this.ball.carrier
   }
 
+
   private giveBall(p: Player): void {
     this.clearCarrier()
     this.ball.carrier = p.index
+    this.highBall = null
     p.hasBall = true
     p.think = 0.55
     this.onPlay(p, false)
@@ -756,8 +1425,27 @@ export class Match {
     p.retrap = 0.3
     p.facing = Math.atan2(dz, dx)
     this.emit({ kind: shot ? 'shot' : 'pass', player: p.index, power, lift })
+    const attacksPos = attacksPositive(p.team, this.team0AttacksPositive)
+    // A lifted ball: remember who played it and from where (dangerous if it reaches a player high).
+    this.highBall = this.ball.vy > 2 ? { team: p.team, by: p.index, x: p.x, z: p.z, atGoal: shot && inCircle(p.x, p.z, attacksPos) } : null
+    if (this.phase === 'set' && this.restart?.kind === 'stroke') {
+      // Penalty stroke: one attempt. The keeper may move now, everyone else waits until it's over.
+      const goalPositive = attacksPos
+      this.strokeLive = { team: p.team, goalPositive, until: this.time + 2.2 }
+      for (const q of this.players) if (q.role === 'GK' && q.team !== p.team) this.cornerHold.delete(q.index)
+      p.retrap = 3
+    }
+    if (this.phase === 'set' && this.restart?.kind === 'corner') {
+      this.cornerExit = attacksPos ? 1 : -1
+      this.cornerHold.clear()
+    }
+    this.unaware.clear()
+    for (const q of this.players) if (q !== p && Math.random() < Match.UNAWARE_CHANCE) this.unaware.add(q.index)
     p.hasBall = false
     this.onPlay(p, shot)
+    // Hit towards their own back-line by a defender in their own half: over it is "on purpose".
+    const ownLine = attacksPos ? -1 : 1
+    this.deliberateOut = p.role !== 'GK' && dx * ownLine > 0.6 && !inAttackingHalf(p.x, attacksPos)
     if (this.phase === 'set') {
       this.phase = 'play'
       this.restart = null
@@ -767,12 +1455,13 @@ export class Match {
   private onPlay(p: Player, hit: boolean): void {
     this.lastTouch = p.team
     this.lastTouchBy[p.team] = p.index
-    this.lastTouchHit = hit
-    this.lastTouchIsGk = p.role === 'GK'
+    void hit
+    this.deliberateOut = false
+    // After a corner injection a goal only counts once the ball has been outside the circle.
     if (attacksPositive(p.team, this.team0AttacksPositive)) {
-      this.eligiblePos = inCircle(this.ball.x, this.ball.z, true)
+      this.eligiblePos = this.cornerExit !== 1 && inCircle(this.ball.x, this.ball.z, true)
     } else {
-      this.eligibleNeg = inCircle(this.ball.x, this.ball.z, false)
+      this.eligibleNeg = this.cornerExit !== -1 && inCircle(this.ball.x, this.ball.z, false)
     }
   }
 
@@ -785,7 +1474,13 @@ export class Match {
 
   applyRestart(restart: Restart): void {
     // Play has stopped: a good moment for the rolling substitutions.
-    if (this.sinceSub >= SUB_INTERVAL && this.bench.length) this.makeSubs()
+    // No substitutions at a penalty corner (KBHB U10: "Wissels elk moment behalve tijdens PC").
+    if (this.sinceSub >= SUB_INTERVAL && this.bench.length && restart.kind !== 'corner' && restart.kind !== 'stroke') this.makeSubs()
+    this.strokeLive = null
+    this.highBall = null
+    this.deliberateOut = false
+    // Centre pass: everyone in their own half.
+    if (restart.kind === 'center') this.teleportFormation()
     this.phase = 'set'
     this.phaseTime = 0
     this.restart = restart
@@ -809,20 +1504,35 @@ export class Match {
         }
       : null
     this.taker = this.pickTaker(restart)
+    this.cornerExit = 0
+    this.cornerHold.clear()
+    if (restart.kind === 'corner') this.setupCorner(restart)
+    if (restart.kind === 'stroke') this.setupStroke(restart)
     this.pinTaker()
     this.pushOpponents()
-    this.controlled = restart.team === 0 ? this.taker : this.nearestField(0)
+    // Each human gets the taker if it's their restart, otherwise the player nearest the ball.
+    this.controlled = restart.team === 0 ? this.taker : this.nearestField(0, -1, this.human2 && this.human2.team === 0 ? this.human2.controlled : -1)
+    if (this.human2) {
+      const h2 = this.human2
+      h2.controlled = restart.team === h2.team && !(h2.team === 0) ? this.taker : this.nearestField(h2.team, -1, this.controlled)
+      h2.charging = false
+      h2.passCharging = false
+      h2.shotPower = 0
+      h2.passPower = 0
+    }
     this.lastCarrier = null
     this.message = RESTART_LABEL[restart.kind]
   }
 
   private pickTaker(restart: Restart): number {
-    if (restart.kind === 'center') return this.playerByRole(restart.team, 'CM').index
-    if (restart.kind === 'corner') return this.playerByRole(restart.team, 'ST').index
-    let best = this.playerByRole(restart.team, 'CM').index
+    if (restart.kind === 'center') return this.activeRole(restart.team, ['CM', 'ST']).index
+    // A midfielder injects; the striker waits at the top of the circle to shoot.
+    if (restart.kind === 'corner') return this.activeRole(restart.team, ['LM', 'RM']).index
+    if (restart.kind === 'stroke') return this.activeRole(restart.team, ['ST', 'CM']).index
+    let best = this.activeRole(restart.team, ['CM', 'ST']).index
     let bestD = Infinity
     for (const p of this.players) {
-      if (p.team !== restart.team || p.role === 'GK') continue
+      if (p.team !== restart.team || p.role === 'GK' || this.parked.has(p.index)) continue
       const d = hypot(p.x - restart.x, p.z - restart.z)
       if (d < bestD) {
         bestD = d
@@ -835,7 +1545,14 @@ export class Match {
   private pinTaker(): void {
     if (!this.restart) return
     const p = this.players[this.taker]
-    const face = attacksPositive(p.team, this.team0AttacksPositive) ? 0 : Math.PI
+    let face = attacksPositive(p.team, this.team0AttacksPositive) ? 0 : Math.PI
+    if (this.restart.kind === 'stroke') face = Math.atan2(-this.restart.z, goalXOf(attacksPositive(p.team, this.team0AttacksPositive)) - this.restart.x)
+    else if (this.restart.kind === 'corner') {
+      // The injector faces the top of the circle, where the striker waits.
+      const goalPositive = attacksPositive(p.team, this.team0AttacksPositive)
+      const topX = (goalPositive ? PITCH.halfL : -PITCH.halfL) + (goalPositive ? -1 : 1) * (PITCH.circleR + 0.8)
+      face = Math.atan2(-this.restart.z, topX - this.restart.x)
+    }
     p.facing = face
     p.x = this.restart.x - Math.cos(face) * 0.78
     p.z = this.restart.z - Math.sin(face) * 0.78
@@ -849,31 +1566,295 @@ export class Match {
     this.ball.vz = 0
   }
 
-  private pushOpponents(): void {
-    if (!this.restart) return
-    const bx = this.restart.x
-    const bz = this.restart.z
-    for (const p of this.players) {
-      if (p.team === this.restart.team || p.index === this.taker) continue
-      let dx = p.x - bx
-      let dz = p.z - bz
-      let d = hypot(dx, dz)
-      if (d >= 5) continue
-      if (d < 0.05) {
-        dx = 1
-        dz = 0
-        d = 1
+  /**
+   * Penalty corner, U10 rules (KBHB / ARBH 2025-26): the ball on the back-line at least 10 m from
+   * the post, the injector with a foot outside the field. Defending: the keeper in the goal and
+   * 3 defenders behind the back-line; all other defenders wait in the other circle (indoor: near
+   * the far back-line) until the ball is played. Everyone except the injector stays outside the
+   * circle and 5 m from the injector. The striker waits at the top of the circle, a few attackers
+   * around it, the rest stays back as cover.
+   */
+  private setupCorner(r: Restart): void {
+    const att = r.team
+    const goalPositive = attacksPositive(att, this.team0AttacksPositive)
+    const goalX = goalXOf(goalPositive)
+    const into = intoField(goalPositive)
+    const R = PITCH.circleR
+    const hold = (p: Player, x: number, z: number, faceX: number, faceZ: number) => {
+      this.cornerHold.set(p.index, { x, z, face: Math.atan2(faceZ - z, faceX - x) })
+      p.x = x
+      p.z = z
+      p.vx = 0
+      p.vz = 0
+    }
+    const active = (p: Player) => !this.parked.has(p.index)
+    const attackers = this.players.filter((p) => p.team === att && p.role !== 'GK' && p.index !== this.taker && active(p))
+    const striker = attackers.find((p) => p.role === 'ST') ?? attackers[0]
+    const others = attackers.filter((p) => p !== striker)
+    const ring = others.slice(0, 3)
+    const cover = others.slice(3)
+    if (striker) hold(striker, goalX + into * (R + 0.8), 0, r.x, r.z)
+    // Around the circle, but away from the injector's side so nobody is within 5 m of the ball.
+    const side = Math.sign(r.z) || 1
+    const angles = [-side * 50, -side * 25, side * 30]
+    ring.forEach((p, i) => {
+      const a = (angles[i] * Math.PI) / 180
+      let rad = R + 1.4
+      let x = goalX + into * Math.cos(a) * rad
+      let z = Math.sin(a) * rad + Math.sign(Math.sin(a)) * PITCH.post
+      for (let k = 0; k < 20 && (inCircle(x, z, goalPositive) || hypot(x - r.x, z - r.z) < PITCH.five + 0.5); k++) {
+        rad += 0.6
+        x = goalX + into * Math.cos(a) * rad
+        z = Math.sin(a) * rad + Math.sign(Math.sin(a)) * PITCH.post
       }
-      p.x = bx + (dx / d) * 5.05
-      p.z = bz + (dz / d) * 5.05
+      hold(p, x, z, goalX, 0)
+    })
+    cover.forEach((p, i) => hold(p, goalX + into * (R + 11), (i === 0 ? -1 : 1) * PITCH.halfW * 0.35, goalX, 0))
+
+    const def = otherTeam(att)
+    const keeper = this.players.find((p) => p.team === def && p.role === 'GK')
+    if (keeper) hold(keeper, goalX + into * 0.3, 0, r.x, r.z)
+    const defenders = this.players
+      .filter((p) => p.team === def && p.role !== 'GK' && active(p))
+      .sort((a, b) => Math.abs(a.x - goalX) - Math.abs(b.x - goalX))
+    const scale = PITCH.post / 1.83
+    const lineZ = [-2.7 * scale, 2.7 * scale, side * 4.6 * scale]
+    // The rest of the defenders: in the other circle (indoor: within 9 m of the far back-line).
+    const farX = -goalX
+    const farInto = -into
+    let k = 0
+    const rest = defenders.length - 3
+    defenders.forEach((p, i) => {
+      if (i < 3) hold(p, goalX - into * 0.8, lineZ[i], r.x, r.z)
+      else {
+        hold(p, farX + farInto * (3.5 + (k % 2) * 2.5), (k - (rest - 1) / 2) * 3, goalX, 0)
+        k++
+      }
+    })
+  }
+
+  /**
+   * Penalty stroke (U10 outdoor): the ball on the penalty spot, the taker behind it, the defending
+   * keeper on the goal line. Everyone else waits beyond the 23 m line until the stroke is over.
+   */
+  private setupStroke(r: Restart): void {
+    const goalPositive = attacksPositive(r.team, this.team0AttacksPositive)
+    const goalX = goalXOf(goalPositive)
+    const into = intoField(goalPositive)
+    const hold = (p: Player, x: number, z: number, faceX: number, faceZ: number) => {
+      this.cornerHold.set(p.index, { x, z, face: Math.atan2(faceZ - z, faceX - x) })
+      p.x = x
+      p.z = z
+      p.vx = 0
+      p.vz = 0
+    }
+    const keeper = this.players.find((p) => p.team !== r.team && p.role === 'GK')
+    if (keeper) hold(keeper, goalX + into * 0.2, 0, r.x, r.z)
+    const others = this.players.filter((p) => p !== keeper && p.index !== this.taker && !this.parked.has(p.index))
+    others.forEach((p, i) => {
+      const z = -PITCH.halfW * 0.75 + (i * PITCH.halfW * 1.5) / Math.max(1, others.length - 1)
+      hold(p, goalX + into * (PITCH.area23 + 2 + (i % 2) * 2), z, goalX, 0)
+    })
+  }
+
+  /** The stroke has been taken and came to nothing (saved, stopped or too long ago). */
+  private strokeOver(): boolean {
+    const s = this.strokeLive
+    if (!s) return false
+    if (this.time > s.until) return true
+    const c = this.ball.carrier
+    if (c !== null && this.players[c].team !== s.team) return true
+    return hypot(this.ball.vx, this.ball.vz) < 0.3 && this.time > s.until - 1.6
+  }
+
+  /** No goal from the stroke: free hit for the defenders, 15 m in front of the goal. */
+  private endStroke(): void {
+    const s = this.strokeLive
+    this.strokeLive = null
+    this.cornerHold.clear()
+    if (!s) return
+    const goalX = goalXOf(s.goalPositive)
+    const r = freeHit(otherTeam(s.team), goalX + intoField(s.goalPositive) * 15, 0, this.team0AttacksPositive)
+    this.callStop(r, 'STRAFBAL GEMIST', 'free', 'Vrije slag op 15 m')
+  }
+
+  /**
+   * Dangerous play (U10): a lifted ball above knee height near a player. High balls are only
+   * allowed as a shot at goal. Free hit to the other team where the ball was lifted.
+   */
+  private dangerousBall(): boolean {
+    const h = this.highBall
+    if (!h || this.phase !== 'play' || this.ball.carrier !== null) return false
+    if (this.ball.y <= this.ball.radius + 0.02 && this.ball.vy === 0) {
+      this.highBall = null
+      return false
+    }
+    if (h.atGoal || this.strokeLive || this.ball.y < KNEE || this.ball.y > 2.4) return false
+    for (const p of this.players) {
+      if (p.index === h.by || this.parked.has(p.index)) continue
+      if (p.role === 'GK' && inCircle(p.x, p.z, !attacksPositive(p.team, this.team0AttacksPositive))) continue
+      if (hypot(p.x - this.ball.x, p.z - this.ball.z) > 1.8) continue
+      this.highBall = null
+      const r = freeHit(otherTeam(h.team), h.x, h.z, this.team0AttacksPositive)
+      this.callStop(r, 'GEVAARLIJK SPEL', 'dangerous', `Hoge bal bij ${p.name} — enkel op doel mag de bal hoog`, 'free')
+      return true
+    }
+    return false
+  }
+
+  /**
+   * Who must keep the free-hit distance (5 m outdoor, 3 m indoor) from the ball at this restart:
+   * the opponents; in the opponents' half (U10 outdoor) everyone except the taker. Players on a
+   * set position (penalty corner, stroke) are placed separately.
+   */
+  private mustKeepDistance(p: Player, r: Restart): boolean {
+    if (this.parked.has(p.index) || p.index === this.taker || this.cornerHold.has(p.index)) return false
+    if (r.kind === 'corner' || r.kind === 'stroke') return false
+    if (p.team !== r.team) return true
+    const everyone = r.kind === 'free' || r.kind === 'sideline' || r.kind === 'longcorner'
+    return everyone && !MODE.indoor && inAttackingHalf(r.x, attacksPositive(r.team, this.team0AttacksPositive))
+  }
+
+  /** A computer team-mate of the taker at a free hit: not required, but stays out of the circle. */
+  private givesRoom(p: Player, r: Restart): boolean {
+    if (p.team !== r.team || p.index === this.taker || this.parked.has(p.index) || this.cornerHold.has(p.index)) return false
+    return r.kind !== 'corner' && r.kind !== 'stroke' && r.kind !== 'center'
+  }
+
+  /** Put a player `dist` from the point, as close to where they stand as the field allows. */
+  private placeAway(p: Player, x: number, z: number, dist: number): void {
+    let dx = p.x - x
+    let dz = p.z - z
+    if (hypot(dx, dz) < 0.05) {
+      dx = attacksPositive(p.team, this.team0AttacksPositive) ? -1 : 1
+      dz = 0
+    }
+    const base = Math.atan2(dz, dx)
+    for (let k = 0; k <= 12; k++) {
+      for (const sign of k === 0 ? [1] : [1, -1]) {
+        const a = base + sign * k * (Math.PI / 12)
+        const nx = x + Math.cos(a) * dist
+        const nz = z + Math.sin(a) * dist
+        if (!inPitch(nx, nz, 0.5)) continue
+        p.x = nx
+        p.z = nz
+        return
+      }
+    }
+  }
+
+  /** At a restart: everyone who must, stands the free-hit distance from the ball. */
+  private pushOpponents(): void {
+    const r = this.restart
+    if (!r) return
+    const need = PITCH.freeDist
+    for (const p of this.players) {
+      if (!this.mustKeepDistance(p, r) && !(this.givesRoom(p, r) && !this.isHuman(p.index))) continue
+      if (hypot(p.x - r.x, p.z - r.z) >= need) continue
+      this.placeAway(p, r.x, r.z, need + 0.05)
+      if (p.role === 'GK') clampGoalkeeper(p, this.team0AttacksPositive)
+    }
+  }
+
+  /** While the umpire shows the decision, players walk away from where the ball will be put. */
+  private retreat(r: Restart, dt: number): void {
+    const need = PITCH.freeDist + 0.3
+    // The player of the restart team nearest the spot will take it.
+    let takerGuess = -1
+    let best = Infinity
+    for (const p of this.players) {
+      if (p.team !== r.team || p.role === 'GK' || this.parked.has(p.index)) continue
+      const d = hypot(p.x - r.x, p.z - r.z)
+      if (d < best) {
+        best = d
+        takerGuess = p.index
+      }
+    }
+    const everyone = (r.kind === 'free' || r.kind === 'sideline' || r.kind === 'longcorner') && !MODE.indoor && inAttackingHalf(r.x, attacksPositive(r.team, this.team0AttacksPositive))
+    for (const p of this.players) {
+      if (this.parked.has(p.index) || p.index === takerGuess || r.kind === 'corner' || r.kind === 'stroke' || r.kind === 'center') continue
+      if (p.team === r.team && !everyone) continue
+      const dx = p.x - r.x
+      const dz = p.z - r.z
+      const d = hypot(dx, dz)
+      if (d >= need) {
+        p.vx *= 0.8
+        p.vz *= 0.8
+        continue
+      }
+      const ux = d > 0.05 ? dx / d : 1
+      const uz = d > 0.05 ? dz / d : 0
+      accelerate(p, ux * JOG * 0.9, uz * JOG * 0.9, dt)
+      turnToward(p, Math.atan2(-uz, -ux), dt)
       if (p.role === 'GK') clampGoalkeeper(p, this.team0AttacksPositive)
       else clampOutfield(p)
     }
   }
 
+  /** Where a player lines up for a centre pass: in their own half, opponents 5 m (3 m) from the ball. */
+  private kickoffSpot(p: Player): { x: number; z: number } {
+    const attacksPos = attacksPositive(p.team, this.team0AttacksPositive)
+    const defX = attacksPos ? -PITCH.halfL : PITCH.halfL
+    const depth = Math.min(p.depth, 0.44)
+    const x = defX + -defX * 2 * depth
+    const z = p.lane * (attacksPos ? 1 : -1) * (PITCH.halfW - 4.2)
+    return { x, z }
+  }
+
+  /** Parked players (indoor 6 against 6) wait off the field, out of sight. */
+  private parkSpot(p: Player): { x: number; z: number } {
+    return { x: -PITCH.halfL + 2 + p.index * 1.5, z: PITCH.halfW + 40 }
+  }
+
+  /** After a goal: everyone jogs back to their own half for the centre pass. */
+  private walkToKickoff(dt: number, kicker: TeamId): void {
+    void kicker
+    const left = Math.max(0.35, this.phaseTime - 0.15)
+    for (const p of this.players) {
+      if (this.parked.has(p.index)) continue
+      const spot = this.kickoffSpot(p)
+      const dx = spot.x - p.x
+      const dz = spot.z - p.z
+      const d = hypot(dx, dz)
+      if (d < 0.3) {
+        accelerate(p, 0, 0, dt)
+        turnToward(p, attacksPositive(p.team, this.team0AttacksPositive) ? 0 : Math.PI, dt)
+        continue
+      }
+      const speed = Math.min(SPRINT, Math.max(JOG * 0.6, d / left))
+      accelerate(p, (dx / d) * speed, (dz / d) * speed, dt)
+      turnToward(p, Math.atan2(dz, dx), dt)
+    }
+  }
+
+  /** Centre pass not taken yet: nobody crosses into the other half. */
+  private keepOwnHalf(): void {
+    for (const p of this.players) {
+      if (p.index === this.taker || this.parked.has(p.index)) continue
+      if (attacksPositive(p.team, this.team0AttacksPositive)) p.x = Math.min(p.x, -0.3)
+      else p.x = Math.max(p.x, 0.3)
+    }
+  }
+
+  /** Penalty corner: an attacker may not enter the circle or come within 5 m of the injector. */
+  private keepOutOfCircle(p: Player): void {
+    const r = this.restart
+    if (!r) return
+    const goalPositive = attacksPositive(r.team, this.team0AttacksPositive)
+    const goalX = goalXOf(goalPositive)
+    for (let k = 0; k < 30 && inCircle(p.x, p.z, goalPositive); k++) {
+      const dx = p.x - goalX
+      const dz = p.z
+      const d = hypot(dx, dz) || 1
+      p.x += (dx / d) * 0.25
+      p.z += (dz / d) * 0.25
+    }
+    if (hypot(p.x - r.x, p.z - r.z) < PITCH.five) this.placeAway(p, r.x, r.z, PITCH.five + 0.05)
+  }
+
   private teleportFormation(): void {
     for (const p of this.players) {
-      const spot = formationSpot(p, this.team0AttacksPositive)
+      const spot = this.parked.has(p.index) ? this.parkSpot(p) : this.kickoffSpot(p)
       p.x = spot.x
       p.z = spot.z
       p.vx = 0
@@ -886,17 +1867,47 @@ export class Match {
     this.ball.carrier = null
   }
 
+  /** The first of these positions that is on the field (indoor some positions sit out). */
+  private activeRole(team: TeamId, roles: Role[]): Player {
+    for (const role of roles) {
+      const p = this.players.find((q) => q.team === team && q.role === role && !this.parked.has(q.index))
+      if (p) return p
+    }
+    return this.players.find((q) => q.team === team && q.role !== 'GK' && !this.parked.has(q.index)) ?? this.playerByRole(team, 'GK')
+  }
+
+  /** Indoor U10 is 6 against 6: two positions per team sit out. */
+  private parkForMode(): void {
+    this.parked.clear()
+    const out = TEAM_SIZE - PITCH.onField
+    if (out <= 0) return
+    for (const p of this.players) if (INDOOR_PARKED.slice(0, out).includes(p.role)) this.parked.add(p.index)
+  }
+
   /**
    * Switch to another team-mate. The first press picks the best-placed player near the ball;
    * pressing again within a moment cycles through the next nearest ones.
    */
+  /**
+   * Line-up for a new match: the whole squad is shuffled, so the keeper and who starts on the
+   * bench change every match. Everyone keeps their own shirt number.
+   */
   private resetSquad(): void {
     this.bench = []
-    for (let i = 0; i < GANTOISE_SQUAD.length; i++) {
-      const id = squadIdentity(i)
-      if (i < TEAM_SIZE) Object.assign(this.players[i], id)
-      else this.bench.push(id)
+    this.parkForMode()
+    const order = GANTOISE_SQUAD.map((_, i) => i)
+    for (let i = order.length - 1; i > 0; i--) {
+      const j = Math.floor(Math.random() * (i + 1))
+      ;[order[i], order[j]] = [order[j], order[i]]
     }
+    // The players on the field get the first names of the shuffled squad; the rest wait on the bench.
+    const slots = this.players.filter((p) => p.team === 0 && !this.parked.has(p.index))
+    order.forEach((squadIndex, k) => {
+      const id = squadIdentity(squadIndex)
+      if (k < slots.length) Object.assign(slots[k], id)
+      else this.bench.push(id)
+    })
+    this.resetOpponentSquad()
     this.stint.clear()
     this.sinceSub = 0
     this.subNotice = ''
@@ -907,25 +1918,7 @@ export class Match {
    * The goalkeeper stays on. The newcomer takes over the leaver's position.
    */
   private makeSubs(): void {
-    const outfield = this.players
-      .filter((p) => p.team === 0 && p.role !== 'GK')
-      .sort((a, b) => (this.stint.get(b.name) ?? 0) - (this.stint.get(a.name) ?? 0))
-    const swaps: string[] = []
-    const count = Math.min(this.bench.length, outfield.length)
-    for (let k = 0; k < count; k++) {
-      const leaving = outfield[k]
-      const coming = this.bench.shift()
-      if (!coming) break
-      const left: Identity = { name: leaving.name, number: leaving.number, skin: leaving.skin }
-      this.bench.push(left)
-      this.stint.delete(left.name)
-      Object.assign(leaving, coming)
-      leaving.stamina = 1
-      leaving.exhausted = 0
-      this.stint.set(coming.name, 0)
-      swaps.push(`${coming.name} ⇄ ${left.name}`)
-      this.emit({ kind: 'sub', player: leaving.index, power: 0 })
-    }
+    const swaps = [...this.subTeam(0, this.bench), ...this.subTeam(1, this.benchOpp).map((t) => `${this.opponent.short}: ${t}`)]
     this.sinceSub = 0
     if (swaps.length) {
       this.subNotice = swaps.join('   ')
@@ -933,21 +1926,51 @@ export class Match {
     }
   }
 
+  /** One team's rolling substitutions: the bench comes on for the outfield players on longest. */
+  private subTeam(team: TeamId, bench: Identity[]): string[] {
+    const key = (name: string) => `${team}:${name}`
+    const outfield = this.players
+      .filter((p) => p.team === team && p.role !== 'GK' && !this.parked.has(p.index))
+      .sort((a, b) => (this.stint.get(key(b.name)) ?? 0) - (this.stint.get(key(a.name)) ?? 0))
+    const swaps: string[] = []
+    // At most two changes at a time (indoor the bench has four).
+    const count = Math.min(bench.length, outfield.length, 2)
+    for (let k = 0; k < count; k++) {
+      const leaving = outfield[k]
+      const coming = bench.shift()
+      if (!coming) break
+      const left: Identity = { name: leaving.name, number: leaving.number, skin: leaving.skin }
+      bench.push(left)
+      this.stint.delete(key(left.name))
+      Object.assign(leaving, coming)
+      leaving.stamina = 1
+      leaving.exhausted = 0
+      this.stint.set(key(coming.name), 0)
+      swaps.push(`${coming.name} ⇄ ${left.name}`)
+      this.emit({ kind: 'sub', player: leaving.index, power: 0 })
+    }
+    return swaps
+  }
+
+
   private switchControl(): void {
     const quick = this.time - this.switchAt < 1.2 && this.switchOrder.length > 1
     this.switchAt = this.time
     if (quick) {
       this.switchIndex = (this.switchIndex + 1) % this.switchOrder.length
-      this.controlled = this.switchOrder[this.switchIndex]
+      const next = this.switchOrder[this.switchIndex]
+      if (this.players[next]?.team === this.userTeam && (next === this.controlled || !this.isHuman(next))) this.controlled = next
       return
     }
-    const defendsPositive = !attacksPositive(0, this.team0AttacksPositive)
+    const team = this.userTeam
+    const defendsPositive = !attacksPositive(team, this.team0AttacksPositive)
     const ownGoalX = defendsPositive ? PITCH.halfL : -PITCH.halfL
     const gkOk = inCircle(this.ball.x, this.ball.z, defendsPositive)
-    const defending = this.ball.carrier !== null && this.players[this.ball.carrier].team === 1
+    const defending = this.ball.carrier !== null && this.players[this.ball.carrier].team !== team
     const ranked: { index: number; score: number }[] = []
     for (const p of this.players) {
-      if (p.team !== 0 || p.index === this.controlled) continue
+      // Never switch onto the other human's player.
+      if (p.team !== team || this.isHuman(p.index) || this.parked.has(p.index)) continue
       if (p.role === 'GK' && !gkOk) continue
       let score = hypot(p.x - this.ball.x, p.z - this.ball.z)
       // When defending, prefer players between the ball and our goal.
@@ -961,13 +1984,14 @@ export class Match {
     this.controlled = this.switchOrder[0]
   }
 
-  private nearestField(team: TeamId): number {
+  private nearestField(team: TeamId, current = -1, exclude = -1): number {
     const defendsPositive = !attacksPositive(team, this.team0AttacksPositive)
     const gkOk = inCircle(this.ball.x, this.ball.z, defendsPositive)
-    let best = team === 0 ? 0 : TEAM_SIZE
+    let best = current >= 0 ? current : team === 0 ? 0 : TEAM_SIZE
     let bestD = Infinity
     for (const p of this.players) {
-      if (p.team !== team) continue
+      // `exclude`: the other human's player, which must not be taken over.
+      if (p.team !== team || p.index === exclude || this.parked.has(p.index)) continue
       if (p.role === 'GK' && !gkOk) continue
       const d = hypot(p.x - this.ball.x, p.z - this.ball.z)
       if (d < bestD) {
@@ -976,6 +2000,151 @@ export class Match {
       }
     }
     return best
+  }
+
+  /** Host: pack the state for the guest. `events` are the events since the last snapshot. */
+  makeSnapshot(events: SimEvent[]): NetSnapshot {
+    const r = (v: number) => Math.round(v * 100) / 100
+    const p: number[] = []
+    const id: (string | number)[] = []
+    for (const q of this.players) {
+      p.push(r(q.x), r(q.z), r(q.facing), r(q.vx), r(q.vz), q.hasBall ? 1 : 0, r(q.stamina), r(q.exhausted), r(q.retrap))
+      id.push(q.name, q.number, q.skin)
+    }
+    const b = this.ball
+    const hum = (c: number, ch: boolean, sp: number, pc: boolean, pp: number, l: number) => [c, ch ? 1 : 0, r(sp), pc ? 1 : 0, r(pp), r(l)]
+    const h2 = this.human2
+    return {
+      p,
+      id,
+      pk: [...this.parked],
+      b: [r(b.x), r(b.y), r(b.z), r(b.vx), r(b.vy), r(b.vz), b.carrier ?? -1],
+      s: [this.score[0], this.score[1]],
+      q: this.quarter,
+      c: r(this.clock),
+      ph: this.phase,
+      pt: r(this.phaseTime),
+      msg: this.message,
+      st: this.stopTitle,
+      sd: this.stopDetail,
+      stop: r(this.stopTime),
+      h: [hum(this.controlled, this.charging, this.shotPower, this.passCharging, this.passPower, this.lift), h2 ? hum(h2.controlled, h2.charging, h2.shotPower, h2.passCharging, h2.passPower, h2.lift) : []],
+      gt: this.goalTeam,
+      sc: this.scorer,
+      t0: this.team0AttacksPositive,
+      mark: this.restart && this.phase === 'set' ? [r(this.restart.x), r(this.restart.z)] : null,
+      bench: this.bench,
+      benchOpp: this.benchOpp,
+      sub: this.subNotice,
+      subAt: r(this.subNoticeAt),
+      time: r(this.time),
+      ev: events,
+    }
+  }
+
+  /**
+   * Guest: take over the host's state. The guest's own human (the second one) is put in the
+   * fields the HUD and camera read (`controlled`, `charging`, ...). Returns the players whose
+   * identity changed (a substitute came on), so their models can be rebuilt.
+   */
+  applySnapshot(s: NetSnapshot): number[] {
+    const changed: number[] = []
+    this.players.forEach((q, i) => {
+      const o = i * 9
+      q.x = s.p[o]
+      q.z = s.p[o + 1]
+      q.facing = s.p[o + 2]
+      q.vx = s.p[o + 3]
+      q.vz = s.p[o + 4]
+      q.hasBall = s.p[o + 5] === 1
+      q.stamina = s.p[o + 6]
+      q.exhausted = s.p[o + 7]
+      q.retrap = s.p[o + 8]
+      const name = String(s.id[i * 3])
+      const number = Number(s.id[i * 3 + 1])
+      const skin = Number(s.id[i * 3 + 2])
+      if (q.name !== name || q.number !== number || q.skin !== skin) {
+        q.name = name
+        q.number = number
+        q.skin = skin
+        changed.push(i)
+      }
+    })
+    this.parked.clear()
+    for (const i of s.pk ?? []) this.parked.add(i)
+    const b = this.ball
+    ;[b.x, b.y, b.z, b.vx, b.vy, b.vz] = s.b
+    b.carrier = s.b[6] < 0 ? null : s.b[6]
+    this.score[0] = s.s[0]
+    this.score[1] = s.s[1]
+    this.quarter = s.q
+    this.clock = s.c
+    this.phase = s.ph
+    this.phaseTime = s.pt
+    this.message = s.msg
+    this.stopTitle = s.st
+    this.stopDetail = s.sd
+    this.stopTime = s.stop
+    const [mine, host] = [s.h[1], s.h[0]]
+    if (mine && mine.length) {
+      this.controlled = mine[0]
+      this.charging = mine[1] === 1
+      this.shotPower = mine[2]
+      this.passCharging = mine[3] === 1
+      this.passPower = mine[4]
+      this.lift = mine[5]
+    }
+    if (this.human2 && host) this.human2.controlled = host[0]
+    this.goalTeam = s.gt
+    this.scorer = s.sc
+    this.team0AttacksPositive = s.t0
+    this.restart = s.mark ? { team: 0, kind: 'free', x: s.mark[0], z: s.mark[1], restrictCircle: false } : null
+    this.bench = s.bench
+    this.benchOpp = s.benchOpp
+    this.subNotice = s.sub
+    this.subNoticeAt = s.subAt
+    this.time = s.time
+    for (const e of s.ev) this.events.push(e)
+    return changed
+  }
+
+  /** Is this player steered by a human (either one)? */
+  isHuman(index: number): boolean {
+    return index === this.controlled || (this.human2 !== null && index === this.human2.controlled)
+  }
+
+  /** Both humans as getter/setter pairs for their controlled player. */
+  private humanList(): { team: TeamId; get: () => number; set: (i: number) => void }[] {
+    const list = [{ team: 0 as TeamId, get: () => this.controlled, set: (i: number) => (this.controlled = i) }]
+    const h2 = this.human2
+    if (h2) list.push({ team: h2.team, get: () => h2.controlled, set: (i: number) => (h2.controlled = i) })
+    return list
+  }
+
+  /**
+   * Run some per-human logic for the second human: their controlled player and charge state
+   * are swapped into the fields the first human uses, then swapped back.
+   */
+  private asHuman2<T>(fn: () => T): T {
+    const h = this.human2
+    if (!h) return fn()
+    const swap = () => {
+      ;[this.controlled, h.controlled] = [h.controlled, this.controlled]
+      ;[this.charging, h.charging] = [h.charging, this.charging]
+      ;[this.shotPower, h.shotPower] = [h.shotPower, this.shotPower]
+      ;[this.passCharging, h.passCharging] = [h.passCharging, this.passCharging]
+      ;[this.passPower, h.passPower] = [h.passPower, this.passPower]
+      ;[this.lift, h.lift] = [h.lift, this.lift]
+    }
+    swap()
+    const team = this.userTeam
+    this.userTeam = h.team
+    try {
+      return fn()
+    } finally {
+      this.userTeam = team
+      swap()
+    }
   }
 
   private wish(actions: InputActions, basis: Basis): { x: number; z: number; mag: number } {
@@ -1005,18 +2174,12 @@ export class Match {
       ballVz: this.ball.vz,
       carrier: this.ball.carrier,
       controlled: this.controlled,
+      controlled2: this.human2 ? this.human2.controlled : -1,
+      parked: this.parked,
+      possession: this.ball.carrier !== null ? this.players[this.ball.carrier].team : this.lastTouch,
       team0AttacksPositive: this.team0AttacksPositive,
       difficulty: this.difficulty,
     }
   }
 }
 
-function formationSpot(p: Player, team0AttacksPositive: boolean): { x: number; z: number } {
-  const attacksPos = attacksPositive(p.team, team0AttacksPositive)
-  const defX = attacksPos ? -PITCH.halfL : PITCH.halfL
-  const attX = -defX
-  const x = defX + (attX - defX) * p.depth
-  const leftSign = attacksPos ? 1 : -1
-  const z = p.lane * leftSign * (PITCH.halfW - 4.2)
-  return { x, z }
-}

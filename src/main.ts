@@ -2,21 +2,35 @@ import './style.css'
 import * as THREE from 'three'
 import { MatchCamera } from './camera/cameras'
 import { Controls, muteEdges } from './input/controls'
+import { TouchControls, attachPinchZoom, isTouchDevice } from './input/touch'
+import { Haptics } from './input/haptics'
+import { AutoFullscreen } from './input/fullscreen'
 import { Hud, type MenuMode } from './render/hud'
 import { Actors } from './render/actors'
-import { buildWorld, VENUES, VENUE_ORDER, type VenueId, type World } from './render/world'
+import { buildWorld, type World } from './render/world'
 import { Match } from './sim/match'
 import { runSimTests } from './sim/simtest'
 import { DIFFICULTIES, DIFFICULTY_ORDER, type DifficultyId } from './sim/difficulty'
-import { OPPONENTS, OPPONENT_ORDER, type OpponentId } from './sim/teams'
+import { OPPONENTS, OPPONENT_ORDER, type OpponentId, type OpponentTeam } from './sim/teams'
+import { AutoQuality } from './render/quality'
 import { Post } from './render/post'
+import { setGameMode, type GameMode } from './sim/pitch'
 import { loadBodyTemplate } from './render/body'
-import type { InputActions } from './sim/types'
+import { Sound } from './render/audio'
+import { emptyActions, type Basis, type InputActions } from './sim/types'
+import { Net, reportEvent, type NetMessage, type RoomView } from './net/net'
+import { Voice } from './net/voice'
+import { Lobby } from './net/lobby'
+import type { NetSnapshot, SimEvent } from './sim/match'
+import { MODE } from './sim/pitch'
 
 const STEP = 1 / 60
 const STORAGE_KEY = 'fieldhockey.difficulty'
-const VENUE_KEY = 'fieldhockey.venue'
 const OPPONENT_KEY = 'fieldhockey.opponent'
+const MODE_KEY = 'fieldhockey.mode'
+// Outdoor or indoor: the field size and rules switch before anything is built.
+let gameMode: GameMode = localStorage.getItem(MODE_KEY) === 'indoor' ? 'indoor' : 'outdoor'
+setGameMode(gameMode)
 
 const app = document.querySelector('#app') as HTMLElement
 
@@ -25,7 +39,6 @@ const debug: { cam: number[] | null; timeScale: number } = { cam: null, timeScal
 
 let menuMode: MenuMode | null = 'start'
 let selected: DifficultyId = loadDifficulty()
-let venue: VenueId = loadVenue()
 let opponentId: OpponentId = loadOpponent()
 
 function loadOpponent(): OpponentId {
@@ -33,10 +46,6 @@ function loadOpponent(): OpponentId {
   return saved && saved in OPPONENTS ? (saved as OpponentId) : 'leeuwen'
 }
 
-function loadVenue(): VenueId {
-  const saved = localStorage.getItem(VENUE_KEY)
-  return saved && saved in VENUES ? (saved as VenueId) : 'club'
-}
 
 function loadDifficulty(): DifficultyId {
   const saved = localStorage.getItem(STORAGE_KEY)
@@ -45,18 +54,24 @@ function loadDifficulty(): DifficultyId {
 
 const hud = new Hud(app, {
   onSelect: (id) => select(id),
-  onVenue: (id) => selectVenue(id),
   onOpponent: (id) => selectOpponent(id),
+  onMode: (mode) => selectMode(mode),
+  onTraining: () => startTraining(),
   onPause: () => {
     if (menuMode === null) openPause()
   },
   onStart: () => startMatch(),
   onResume: () => resume(),
+  onMultiplayer: () => openLobby(),
+  onLeaveMultiplayer: () => leaveMultiplayer(),
+  onMic: () => void toggleMic(),
+  onChat: (text) => net.send({ t: 'chat', text }),
 })
 const canvas = hud.canvas()
 const renderer = new THREE.WebGLRenderer({ canvas, antialias: true })
 // Sharp enough on high-DPI screens without drawing 4x the pixels.
-renderer.setPixelRatio(Math.min(window.devicePixelRatio, 1.25))
+// Tablets have very sharp screens but modest graphics chips: draw at 1:1 there.
+renderer.setPixelRatio(isTouchDevice() ? 1 : Math.min(window.devicePixelRatio, 1.25))
 renderer.outputColorSpace = THREE.SRGBColorSpace
 renderer.toneMapping = THREE.ACESFilmicToneMapping
 renderer.toneMappingExposure = 0.92
@@ -64,30 +79,58 @@ renderer.shadowMap.enabled = true
 renderer.shadowMap.type = THREE.PCFShadowMap
 
 const scene = new THREE.Scene()
-let world: World = buildWorld(scene, venue, OPPONENTS[opponentId])
-hud.selectVenue(venue)
+let world: World = buildWorld(scene, OPPONENTS[opponentId])
+/** Build the stadium (or hall) again, e.g. for another opponent's colours or the other field. */
+function rebuildWorld(opponent: OpponentTeam): void {
+  world.dispose()
+  world = buildWorld(scene, opponent)
+  world.setDetail(quality.level)
+}
 const match = new Match()
 match.difficulty = DIFFICULTIES[selected]
 match.setOpponent(OPPONENTS[opponentId])
 hud.selectOpponent(opponentId)
+hud.selectMode(gameMode)
 const actors = new Actors(scene, match)
 const camera = new MatchCamera()
+// Sounds: browsers only start audio after the player presses a key or clicks.
+const sound = new Sound()
+for (const type of ['keydown', 'pointerdown'] as const) window.addEventListener(type, () => sound.unlock())
+window.addEventListener('keydown', (event) => {
+  // By letter, not position: M sits elsewhere on AZERTY.
+  if (event.key.toLowerCase() === 'm' && !event.repeat) sound.toggleMute()
+})
 // The rigged player model loads in the background; until then the simple players are shown.
 // Add ?simpel to the address to keep the simple players (for slow computers or comparing).
 if (!new URLSearchParams(location.search).has('simpel')) {
-  loadBodyTemplate()
-    .then((t) => actors.useBodies(t, match))
-    .catch((err) => console.error('Player model could not be loaded, keeping simple players.', err))
+  hud.setLoading(0)
+  loadBodyTemplate((f) => hud.setLoading(f))
+    .then((t) => {
+      actors.useBodies(t, match)
+      hud.setLoading(null)
+    })
+    .catch((err) => {
+      console.error('Player model could not be loaded, keeping simple players.', err)
+      hud.setLoading(null)
+    })
 }
 const post = new Post(renderer, scene, camera.camera)
 const controls = new Controls()
+// Tablets: on-screen joystick and buttons.
+const touch = new TouchControls(app)
+controls.attachTouch(touch)
+attachPinchZoom(canvas, (amount) => controls.addZoom(amount))
+const haptics = new Haptics()
+const fullscreen = new AutoFullscreen()
 
 if (import.meta.env.DEV) {
   const failures = runSimTests()
   document.body.dataset.sim = failures.length ? failures.join('|') : 'ok'
-  const debugWindow = window as unknown as { match?: Match; debug?: typeof debug }
+  const debugWindow = window as unknown as { match?: Match; debug?: typeof debug; actors?: Actors }
   debugWindow.match = match
   debugWindow.debug = debug
+  debugWindow.actors = actors
+  ;(window as unknown as { sound?: Sound }).sound = sound
   if (failures.length) {
     console.error('Rule checks failed', failures)
     document.title = `Field Hockey — checks failed: ${failures.join(', ')}`
@@ -104,6 +147,7 @@ window.addEventListener('resize', resize)
 resize()
 
 function select(id: DifficultyId): void {
+  if (mp?.playing) return
   selected = id
   localStorage.setItem(STORAGE_KEY, id)
   hud.select(id)
@@ -111,33 +155,32 @@ function select(id: DifficultyId): void {
   match.difficulty = DIFFICULTIES[id]
 }
 
-function selectVenue(id: VenueId): void {
-  if (id === venue) return
-  venue = id
-  localStorage.setItem(VENUE_KEY, id)
-  hud.selectVenue(id)
-  world.dispose()
-  world = buildWorld(scene, id, OPPONENTS[opponentId])
-}
 
 function selectOpponent(id: OpponentId): void {
-  if (id === opponentId) return
+  if (id === opponentId || mp?.playing) return
   opponentId = id
   localStorage.setItem(OPPONENT_KEY, id)
   hud.selectOpponent(id)
   match.setOpponent(OPPONENTS[id])
   // Boards and crowd show the opponent's colours.
-  world.dispose()
-  world = buildWorld(scene, venue, OPPONENTS[id])
+  rebuildWorld(OPPONENTS[id])
+}
+
+function selectMode(mode: GameMode): void {
+  if (mp?.playing) return
+  hud.selectMode(mode)
+  if (mode === gameMode) return
+  gameMode = mode
+  localStorage.setItem(MODE_KEY, mode)
+  setGameMode(mode)
+  rebuildWorld(OPPONENTS[opponentId])
+  match.startMatch()
 }
 
 function cycleOpponent(): void {
   selectOpponent(OPPONENT_ORDER[(OPPONENT_ORDER.indexOf(opponentId) + 1) % OPPONENT_ORDER.length])
 }
 
-function toggleVenue(): void {
-  selectVenue(VENUE_ORDER[(VENUE_ORDER.indexOf(venue) + 1) % VENUE_ORDER.length])
-}
 
 function cycle(dir: number): void {
   const i = DIFFICULTY_ORDER.indexOf(selected)
@@ -154,13 +197,31 @@ function closeMenu(): void {
 }
 
 function startMatch(): void {
+  if (mp?.playing) return
   match.difficulty = DIFFICULTIES[selected]
   match.startMatch()
   closeMenu()
+  fullscreen.again()
+  reportEvent({ type: 'match_start', mode: gameMode, difficulty: selected, opponent: opponentId })
+}
+
+const BEST_LAP_KEY = 'fieldhockey.bestLap'
+
+function startTraining(): void {
+  match.difficulty = DIFFICULTIES[selected]
+  match.startTraining()
+  const best = Number(localStorage.getItem(BEST_LAP_KEY))
+  match.bestLap = best > 0 ? best : null
+  closeMenu()
+  fullscreen.again()
+  reportEvent({ type: 'training_start', mode: gameMode, difficulty: selected })
 }
 
 function resume(): void {
-  if (menuMode === 'pause') closeMenu()
+  if (menuMode === 'pause') {
+    closeMenu()
+    fullscreen.again()
+  }
 }
 
 function openPause(): void {
@@ -169,19 +230,32 @@ function openPause(): void {
 }
 
 window.addEventListener('keydown', (event) => {
-  if (menuMode === null) return
+  // Multiplayer: Enter opens the chat line during the match.
+  if (menuMode === null && mp?.playing && event.code === 'Enter' && !hud.chatting) {
+    event.preventDefault()
+    hud.openChat()
+    return
+  }
+  if (menuMode === null || lobby.visible) return
   if (event.repeat) return
+  if (mp?.playing) {
+    // Only resuming: the match settings belong to the room.
+    if (event.code === 'Enter' || event.code === 'Space') {
+      event.preventDefault()
+      resume()
+    }
+    return
+  }
   if (event.code === 'ArrowLeft' || event.code === 'KeyA') cycle(-1)
   else if (event.code === 'ArrowRight' || event.code === 'KeyD') cycle(1)
   else if (event.code === 'Digit1' || event.code === 'Numpad1') select('easy')
   else if (event.code === 'Digit2' || event.code === 'Numpad2') select('normal')
   else if (event.code === 'Digit3' || event.code === 'Numpad3') select('hard')
-  else if (event.code === 'KeyV') toggleVenue()
   else if (event.code === 'KeyT') cycleOpponent()
   else if (event.code === 'Enter' || event.code === 'Space') {
     event.preventDefault()
     if (menuMode === 'pause') resume()
-    else startMatch()
+    else if (!hud.loading) startMatch()
   } else if (event.code === 'KeyR' && menuMode === 'pause') startMatch()
   // Escape is handled in the frame loop through the 'menu' action.
 })
@@ -190,6 +264,7 @@ hud.showMenu('start', selected)
 
 let padStickLatch = 0
 function menuInput(actions: InputActions): void {
+  if (lobby.visible) return
   if (actions.menu) {
     resume()
     return
@@ -200,7 +275,6 @@ function menuInput(actions: InputActions): void {
     padStickLatch = Math.sign(x)
     cycle(padStickLatch)
   } else if (Math.abs(x) < 0.3) padStickLatch = 0
-  if (actions.switchPlayer || actions.toggleCamera) toggleVenue()
   if (actions.pass) {
     if (menuMode === 'pause') resume()
     else startMatch()
@@ -258,6 +332,312 @@ function perfReport(now: number, frameMs: number, logicMs: number, drawMs: numbe
   perf.since = now
 }
 
+/** Automatic quality for slow computers and tablets: see render/quality.ts. */
+const basePixelRatio = renderer.getPixelRatio()
+const PIXEL_SCALE = [1, 1, 0.8, 0.8, 0.65, 0.5]
+let appliedLevel = -1
+const qualityToast = document.createElement('div')
+qualityToast.className = 'qtoast'
+app.appendChild(qualityToast)
+const quality = new AutoQuality({
+  apply(level) {
+    const before = appliedLevel
+    appliedLevel = level
+    const shadows = level < 1
+    if (renderer.shadowMap.enabled !== shadows) {
+      renderer.shadowMap.enabled = shadows
+      scene.traverse((o) => {
+        const m = (o as THREE.Mesh).material as THREE.Material | THREE.Material[] | undefined
+        for (const mat of Array.isArray(m) ? m : m ? [m] : []) mat.needsUpdate = true
+      })
+    }
+    renderer.setPixelRatio(basePixelRatio * PIXEL_SCALE[level])
+    resize()
+    actors.detailRange = level >= 3 ? 7 : 15
+    // The cheaper stadium materials can't be switched back: build it again when going up.
+    if (before >= 4 && level < 4) rebuildWorld(match.opponent)
+    else world.setDetail(level)
+  },
+  notify(text) {
+    qualityToast.textContent = text
+    qualityToast.classList.remove('show')
+    void qualityToast.offsetWidth
+    qualityToast.classList.add('show')
+  },
+})
+quality.start()
+
+/*
+ * Multiplayer. The player who made the room (host) runs the match; 20 times a second it sends
+ * the state to the other player (guest), who shows it and sends back their buttons and stick.
+ * Everything goes through the game server's WebSocket; voice goes directly between the two.
+ */
+interface MpState {
+  role: 'host' | 'guest'
+  room: RoomView
+  playing: boolean
+}
+let mp: MpState | null = null
+const net = new Net()
+let voice: Voice | null = null
+/** Host: events since the last snapshot. Guest: when the last snapshot arrived and the usual gap. */
+const outEvents: SimEvent[] = []
+let sendClock = 0
+let snapAt = 0
+let snapGap = 50
+/** Host: the guest's latest input; button presses are kept until a simulation step used them. */
+let remote: InputActions = emptyActions()
+let remoteBasis: Basis = { fwdX: 1, fwdZ: 0, rightX: 0, rightZ: 1 }
+const remoteEdges = { pass: false, passReleased: false, shoot: false, shootReleased: false, tackle: false, switchPlayer: false }
+/** Guest: input gathered since the last send. */
+let pending: InputActions | null = null
+
+const lobby = new Lobby(app, {
+  onConnect: (name) => connect(name),
+  onCreate: (settings) => net.send({ t: 'create', ...settings }),
+  onJoin: (room) => net.send({ t: 'join', room }),
+  onLeave: () => {
+    net.send({ t: 'leave' })
+    leaveRoom()
+  },
+  onStart: () => net.send({ t: 'start' }),
+  onChat: (text) => net.send({ t: 'chat', text }),
+  onMic: () => void toggleMic(),
+  onClose: () => {
+    lobby.hide()
+    hud.showMenu(menuMode ?? 'start', selected)
+  },
+})
+
+function connect(name: string): void {
+  lobby.setStatus('Verbinden…')
+  net.connect(name).then(
+    () => lobby.setConnected(true),
+    () => lobby.setStatus('Geen verbinding met de server. Multiplayer werkt via hockey.jbouquet.be (of de lokale server).'),
+  )
+}
+
+function openLobby(): void {
+  hud.hideMenu()
+  lobby.preset(gameMode, selected, opponentId)
+  lobby.show()
+  const name = localStorage.getItem('fieldhockey.name')
+  if (!net.connected && name) connect(name)
+}
+
+const num = (v: unknown, lo = -1, hi = 1) => (typeof v === 'number' && Number.isFinite(v) ? Math.max(lo, Math.min(hi, v)) : 0)
+
+net.on('lobby', (m: NetMessage) => lobby.setRooms(m.rooms ?? [], m.online ?? 0))
+net.on('room', (m) => {
+  const room = m.room as RoomView
+  const role = m.you as 'host' | 'guest'
+  mp = { role, room, playing: mp?.playing ?? false }
+  lobby.setRoom(room, role)
+  const together = room.guest !== null
+  lobby.setMicVisible(together)
+  if (together && !voice) voice = new Voice((data) => net.relay({ v: data }), role === 'guest')
+  if (!together) closeVoice()
+})
+net.on('started', (m) => beginMultiplayer(m.room as RoomView, m.you as 'host' | 'guest'))
+net.on('peer_left', (m) => {
+  if (mp?.playing) {
+    endMultiplayer()
+    openLobby()
+  }
+  lobby.chat('', `${m.name} heeft de kamer verlaten.`, true)
+})
+net.on('closed', (m) => {
+  if (mp?.playing) {
+    endMultiplayer()
+    openLobby()
+  }
+  leaveRoom()
+  lobby.chat('', String(m.reason ?? 'De kamer is gesloten.'), true)
+})
+net.on('chat', (m) => {
+  lobby.chat(String(m.from), String(m.text))
+  if (mp?.playing) hud.chat(String(m.from), String(m.text))
+})
+net.on('error', (m) => lobby.chat('', String(m.text), true))
+net.on('disconnected', () => {
+  if (mp?.playing) {
+    endMultiplayer()
+    openLobby()
+  }
+  leaveRoom()
+  lobby.setConnected(false)
+  lobby.setStatus('De verbinding met de server is verbroken. Probeer opnieuw te verbinden.')
+})
+net.on('relay', (m) => {
+  const data = m.data as { v?: unknown; s?: NetSnapshot; i?: Record<string, unknown>; b?: Record<string, unknown> } | null
+  if (!data || !mp) return
+  if (data.v && voice) void voice.onSignal(data.v as Parameters<Voice['onSignal']>[0])
+  if (data.s && mp.playing && mp.role === 'guest') receiveSnapshot(data.s)
+  if (data.i && mp.playing && mp.role === 'host') receiveInput(data.i, data.b)
+})
+
+function leaveRoom(): void {
+  mp = null
+  closeVoice()
+  lobby.setRoom(null, null)
+}
+
+function closeVoice(): void {
+  voice?.close()
+  voice = null
+  lobby.setMic(false)
+  hud.setMic(false)
+}
+
+async function toggleMic(): Promise<void> {
+  if (!voice) return
+  const on = await voice.toggleMic()
+  // No permission or no microphone: say so on the button.
+  const available = on || voice.micOn || voice.hasMic
+  lobby.setMic(on, available)
+  hud.setMic(on, available)
+}
+
+/** Field, opponent and difficulty of the room (the world is rebuilt when they differ). */
+function useSettings(game: GameMode, difficulty: DifficultyId, opponent: OpponentId): void {
+  const rebuild = MODE.indoor !== (game === 'indoor') || match.opponent.id !== opponent
+  setGameMode(game)
+  hud.selectMode(game)
+  match.difficulty = DIFFICULTIES[difficulty]
+  hud.select(difficulty)
+  match.setOpponent(OPPONENTS[opponent])
+  hud.selectOpponent(opponent)
+  if (rebuild) {
+    rebuildWorld(OPPONENTS[opponent])
+  }
+}
+
+function beginMultiplayer(room: RoomView, role: 'host' | 'guest'): void {
+  mp = { role, room, playing: true }
+  const versus = room.mode === 'versus'
+  // Against each other: no computer opponent and no difficulty. The second player's team gets
+  // their name, and both teams' computer team-mates play at the same level.
+  useSettings(room.game, versus ? 'hard' : room.difficulty, versus ? 'leeuwen' : room.opponent)
+  if (versus) {
+    const guest = (room.guest?.name ?? 'Gast').trim() || 'Gast'
+    match.setOpponent({ ...OPPONENTS.leeuwen, name: `Team ${guest}`, short: guest.slice(0, 3).toUpperCase() })
+    hud.setAwayName(guest.slice(0, 3).toUpperCase())
+    hud.levelText = 'TEGEN ELKAAR'
+    rebuildWorld(match.opponent)
+  }
+  // The other human: on the host, the guest (opponent team in versus); on the guest, the host.
+  match.human2 = { controlled: 0, team: role === 'host' && versus ? 1 : 0, charging: false, shotPower: 0, passCharging: false, passPower: 0, lift: 0 }
+  match.startMatch()
+  remote = emptyActions()
+  pending = null
+  outEvents.length = 0
+  snapAt = performance.now()
+  lobby.hide()
+  hud.setMultiplayer(true)
+  hud.setMic(voice?.micOn ?? false)
+  closeMenu()
+  const peer = role === 'host' ? room.guest?.name : room.host?.name
+  hud.chat('', `Wedstrijd met ${peer ?? 'je medespeler'} — Enter om te chatten`)
+  if (role === 'host') reportEvent({ type: 'mp_start', mode: room.game, difficulty: room.difficulty, opponent: room.opponent, multiplayer: room.mode })
+}
+
+/** Back to playing alone, with the player's own settings. */
+function endMultiplayer(): void {
+  if (mp) mp.playing = false
+  match.human2 = null
+  hud.setMultiplayer(false)
+  hud.levelText = null
+  useSettings(gameMode, selected, opponentId)
+  match.setOpponent(OPPONENTS[opponentId])
+  hud.selectOpponent(opponentId)
+  rebuildWorld(OPPONENTS[opponentId])
+  match.startMatch()
+  // New line-ups: rebuild every model.
+  match.players.forEach((_, i) => actors.rebuild(i, match))
+  menuMode = 'start'
+  hud.showMenu('start', selected)
+}
+
+function leaveMultiplayer(): void {
+  net.send({ t: 'leave' })
+  endMultiplayer()
+  leaveRoom()
+  openLobby()
+}
+
+function receiveSnapshot(s: NetSnapshot): void {
+  const now = performance.now()
+  snapGap += (Math.min(200, now - snapAt) - snapGap) * 0.2
+  snapAt = now
+  match.savePrevious()
+  const changed = match.applySnapshot(s)
+  for (const i of changed) actors.rebuild(i, match)
+}
+
+function receiveInput(i: Record<string, unknown>, b: Record<string, unknown> | undefined): void {
+  const flag = (k: string) => i[k] === true || i[k] === 1
+  remote = {
+    moveX: num(i.moveX),
+    moveY: num(i.moveY),
+    aimX: num(i.aimX),
+    aimY: num(i.aimY),
+    aimActive: flag('aimActive'),
+    sprint: flag('sprint'),
+    pass: false,
+    passHeld: flag('passHeld'),
+    passReleased: false,
+    shoot: false,
+    shootHeld: flag('shootHeld'),
+    shootReleased: false,
+    lift: num(i.lift, 0, 1),
+    tackle: false,
+    switchPlayer: false,
+    toggleCamera: false,
+    menu: false,
+    device: i.device === 'gamepad' || i.device === 'touch' ? i.device : 'keyboard',
+  }
+  for (const k of Object.keys(remoteEdges) as (keyof typeof remoteEdges)[]) if (flag(k)) remoteEdges[k] = true
+  if (b) remoteBasis = { fwdX: num(b.fwdX), fwdZ: num(b.fwdZ), rightX: num(b.rightX), rightZ: num(b.rightZ) }
+}
+
+/** Host: the guest's input for one simulation step (each button press is used once). */
+function takeRemote(): InputActions {
+  const a = { ...remote, ...remoteEdges }
+  for (const k of Object.keys(remoteEdges) as (keyof typeof remoteEdges)[]) remoteEdges[k] = false
+  return a
+}
+
+/** Guest: gather this frame's input; button presses are kept until they are sent. */
+function gatherInput(a: InputActions): void {
+  const p = pending
+  pending = p
+    ? { ...a, pass: a.pass || p.pass, passReleased: a.passReleased || p.passReleased, shoot: a.shoot || p.shoot, shootReleased: a.shootReleased || p.shootReleased, tackle: a.tackle || p.tackle, switchPlayer: a.switchPlayer || p.switchPlayer }
+    : a
+}
+
+function sendInput(): void {
+  if (!pending) return
+  const r = (v: number) => Math.round(v * 100) / 100
+  const a = pending
+  const b = camera.basis
+  net.relay({
+    i: { ...a, moveX: r(a.moveX), moveY: r(a.moveY), aimX: r(a.aimX), aimY: r(a.aimY), lift: r(a.lift), toggleCamera: false, menu: false },
+    b: { fwdX: r(b.fwdX), fwdZ: r(b.fwdZ), rightX: r(b.rightX), rightZ: r(b.rightZ) },
+  })
+  pending = null
+}
+
+if (import.meta.env.DEV) (window as unknown as { mpDebug?: () => unknown }).mpDebug = () => ({ mp, voice })
+
+/** Statistics for the admin page: goals and finished matches (the host counts multiplayer ones). */
+let lastPhase = match.phase
+function reportMatch(): void {
+  if ((mp?.playing && mp.role === 'guest') || match.training) return
+  for (const e of match.events) if (e.kind === 'whistle' && e.signal === 'goal') reportEvent({ type: 'goal' })
+  if (match.phase === 'full' && lastPhase !== 'full') reportEvent({ type: 'match_end' })
+  lastPhase = match.phase
+}
+
 let last = performance.now()
 let acc = 0
 /** Button taps from frames where no physics step ran (high refresh rate screens), kept for the next step. */
@@ -278,31 +658,73 @@ function withCarry(actions: InputActions): InputActions {
 }
 
 function frame(now: number): void {
+  // Slowest devices: draw every other screen refresh (the match still runs at full speed).
+  if (!quality.shouldDraw(now)) {
+    requestAnimationFrame(frame)
+    return
+  }
   const frameMs = now - last
   const t0 = performance.now()
   const dt = Math.min(0.05, (now - last) / 1000) * debug.timeScale
   last = now
   let actions = controls.sample()
+  touch.setVisible(menuMode === null)
+  const online = mp?.playing ? mp.role : null
 
-  if (menuMode !== null) {
+  if (online === 'guest') {
+    // The host runs the match; here only the input goes out and the state comes in.
+    if (menuMode !== null) menuInput(actions)
+    else if (actions.menu) openPause()
+    if (actions.toggleCamera && menuMode === null) match.cameraMode = match.cameraMode === 'side' ? 'broadcast' : match.cameraMode === 'broadcast' ? 'pro' : 'side'
+    gatherInput(menuMode !== null || hud.chatting ? emptyActions() : swallowButtons(actions))
+    sendClock += dt
+    if (sendClock >= 1 / 30) {
+      sendClock = 0
+      sendInput()
+    }
+  } else if (menuMode !== null && online !== 'host') {
     menuInput(actions)
     acc = 0
   } else {
-    if (actions.menu) {
-      openPause()
-    } else {
-      actions = withCarry(swallowButtons(actions))
-      acc += dt
-      let guard = 0
-      while (acc >= STEP && guard < 5) {
-        match.step(STEP, actions, camera.basis)
-        actions = muteEdges(actions)
-        acc -= STEP
-        guard++
-      }
-      carry = guard === 0 ? actions : null
+    if (menuMode !== null) menuInput(actions)
+    else if (actions.menu) openPause()
+    // Online the match goes on while the menu is open (the other player keeps playing).
+    actions = menuMode !== null || hud.chatting ? emptyActions() : withCarry(swallowButtons(actions))
+    acc += dt
+    let guard = 0
+    while (acc >= STEP && guard < 5) {
+      match.savePrevious()
+      if (online === 'host') match.step(STEP, actions, camera.basis, takeRemote(), remoteBasis)
+      else match.step(STEP, actions, camera.basis)
+      actions = muteEdges(actions)
+      acc -= STEP
+      guard++
+    }
+    carry = guard === 0 ? actions : null
+  }
+  if (online === 'host') {
+    for (const e of match.events) outEvents.push(e)
+    sendClock += dt
+    if (sendClock >= 0.05) {
+      sendClock = 0
+      net.relay({ s: match.makeSnapshot(outEvents) })
+      outEvents.length = 0
     }
   }
+  reportMatch()
+  for (const e of match.events) {
+    sound.onEvent(e)
+    haptics.onEvent(e, match, controls.lastDevice)
+  }
+  // Zoom only while playing; asks made in a menu (scrolling a list) are dropped.
+  const zoom = controls.takeZoom(dt)
+  if (menuMode === null && zoom !== 0) camera.zoomBy(zoom)
+  // Draw players and ball between the last two simulation steps (smooth on fast screens).
+  // Keep the best training lap between sessions.
+  if (match.training && match.bestLap !== null && String(match.bestLap) !== localStorage.getItem(BEST_LAP_KEY)) {
+    localStorage.setItem(BEST_LAP_KEY, String(match.bestLap))
+  }
+  match.beginRender(online === 'guest' ? (now - snapAt) / snapGap : menuMode !== null && !online ? 1 : acc / STEP)
   const ta = performance.now()
   actors.sync(match, dt)
   const playersMs = performance.now() - ta
@@ -311,13 +733,16 @@ function frame(now: number): void {
     const p = match.players[match.controlled]
     camera.camera.position.set(p.x + x, y, p.z + z)
     camera.camera.lookAt(p.x + tx, ty, p.z + tz)
-  } else camera.update(match, dt)
+  } else camera.update(match, dt, actors.umpireFocus())
+  actors.setCamera(camera.camera.position)
   world.update(dt, match, camera.camera)
   hud.update(match, controls.lastDevice, controls.padConnected)
   const t1 = performance.now()
   post.render()
+  match.endRender()
   const t2 = performance.now()
   perfReport(now, frameMs, t1 - t0, t2 - t1, playersMs)
+  if (menuMode === null) quality.sample(now, frameMs)
   requestAnimationFrame(frame)
 }
 

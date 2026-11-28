@@ -1,9 +1,11 @@
 import * as THREE from 'three'
-import type { Match, SimEvent } from '../sim/match'
-import { stickPoint } from '../sim/player'
+import { Match, type SimEvent, type UmpireSignal } from '../sim/match'
+import { MODE, PITCH } from '../sim/pitch'
+import { attacksPositive, stickPoint } from '../sim/player'
 import type { Player } from '../sim/types'
 import type { OpponentTeam } from '../sim/teams'
 import { ModelBody, type BodyTemplate } from './body'
+import { mergeParts } from './merge'
 
 /*
  * Player rendering.
@@ -137,6 +139,14 @@ function copyPose(a: Pose): Pose {
   return { ...a }
 }
 
+/** Copy a pose into an existing object (no allocation). */
+function copyInto(out: Pose, src: Pose): Pose {
+  for (const k of KEYS) out[k] = src[k]
+  return out
+}
+
+const DOWN = new THREE.Vector3(0, -1, 0)
+
 const READY = pose({})
 const RUN = pose({ hx: 0.55, hy: 0.25, hz: 0.42, gx: 0.05, gy: 0.95, gz: 0.32, lean: 0.3, crouch: 0.04, rightT: 0.02, oneHand: 1, roll: 0.3 })
 const GK_READY = pose({ hx: 0.62, hy: 0.05, hz: 0.42, gx: 0.3, gy: 0.75, gz: 0.4, lean: 0.5, crouch: 0.26, rightT: 0.1, oneHand: 1 })
@@ -157,6 +167,77 @@ interface Action {
   keys: { at: number; pose: Pose | null }[]
   side: number
   power: number
+}
+
+/* ---------------------------------------------------------------- gait */
+
+/** Longest distance a foot travels under the body while it is on the ground (m). */
+const MAX_REACH = 0.9
+
+/** Stride settings for a running speed: how often the legs cycle and how far each foot travels. */
+interface Stride {
+  /** Leg cycles per second (two steps per cycle). */
+  rate: number
+  /** Share of the cycle a foot is on the ground: over half when walking, about a quarter sprinting. */
+  duty: number
+  /** Distance the foot travels backwards under the body while on the ground. */
+  reach: number
+  /** Highest point of the foot in the swing (a heel kick when running). */
+  lift: number
+}
+
+function strideFor(speed: number, out: Stride): Stride {
+  out.duty = speed < 2 ? 0.6 : speed < 4.5 ? 0.6 - ((speed - 2) / 2.5) * 0.24 : Math.max(0.26, 0.36 - ((speed - 4.5) / 3.5) * 0.1)
+  // Quick enough that the planted foot never has to slide; a calm rhythm at walking pace.
+  out.rate = Math.max(0.8 + speed * 0.2, (speed * out.duty) / MAX_REACH)
+  out.reach = (speed * out.duty) / out.rate
+  out.lift = Math.min(0.42, 0.07 + speed * 0.042) * Math.min(1, speed / 1.2)
+  return out
+}
+
+/** One foot in its step cycle: offset along the direction of travel, height and toe pitch. */
+interface FootPhase {
+  along: number
+  up: number
+  /** Toe angle in radians: positive is toes up (heel strike), negative is heel up (push-off). */
+  pitch: number
+  /** 0..1: how much this foot carries the body right now (lowers the hips). */
+  load: number
+}
+
+/**
+ * u is the leg's phase (0..1). On the ground the foot moves back under the body at exactly the
+ * running speed, so it stays planted on the turf; then it swings forward, rising behind the body
+ * first (heel kick) and reaching forward to land heel first.
+ */
+function footPhase(u: number, st: Stride, out: FootPhase): FootPhase {
+  if (u < st.duty) {
+    const s = u / st.duty
+    out.along = st.reach * (0.42 - s)
+    out.up = s > 0.75 ? 0.05 * ((s - 0.75) / 0.25) ** 2 : 0
+    out.pitch = s < 0.15 ? 0.22 * (1 - s / 0.15) : s > 0.7 ? -0.55 * ((s - 0.7) / 0.3) : 0
+    out.load = Math.sin(Math.PI * s)
+  } else {
+    const s = (u - st.duty) / (1 - st.duty)
+    const e = s * s * (3 - 2 * s)
+    out.along = st.reach * (-0.58 + e)
+    out.up = st.lift * Math.sin(Math.PI * Math.pow(s, 0.75))
+    out.pitch = s < 0.5 ? -0.55 * (1 - s * 2) : 0.22 * ((s - 0.5) * 2)
+    out.load = 0
+  }
+  return out
+}
+
+const _stride: Stride = { rate: 0, duty: 0, reach: 0, lift: 0 }
+const _feet: [FootPhase, FootPhase] = [
+  { along: 0, up: 0, pitch: 0, load: 0 },
+  { along: 0, up: 0, pitch: 0, load: 0 },
+]
+
+/** Phase of the cycle for one leg (the right leg half a cycle behind the left). */
+function legPhase(gait: number, leg: number): number {
+  const u = gait / (Math.PI * 2) + (leg === 0 ? 0 : 0.5)
+  return u - Math.floor(u)
 }
 
 function smooth(u: number): number {
@@ -274,6 +355,7 @@ class Rig {
   private readonly hipH: number
   private readonly handT = [new THREE.Vector3(), new THREE.Vector3()] as [THREE.Vector3, THREE.Vector3]
   private readonly footT = [new THREE.Vector3(), new THREE.Vector3()] as [THREE.Vector3, THREE.Vector3]
+  private readonly footPitch: [number, number] = [0, 0]
   private headYaw = 0
 
   pose: Pose
@@ -297,6 +379,11 @@ class Rig {
   private hip = new THREE.Vector3()
   private q = new THREE.Quaternion()
   private qr = new THREE.Quaternion()
+  // Reused every frame so the animation creates no garbage (which caused stutters).
+  private readonly free = new THREE.Vector3()
+  private readonly pole = new THREE.Vector3()
+  private readonly baseBuf = pose({})
+  private readonly targetBuf = pose({})
 
   constructor(p: Player, opp: OpponentTeam, template: BodyTemplate | null = null) {
     const kit = kitOf(p, opp)
@@ -464,6 +551,8 @@ class Rig {
     const toe = part(new THREE.CapsuleGeometry(0.021, 0.05, 4, 6), mat(kit.stick, 0.35), false)
     toe.position.set(0.11, -STICK_LEN + 0.05, 0)
     this.stick.add(toe)
+    // One draw call for the whole stick.
+    mergeParts(this.stick, 0.4)
     this.root.add(this.stick)
 
     // Ground aim arrow.
@@ -617,21 +706,21 @@ class Rig {
     if (p.hasBall) {
       // Indian dribble: the blade sweeps across the ball and flips between forehand and reverse.
       const s = Math.sin(this.dribble)
-      Object.assign(out, pose({
-        hx: 0.66,
-        hy: 0.04,
-        hz: s * 0.2,
-        gx: 0.34,
-        gy: 0.95,
-        gz: 0.12 + s * 0.06,
-        roll: Math.tanh(Math.cos(this.dribble) * 3) * 1.25,
-        lean: 0.5,
-        crouch: 0.14,
-        rightT: 0.3,
-      }))
+      // Written field by field: this runs every frame for every player, so no new objects.
+      copyInto(out, READY)
+      out.hx = 0.66
+      out.hy = 0.04
+      out.hz = s * 0.2
+      out.gx = 0.34
+      out.gy = 0.95
+      out.gz = 0.12 + s * 0.06
+      out.roll = Math.tanh(Math.cos(this.dribble) * 3) * 1.25
+      out.lean = 0.5
+      out.crouch = 0.14
+      out.rightT = 0.3
       return out
     }
-    if (this.gk) return Object.assign(out, GK_READY)
+    if (this.gk) return copyInto(out, GK_READY)
     // Sprinting without the ball: stick in the right hand, left arm pumping.
     const run = Math.min(1, Math.max(0, (speed - 4.5) / 2.5))
     mix(READY, RUN, run, out)
@@ -663,12 +752,13 @@ class Rig {
     let speed = Math.hypot(this.mvx, this.mvz)
     if (speed < 0.15) speed = 0
     const k = Math.min(1, speed / 3)
-    const stepLen = 0.55 + speed * 0.11
-    this.gait += (speed * dt * Math.PI) / stepLen
+    const stride = strideFor(speed, _stride)
+    this.gait += stride.rate * dt * Math.PI * 2
+    for (let i = 0; i < 2; i++) footPhase(legPhase(this.gait, i), stride, _feet[i])
     this.dribble += dt * (6 + speed * 0.9)
 
     // Choose the pose: an action timeline if one is playing, else the base pose.
-    const base = this.basePose(p, match, speed, pose({}))
+    const base = this.basePose(p, match, speed, this.baseBuf)
     let target = base
     if (this.action) {
       const a = this.action
@@ -682,7 +772,7 @@ class Rig {
         const k0 = keys[i]
         const k1 = keys[i + 1]
         const u = smooth(Math.min(1, (a.t - k0.at) / Math.max(1e-3, k1.at - k0.at)))
-        target = mix(k0.pose ?? base, k1.pose ?? base, u, pose({}))
+        target = mix(k0.pose ?? base, k1.pose ?? base, u, this.targetBuf)
       }
     }
     const rate = this.action ? 1 : 1 - Math.exp(-14 * dt)
@@ -691,8 +781,9 @@ class Rig {
     this.oneHand += (ps.oneHand - this.oneHand) * Math.min(1, dt * 10)
 
     // Hips.
-    const bob = Math.abs(Math.cos(this.gait)) * 0.055 * k
-    this.P.set(ps.shift * 0.6, this.hipH - ps.crouch - (this.gk ? 0.04 : 0) + bob - 0.03 * k, 0)
+    // The hips dip while a foot carries the body and float up in between (in the air when running).
+    const dip = Math.max(_feet[0].load, _feet[1].load) * (0.015 + speed * 0.006) * Math.min(1, speed / 1.2)
+    this.P.set(ps.shift * 0.6, this.hipH - ps.crouch - (this.gk ? 0.04 : 0) - dip - 0.012 * k, 0)
     this.shorts.position.set(this.P.x, this.P.y - 0.035, 0)
     this.shorts.rotation.set(0, ps.yaw * 0.3, -(ps.lean + k * 0.08) * 0.25)
 
@@ -727,7 +818,7 @@ class Rig {
       }
     }
     this.stick.position.copy(this.G)
-    this.q.setFromUnitVectors(new THREE.Vector3(0, -1, 0), _dir)
+    this.q.setFromUnitVectors(DOWN, _dir)
     this.qr.setFromAxisAngle(UP, ps.roll)
     this.stick.quaternion.copy(this.q).multiply(this.qr)
 
@@ -741,15 +832,15 @@ class Rig {
         this.tgt.copy(this.G).addScaledVector(_dir, 0.02)
         if (this.oneHand > 0.01) {
           // Free left arm pumping with the stride.
-          const free = new THREE.Vector3(Math.sin(this.gait) * 0.3 + 0.05, -0.42, -0.08).add(this.S)
-          this.tgt.lerp(free, this.oneHand)
+          this.free.set(Math.sin(this.gait) * 0.3 + 0.05, -0.42, -0.08).add(this.S)
+          this.tgt.lerp(this.free, this.oneHand)
         }
       } else {
         this.tgt.copy(this.G).addScaledVector(_dir, Math.max(0.06, ps.rightT * STICK_LEN))
       }
       this.handT[i].copy(this.tgt)
-      const pole = new THREE.Vector3(-0.35, -0.5, side * 0.9)
-      ik(this.S, this.tgt, UPPER_ARM, FOREARM, pole, this.mid, this.end)
+      this.pole.set(-0.35, -0.5, side * 0.9)
+      ik(this.S, this.tgt, UPPER_ARM, FOREARM, this.pole, this.mid, this.end)
       seg(arm.upper, this.S, this.mid, 0.048 * bulk)
       this.tgt.copy(this.S).lerp(this.mid, 0.55)
       if (arm.sleeve) seg(arm.sleeve, this.S, this.tgt, 0.066 * bulk)
@@ -773,9 +864,9 @@ class Rig {
       const side = i === 0 ? -1 : 1
       const leg = this.legs[i]
       this.hip.set(this.P.x, this.P.y - 0.06, side * (this.gk ? 0.13 : 0.1))
-      const ph = this.gait + (i === 0 ? 0 : Math.PI)
-      const along = Math.cos(ph) * stepLen * 0.55 * k
-      const lift = Math.max(0, Math.sin(ph)) * Math.min(0.32, 0.06 + speed * 0.03) * k
+      const foot = _feet[i]
+      const along = foot.along
+      const lift = foot.up
       const width = this.gk ? 0.28 : 0.15 + ps.crouch * 0.3
       const stanceX = (i === 0 ? 0.14 : -0.1) + (i === 0 ? ps.shift * 1.4 : -ps.shift * 0.3)
       let fx = stanceX * (1 - k) + lvx * along + ps.shift * 0.4 * k
@@ -792,7 +883,7 @@ class Rig {
       }
       this.tgt.set(fx, fy, fz)
       this.footT[i].set(fx, fy, fz)
-      ik(this.hip, this.tgt, THIGH, SHIN, new THREE.Vector3(1, 0, side * 0.15), this.mid, this.end)
+      ik(this.hip, this.tgt, THIGH, SHIN, this.pole.set(1, 0, side * 0.15), this.mid, this.end)
       seg(leg.upper, this.hip, this.mid, this.gk ? 0.1 : 0.082)
       this.tgt.copy(this.hip).lerp(this.mid, 0.42)
       seg(this.shortLegs[i], this.hip, this.tgt, this.gk ? 0.11 : 0.092)
@@ -806,7 +897,8 @@ class Rig {
       leg.joint.position.copy(this.mid)
       leg.joint.scale.setScalar(this.gk ? 0.11 : 0.066)
       leg.end.position.set(this.end.x + 0.05, Math.max(0.045, this.end.y - 0.01), this.end.z)
-      leg.end.rotation.set(0, Math.atan2(-lvz, Math.max(0.2, lvx)) * k * 0.6, lift * 1.5)
+      leg.end.rotation.set(0, Math.atan2(-lvz, Math.max(0.2, lvx)) * k * 0.6, foot.pitch * Math.min(1, speed / 2))
+      this.footPitch[i] = foot.pitch * Math.min(1, speed / 2)
     }
 
     if (this.body) {
@@ -818,6 +910,7 @@ class Rig {
         headYaw: this.headYaw,
         hands: this.handT,
         feet: this.footT,
+        footPitch: this.footPitch,
       })
     }
   }
@@ -892,13 +985,229 @@ class Spray {
 
 const TRAIL = 14
 
+/* ---------------------------------------------------------------- umpires */
+
+const SIGNAL_TIME = 1.9
+
+/**
+ * An umpire on one side-line. Follows play on their half and shows the FIH hand signal
+ * after each whistle (arm in the direction of play, both arms to the goal for a penalty
+ * corner, arms to the centre for a goal, arms crossed overhead at the end of a period).
+ */
+class Umpire {
+  readonly root = new THREE.Group()
+  readonly body: ModelBody
+  x = 0
+  private facing: number
+  private gait = 0
+  private signal: UmpireSignal | null = null
+  private penalty: UmpireSignal = 'free'
+  private signalT = 0
+  private readonly playDir = new THREE.Vector3()
+  private readonly goalDir = new THREE.Vector3()
+  private readonly centreDir = new THREE.Vector3()
+  private readonly lineFrom = new THREE.Vector3()
+  private readonly lineTo = new THREE.Vector3()
+  private readonly tmpDir = new THREE.Vector3()
+  private readonly hands: [THREE.Vector3, THREE.Vector3] = [new THREE.Vector3(), new THREE.Vector3()]
+  private readonly feet: [THREE.Vector3, THREE.Vector3] = [new THREE.Vector3(), new THREE.Vector3()]
+  private readonly footPitch: [number, number] = [0, 0]
+  private readonly hip = new THREE.Vector3()
+
+  constructor(
+    template: BodyTemplate,
+    scene: THREE.Scene,
+    readonly side: number,
+    /** Part of the field this umpire covers, as fractions of half the field length. */
+    private readonly minF: number,
+    private readonly maxF: number,
+  ) {
+    const blank = new THREE.CanvasTexture(document.createElement('canvas'))
+    this.body = new ModelBody(template, {
+      shirt: 0xe2408a,
+      shorts: 0x151515,
+      socks: 0x151515,
+      shoes: 0x151515,
+      numberTex: blank,
+      numberColor: '#ffffff',
+      skin: side > 0 ? 1 : 3,
+      hair: side > 0 ? 0 : 1,
+      hairColor: 0x2b211c,
+      keeper: false,
+    })
+    this.facing = side > 0 ? -Math.PI / 2 : Math.PI / 2
+    this.root.matrixAutoUpdate = false
+    this.root.add(this.body.object)
+    scene.add(this.root)
+  }
+
+  whistle(e: SimEvent, match: Match): void {
+    if (!e.signal) return
+    this.signal = e.signal
+    this.penalty = e.penalty ?? 'free'
+    this.signalT = 0
+    const team = e.team ?? 0
+    const attackDir = attacksPositive(team, match.team0AttacksPositive) ? 1 : -1
+    const goalX = attackDir * PITCH.halfL
+    this.playDir.set(attackDir, 0, 0)
+    this.goalDir.set(goalX - this.x, 0, -this.z).normalize()
+    this.centreDir.set(-this.x, 0, -this.z).normalize()
+    // Long corner: a line from where the ball crossed the back-line to the spot on the 23 m line.
+    const z = e.z ?? 0
+    this.lineFrom.set(goalX - this.x, 0, z - this.z).normalize()
+    this.lineTo.set((e.x ?? 0) - this.x, 0, z - this.z).normalize()
+  }
+
+  /** On the side-line of the field in use: just outside the boards indoors, a little further out on grass. */
+  get z(): number {
+    return this.side * (PITCH.halfW + (MODE.indoor ? 0.9 : 1.4))
+  }
+
+  /** True while this umpire is showing a signal. */
+  get signalling(): boolean {
+    return this.signal !== null && this.signalT < SIGNAL_TIME
+  }
+
+  update(dt: number, match: Match): void {
+    const ball = match.ball
+    // Walk along the side-line with play on this half; stand still while signalling.
+    const signalling = this.signal !== null && this.signalT < SIGNAL_TIME
+    const targetX = Math.max(this.minF * PITCH.halfL, Math.min(this.maxF * PITCH.halfL, ball.x))
+    const dx = signalling ? 0 : targetX - this.x
+    const step = Math.max(-6 * dt, Math.min(6 * dt, dx * 3 * dt))
+    this.x += step
+    const speed = dt > 0 ? Math.abs(step) / dt : 0
+    // Face the ball (or the pitch while signalling).
+    const want = signalling ? (this.side > 0 ? -Math.PI / 2 : Math.PI / 2) : Math.atan2(ball.z - this.z, ball.x - this.x)
+    let d = want - this.facing
+    while (d > Math.PI) d -= Math.PI * 2
+    while (d < -Math.PI) d += Math.PI * 2
+    this.facing += d * Math.min(1, dt * 6)
+    this.root.position.set(this.x, 0, this.z)
+    this.root.rotation.y = -this.facing
+    this.root.updateMatrix()
+
+    // Legs: a gentle walk when moving, otherwise a relaxed stance.
+    const k = Math.min(1, speed / 2)
+    const stride = strideFor(speed, _stride)
+    this.gait += stride.rate * dt * Math.PI * 2
+    const c = Math.cos(this.facing)
+    const s = Math.sin(this.facing)
+    const lvx = Math.sign(step) * c
+    let dip = 0
+    for (let i = 0; i < 2; i++) {
+      const sideZ = i === 0 ? -1 : 1
+      const f = footPhase(legPhase(this.gait, i), stride, _feet[i])
+      this.feet[i].set(lvx * f.along, 0.045 + f.up, sideZ * 0.14 - Math.sign(step) * s * f.along)
+      this.footPitch[i] = f.pitch * k
+      dip = Math.max(dip, f.load)
+    }
+    this.hip.set(0, this.body.hipHeight - 0.02 - dip * (0.015 + speed * 0.006) * k, 0)
+    let lean = 0.04
+
+    // Arms: relaxed by the sides, or the signal (FIH Rules of Hockey, Umpiring Rule 4).
+    this.hands[0].set(0.05, 0.84, -0.26)
+    this.hands[1].set(0.05, 0.84, 0.26)
+    if (signalling) {
+      this.signalT += dt
+      const toLocal = (v: THREE.Vector3) => [v.x * c + v.z * s, -v.x * s + v.z * c] as const
+      /** Point an arm (0 left, 1 right) along a world direction, at shoulder height or lower. */
+      const point = (i: number, v: THREE.Vector3, height = 1.42) => {
+        const [lx, lz] = toLocal(v)
+        this.hands[i].set(lx * 0.62, height, (i === 0 ? -0.2 : 0.2) + lz * 0.62)
+      }
+      const armFor = (v: THREE.Vector3) => (toLocal(v)[1] >= 0 ? 1 : 0)
+      /** Penalty stroke: one arm pointing at the penalty spot, the other straight up. */
+      const stroke = () => {
+        const i = armFor(this.goalDir)
+        point(i, this.goalDir, 1.1)
+        this.hands[1 - i].set(0.04, 2.05, i === 0 ? 0.24 : -0.24)
+      }
+      const penalty = () => {
+        if (this.penalty === 'corner') {
+          point(0, this.goalDir)
+          point(1, this.goalDir)
+        } else if (this.penalty === 'stroke') stroke()
+        else point(armFor(this.playDir), this.playDir)
+      }
+      const offence = this.signalT < 0.85
+      switch (this.signal) {
+        case 'goal':
+          // Both arms horizontally towards the centre of the field.
+          point(0, this.centreDir)
+          point(1, this.centreDir)
+          break
+        case 'corner':
+          // Penalty corner: both arms horizontally towards the goal.
+          point(0, this.goalDir)
+          point(1, this.goalDir)
+          break
+        case 'back15':
+          // Over the back-line by an attacker: both arms horizontally sideways.
+          this.hands[0].set(0.02, 1.42, -0.84)
+          this.hands[1].set(0.02, 1.42, 0.84)
+          break
+        case 'longcorner': {
+          // Arm well below shoulder level, drawing a line from the back-line to the 23 m spot.
+          const u = Math.min(1, this.signalT / 1.1)
+          const e = u * u * (3 - 2 * u)
+          this.tmpDir.copy(this.lineFrom).lerp(this.lineTo, e).normalize()
+          point(armFor(this.lineFrom), this.tmpDir, 0.95)
+          break
+        }
+        case 'stroke':
+          stroke()
+          break
+        case 'dangerous':
+          // Dangerous play: one forearm held diagonally across the chest; then the free hit.
+          if (offence) {
+            this.hands[1].set(0.3, 1.38, -0.18)
+            this.hands[0].set(0.05, 0.84, -0.26)
+          } else penalty()
+          break
+        case 'end':
+          // Stop time: fully extended arms crossed at the wrists above the head.
+          this.hands[0].set(0.06, 2.02, 0.1)
+          this.hands[1].set(0.06, 2.02, -0.1)
+          break
+        case 'foot':
+          // Kick: slightly raise a leg and touch it near the ankle; then the penalty.
+          if (offence) {
+            this.feet[1].set(0.18, 0.28, 0.16)
+            this.hands[1].set(0.22, 0.36, 0.2)
+            lean = 0.55
+          } else penalty()
+          break
+        case 'obstruction':
+          // Obstruction: crossed forearms in front of the chest; then the penalty.
+          if (offence) {
+            this.hands[0].set(0.34, 1.22, 0.1)
+            this.hands[1].set(0.34, 1.22, -0.1)
+          } else penalty()
+          break
+        default:
+          // Side-line ball and free hit: one arm raised horizontally in the direction of play.
+          point(armFor(this.playDir), this.playDir)
+      }
+    } else {
+      this.signal = null
+    }
+    this.body.pose(this.root, { hip: this.hip, lean, yaw: 0, tilt: 0, headYaw: 0, hands: this.hands, feet: this.feet, footPitch: this.footPitch })
+  }
+}
+
 export class Actors {
   private readonly rigs: Rig[]
   private readonly scene: THREE.Scene
   private readonly contact: THREE.MeshBasicMaterial
   private opponent: OpponentTeam
   private template: BodyTemplate | null = null
+  private umpires: Umpire[] = []
+  /** The umpire nearest the ball when the whistle went: the camera zooms in on them. */
+  private focus: Umpire | null = null
   private readonly ring: THREE.Mesh
+  /** Multiplayer: ring under the other human's player (blue when on your team, red when against). */
+  private readonly ring2: THREE.Mesh
   private readonly marker: THREE.Mesh
   private readonly five: THREE.Mesh
   private readonly ball: THREE.Mesh
@@ -926,6 +1235,14 @@ export class Actors {
     this.ring.rotation.x = -Math.PI / 2
     this.ring.renderOrder = 1
     scene.add(this.ring)
+    this.ring2 = new THREE.Mesh(
+      new THREE.RingGeometry(0.6, 0.74, 40),
+      new THREE.MeshBasicMaterial({ color: 0x7fd0ff, side: THREE.DoubleSide, transparent: true, opacity: 0.85, depthWrite: false, toneMapped: false }),
+    )
+    this.ring2.rotation.x = -Math.PI / 2
+    this.ring2.renderOrder = 1
+    this.ring2.visible = false
+    scene.add(this.ring2)
 
     const cone = new THREE.ConeGeometry(0.17, 0.32, 3)
     cone.rotateX(Math.PI)
@@ -946,7 +1263,7 @@ export class Actors {
     )
     this.ball.castShadow = true
     scene.add(this.ball)
-    this.blob = new THREE.Mesh(new THREE.PlaneGeometry(0.5, 0.5), contact)
+    this.blob = new THREE.Mesh(new THREE.PlaneGeometry(0.5, 0.5), contact.clone())
     this.blob.rotation.x = -Math.PI / 2
     this.blob.position.y = 0.025
     scene.add(this.blob)
@@ -974,9 +1291,80 @@ export class Actors {
     return rig
   }
 
+  private readonly camPos = new THREE.Vector3(0, 50, 40)
+  private readonly cones: THREE.Mesh[] = []
+  private conesKey = ''
+
+  private readonly coneMats = {
+    open: new THREE.MeshStandardMaterial({ color: 0xff7a1a, roughness: 0.5 }),
+    done: new THREE.MeshStandardMaterial({ color: 0x3ad16b, roughness: 0.5 }),
+    missed: new THREE.MeshStandardMaterial({ color: 0xe23b3b, roughness: 0.5 }),
+  }
+  private startLine: THREE.Mesh | null = null
+
+  /**
+   * Training: the gates (two cones each: orange to do, green when gone through, red when missed)
+   * and the white start line. Shown only during a training session.
+   */
+  private syncCones(match: Match): void {
+    const key = match.training ? match.cones.map((c) => `${c.x.toFixed(1)},${c.z.toFixed(1)}`).join(';') : ''
+    if (key !== this.conesKey) {
+      this.conesKey = key
+      for (const c of this.cones) this.scene.remove(c)
+      this.cones.length = 0
+      if (this.startLine) this.scene.remove(this.startLine)
+      this.startLine = null
+      if (match.training) {
+        const geo = new THREE.ConeGeometry(0.22, 0.6, 14)
+        geo.translate(0, 0.3, 0)
+        for (const c of match.cones) {
+          for (const side of [-1, 1]) {
+            const m = new THREE.Mesh(geo, this.coneMats.open)
+            m.position.set(c.x, 0, c.z + side * Match.GATE_HALF)
+            m.castShadow = true
+            this.scene.add(m)
+            this.cones.push(m)
+          }
+        }
+        const line = new THREE.Mesh(
+          new THREE.PlaneGeometry(0.25, PITCH.halfW * 1.2),
+          new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.9, depthWrite: false }),
+        )
+        line.rotation.x = -Math.PI / 2
+        line.position.set(match.trainingLine, 0.03, 0)
+        line.renderOrder = 1
+        this.scene.add(line)
+        this.startLine = line
+      }
+    }
+    if (!match.training) return
+    match.cones.forEach((c, i) => {
+      const mat = this.coneMats[c.state]
+      this.cones[i * 2].material = mat
+      this.cones[i * 2 + 1].material = mat
+    })
+  }
+
+  /** Players closer to the camera than this (m) get their full detail (lowered on slow devices). */
+  detailRange = 15
+
+  /** Tell the actors where the camera is, so far-away details can be skipped. */
+  setCamera(pos: THREE.Vector3): void {
+    this.camPos.copy(pos)
+  }
+
+  /** Where the camera should look while an umpire signals, or null. */
+  umpireFocus(): { x: number; z: number; side: number } | null {
+    const u = this.focus
+    if (!u || !u.signalling) return null
+    return { x: u.x, z: u.z, side: u.side }
+  }
+
   /** Swap every player to the rigged 3D body once the model has loaded. */
   useBodies(template: BodyTemplate, match: Match): void {
     this.template = template
+    // Two umpires, one on each side-line, each looking after one half.
+    this.umpires = [new Umpire(template, this.scene, 1, -0.18, 0.87), new Umpire(template, this.scene, -1, -0.87, 0.18)]
     match.players.forEach((p, i) => {
       this.scene.remove(this.rigs[i].root)
       this.rigs[i] = this.makeRig(p)
@@ -985,6 +1373,19 @@ export class Actors {
 
   private handleEvents(match: Match): void {
     for (const e of match.events) {
+      if (e.kind === 'board') continue
+      if (e.kind === 'whistle') {
+        for (const u of this.umpires) u.whistle(e, match)
+        let best = Infinity
+        for (const u of this.umpires) {
+          const d = Math.abs(u.x - match.ball.x) + Math.abs(u.z - match.ball.z) * 0.2
+          if (d < best) {
+            best = d
+            this.focus = u
+          }
+        }
+        continue
+      }
       const p = match.players[e.player]
       if (e.kind === 'sub') {
         // A substitute came on: rebuild the model with the new player's number, skin and hair.
@@ -1015,6 +1416,12 @@ export class Actors {
     match.events.length = 0
   }
 
+  /** Rebuild one player's model (multiplayer: the host put a different player in this spot). */
+  rebuild(index: number, match: Match): void {
+    this.scene.remove(this.rigs[index].root)
+    this.rigs[index] = this.makeRig(match.players[index])
+  }
+
   sync(match: Match, dt: number): void {
     this.t += dt
     if (match.opponent !== this.opponent) {
@@ -1036,11 +1443,14 @@ export class Actors {
       const bx = ball.x - p.x
       const bz = ball.z - p.z
       this.ballLocal.set(bx * c + bz * s, 0, -bx * s + bz * c)
+      rig.root.visible = !match.isParked(i)
+      if (!rig.root.visible) return
       rig.update(p, match, dt, this.ballLocal)
+      rig.body?.setDetail(this.camPos.distanceToSquared(rig.root.position) < this.detailRange * this.detailRange)
 
       const isMe = p.index === match.controlled
       const charging = isMe && (match.charging || match.passCharging)
-      rig.aim.visible = isMe && p.team === 0 && (p.hasBall || charging)
+      rig.aim.visible = isMe && (p.hasBall || charging)
       if (rig.aim.visible) {
         const power = match.charging ? match.shotPower : match.passCharging ? match.passPower : 0
         rig.aim.scale.set(1 + power * 2.6, 1, 1 + power * 0.4)
@@ -1054,10 +1464,21 @@ export class Actors {
     this.ring.scale.setScalar(pulse)
     this.marker.position.set(me.x, 2.3 + Math.sin(this.t * 4) * 0.07, me.z)
     this.marker.rotation.y += dt * 2
+    const other = match.human2
+    this.ring2.visible = other !== null && other.controlled >= 0
+    if (other && this.ring2.visible) {
+      const o = match.players[other.controlled]
+      this.ring2.position.set(o.x, 0.04, o.z)
+      ;(this.ring2.material as THREE.MeshBasicMaterial).color.setHex(o.team === me.team ? 0x7fd0ff : 0xff5a5a)
+    }
 
-    const mark = match.setPieceMark()
+    // The distance to keep: 5 m outdoors, 3 m indoors; 5 m from the injector at a penalty corner.
+    const mark = match.restartKind() === 'stroke' ? null : match.setPieceMark()
     this.five.visible = mark !== null
-    if (mark) this.five.position.set(mark.x, 0.05, mark.z)
+    if (mark) {
+      this.five.position.set(mark.x, 0.05, mark.z)
+      this.five.scale.setScalar((match.restartKind() === 'corner' ? PITCH.five : PITCH.freeDist) / 5)
+    }
 
     if (ball.carrier !== null) {
       // The ball rides on the blade, so dribbling is visible.
@@ -1077,8 +1498,11 @@ export class Actors {
       this.ball.rotation.z = -this.spin / ball.radius
     }
     this.blob.position.set(this.ball.position.x, 0.025, this.ball.position.z)
+    // Height cues for the high camera: the ball grows a little in the air, its shadow shrinks and fades.
     const air = Math.max(0, this.ball.position.y - 0.12)
-    this.blob.scale.setScalar(1 + air * 0.6)
+    this.ball.scale.setScalar(1 + Math.min(1.2, air * 0.3))
+    this.blob.scale.setScalar(Math.max(0.45, 1 - air * 0.12))
+    ;(this.blob.material as THREE.MeshBasicMaterial).opacity = Math.max(0.35, 1 - air * 0.15)
 
     const fast = ball.carrier === null && Math.hypot(ball.vx, ball.vz) > 13
     for (let i = TRAIL - 1; i > 0; i--) this.trailPos[i].copy(this.trailPos[i - 1])
@@ -1089,5 +1513,11 @@ export class Actors {
       ;(m.material as THREE.MeshBasicMaterial).opacity = 0.45 * (1 - i / TRAIL)
     })
     this.spray.update(dt)
+    this.syncCones(match)
+    for (const u of this.umpires) {
+      u.root.visible = true
+      u.update(dt, match)
+      u.body.setDetail(this.camPos.distanceToSquared(u.root.position) < this.detailRange * this.detailRange)
+    }
   }
 }

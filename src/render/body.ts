@@ -1,6 +1,7 @@
 import * as THREE from 'three'
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js'
 import * as SkeletonUtils from 'three/examples/jsm/utils/SkeletonUtils.js'
+import { mergeParts } from './merge'
 
 /*
  * Rigged player body: Quaternius "Universal Base Characters" (CC0), male base mesh.
@@ -20,13 +21,16 @@ export interface BodyTemplate {
   normal: THREE.Texture | null
 }
 
-export async function loadBodyTemplate(): Promise<BodyTemplate> {
+/** Load the player model; `onProgress` gets 0..1 as the files arrive. */
+export async function loadBodyTemplate(onProgress?: (fraction: number) => void): Promise<BodyTemplate> {
   const base = `${import.meta.env.BASE_URL}models/ubc/`
-  const loader = new GLTFLoader()
+  const manager = new THREE.LoadingManager()
+  manager.onProgress = (_url, loaded, total) => onProgress?.(total > 0 ? loaded / total : 0)
+  const loader = new GLTFLoader(manager)
   const [body, buzzed, parted, long] = await Promise.all(
     ['Superhero_Male_FullBody.gltf', 'Hair_Buzzed.gltf', 'Hair_SimpleParted.gltf', 'Hair_Long.gltf'].map((f) => loader.loadAsync(base + f)),
   )
-  const skinLight = await new THREE.TextureLoader().loadAsync(base + 'T_Superhero_Male_Light.jpg')
+  const skinLight = await new THREE.TextureLoader(manager).loadAsync(base + 'T_Superhero_Male_Light.jpg')
   skinLight.flipY = false
   skinLight.colorSpace = THREE.SRGBColorSpace
   let skinDark: THREE.Texture = skinLight
@@ -199,6 +203,8 @@ export interface BodyPose {
   hands: [THREE.Vector3, THREE.Vector3]
   /** Foot (shoe centre) targets [left, right], player-local. */
   feet: [THREE.Vector3, THREE.Vector3]
+  /** Toe angle per foot in radians (positive = toes up). */
+  footPitch?: [number, number]
 }
 
 const _a = new THREE.Vector3()
@@ -287,6 +293,9 @@ export class ModelBody {
   private readonly mid = new THREE.Vector3()
   private readonly end = new THREE.Vector3()
   private readonly tmp = new THREE.Vector3()
+  /** Eyes and eyebrows: only worth drawing when the camera is close. */
+  private readonly detail: THREE.Object3D[] = []
+  private detailOn = true
   /** Model object down to the pelvis's parent: refreshed once per pose. */
   private readonly chain: THREE.Object3D[] = []
   /** Shoulder joints [left, right] in the player's frame, from the last pose. */
@@ -306,7 +315,8 @@ export class ModelBody {
       mesh.castShadow = o.name === 'SuperHero_Male'
       mesh.frustumCulled = false
       if (o.name === 'SuperHero_Male') mesh.material = kitMaterial(t, look)
-      else if (o.name === 'Eyebrows') {
+      else this.detail.push(mesh)
+      if (o.name === 'Eyebrows') {
         const m = (mesh.material as THREE.MeshStandardMaterial).clone()
         m.map = null
         m.color.setHex(look.hairColor)
@@ -380,6 +390,13 @@ export class ModelBody {
     this.object.rotation.y = Math.PI / 2
   }
 
+  /** Show or hide the small face details (eyes, eyebrows) depending on camera distance. */
+  setDetail(on: boolean): void {
+    if (on === this.detailOn) return
+    this.detailOn = on
+    for (const o of this.detail) o.visible = on
+  }
+
   pose(root: THREE.Object3D, p: BodyPose): void {
     const b = (n: string) => this.bones.get(n) as THREE.Bone
     for (const [n, q] of this.rest) b(n).quaternion.copy(q)
@@ -445,9 +462,9 @@ export class ModelBody {
       aimFresh(thigh, b(`calf_${s}`), toWorld(this.mid))
       const foot = b(`foot_${s}`)
       aimFresh(b(`calf_${s}`), foot, toWorld(this.end))
-      // Feet stay level, pointing the way the player faces.
+      // Feet point the way the player faces, rolling from heel to toe with the step.
       wq(foot.parent as THREE.Object3D, _pw)
-      foot.quaternion.copy(_pw.invert()).multiply(_obj).multiply(this.footRest[i])
+      foot.quaternion.copy(_pw.invert()).multiply(local(0, 0, p.footPitch?.[i] ?? 0, _q)).multiply(_obj).multiply(this.footRest[i])
       upd(foot)
     }
   }
@@ -476,6 +493,8 @@ function shoe(side: number, color: number, keeper: boolean): THREE.Object3D {
   laces.position.set(x, 0.1, 0.035)
   laces.rotation.x = -0.45
   g.add(laces)
+  // One draw call per shoe instead of four.
+  mergeParts(g, 0.5)
   return g
 }
 

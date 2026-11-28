@@ -28,8 +28,16 @@ export interface Difficulty {
   passError: number
   /** Multiplier on the opponent goalkeeper's save reach. */
   keeperReach: number
+  /** Multiplier on the opponent goalkeeper's movement speed. */
+  keeperSpeed: number
+  /** Chance the opponent goalkeeper actually saves a ball within reach. */
+  keeperSaveChance: number
+  /** Chance an opponent field player stops a fast ball (shot or hard pass) that comes past them. */
+  interceptChance: number
   /** Seconds of visible backswing before an AI shot. */
   shotWindup: number
+  /** 0..1: how keenly defenders pick up free attackers (0 = only hold their place in the shape). */
+  marking: number
 }
 
 export const DIFFICULTIES: Record<DifficultyId, Difficulty> = {
@@ -46,8 +54,12 @@ export const DIFFICULTIES: Record<DifficultyId, Difficulty> = {
     shotError: 2.4,
     shotPower: 0.6,
     passError: 0.22,
-    keeperReach: 0.65,
+    keeperReach: 0.4,
+    keeperSpeed: 0.45,
+    keeperSaveChance: 0.3,
+    interceptChance: 0.35,
     shotWindup: 0.4,
+    marking: 0,
   },
   normal: {
     id: 'normal',
@@ -62,8 +74,12 @@ export const DIFFICULTIES: Record<DifficultyId, Difficulty> = {
     shotError: 1.3,
     shotPower: 0.72,
     passError: 0.1,
-    keeperReach: 0.85,
+    keeperReach: 0.8,
+    keeperSpeed: 0.8,
+    keeperSaveChance: 0.75,
+    interceptChance: 0.7,
     shotWindup: 0.3,
+    marking: 0.6,
   },
   hard: {
     id: 'hard',
@@ -79,7 +95,11 @@ export const DIFFICULTIES: Record<DifficultyId, Difficulty> = {
     shotPower: 0.82,
     passError: 0,
     keeperReach: 1,
+    keeperSpeed: 1,
+    keeperSaveChance: 1,
+    interceptChance: 1,
     shotWindup: 0.2,
+    marking: 1,
   },
 }
 

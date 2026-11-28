@@ -2,29 +2,42 @@ import { SHOT_FROM, type Match } from '../sim/match'
 import { PITCH } from '../sim/pitch'
 import type { Device } from '../sim/types'
 import { DIFFICULTIES, DIFFICULTY_ORDER, type DifficultyId } from '../sim/difficulty'
-import { VENUES, VENUE_ORDER, type VenueId } from './world'
 import { css, OPPONENTS, OPPONENT_ORDER, type OpponentId } from '../sim/teams'
+import type { GameMode } from '../sim/pitch'
 
-const KEYBOARD = [
-  'WASD lopen',
-  'Shift sprinten (beperkt!)',
-  'Pijltjes richten',
-  'K over de grond — tik = pass, inhouden = schot',
-  'J door de lucht — tik = chip, inhouden = hoog',
-  'L tackelen',
-  'Q / Tab andere speler',
-  'C camera (3 standpunten)',
-  'Esc menu',
-]
+/**
+ * Key labels by physical key (event.code). The game is played mostly in Belgium, so the
+ * default labels are AZERTY; where the browser can read the real layout (Chrome/Edge),
+ * the labels follow the keyboard that is actually connected.
+ */
+const KEY_LABEL: Record<string, string> = { KeyW: 'Z', KeyA: 'Q', KeyS: 'S', KeyD: 'D', KeyQ: 'A', KeyK: 'K', KeyJ: 'J', KeyL: 'L', KeyC: 'C', KeyT: 'T', KeyF: 'F' }
+
+function keyboardHints(): string[] {
+  const k = KEY_LABEL
+  return [
+    `${k.KeyW} ${k.KeyA} ${k.KeyS} ${k.KeyD} of pijltjes: lopen`,
+    'Shift sprinten (beperkt!)',
+    `${k.KeyK} over de grond — tik = pass, inhouden = schot`,
+    `${k.KeyJ} door de lucht — tik = chip, inhouden = hoog (hoge bal bij een speler = fout, enkel op doel)`,
+    `${k.KeyL} tackelen`,
+    `${k.KeyQ} / Tab andere speler`,
+    `${k.KeyC} camera (3 standpunten)`,
+    '+ / − of muiswiel inzoomen / uitzoomen',
+    'M geluid aan/uit',
+    'Esc menu',
+  ]
+}
+
 const PAD = [
   'Linkerstick lopen',
   'RT sprinten (beperkt!)',
   'Rechterstick richten',
   'A over de grond — tik = pass, inhouden = schot',
-  'B door de lucht — tik = chip, inhouden = hoog',
+  'B door de lucht — tik = chip, inhouden = hoog (enkel op doel)',
   'X tackelen',
   'LB andere speler',
   'RB camera',
+  'Kruisje ↑ / ↓ inzoomen / uitzoomen',
   'Start menu',
 ]
 
@@ -32,11 +45,16 @@ export type MenuMode = 'start' | 'pause'
 
 export interface MenuHandlers {
   onSelect(id: DifficultyId): void
-  onVenue(id: VenueId): void
   onOpponent(id: OpponentId): void
+  onMode(mode: GameMode): void
+  onTraining(): void
   onPause(): void
   onStart(): void
   onResume(): void
+  onMultiplayer(): void
+  onLeaveMultiplayer(): void
+  onMic(): void
+  onChat(text: string): void
 }
 
 export class Hud {
@@ -61,8 +79,8 @@ export class Hud {
   private readonly ctx: CanvasRenderingContext2D
   private readonly menu: HTMLElement
   private readonly options: HTMLElement[]
-  private readonly venues: HTMLElement[]
   private readonly opps: HTMLElement[]
+  private readonly modes: HTMLElement[]
   private readonly awayName: HTMLElement
   private readonly oppName: HTMLElement
   private readonly scorer: HTMLElement
@@ -81,10 +99,6 @@ export class Hud {
     const cards = DIFFICULTY_ORDER.map((id) => {
       const d = DIFFICULTIES[id]
       return `<button class="diff" data-diff="${id}"><span class="dname">${d.label}</span><span class="dblurb">${d.blurb}</span></button>`
-    }).join('')
-    const venues = VENUE_ORDER.map((id) => {
-      const v = VENUES[id]
-      return `<button class="diff venue" data-venue="${id}"><span class="dname">${v.label}</span><span class="dblurb">${v.blurb}</span></button>`
     }).join('')
     const opponents = OPPONENT_ORDER.map((id) => {
       const o = OPPONENTS[id]
@@ -108,6 +122,8 @@ export class Hud {
           <span class="role" data-role></span>
         </div>
         <button class="pausebtn" data-pause title="Pauze (Esc)"><span></span><span></span></button>
+        <button class="mic gamemic" data-gmic title="Spraak: microfoon aan of uit"><span class="micdot"></span><span data-gmiclabel>Micro uit</span></button>
+        <div class="gamechat" data-gchat><div class="gmsgs" data-gmsgs></div><form data-gsay><input data-gtext maxlength="200" placeholder="Bericht… (Enter = sturen, Esc = terug)" autocomplete="off"></form></div>
         <canvas class="minimap" width="240" height="144"></canvas>
         <div class="power">
           <div class="prow"><span class="pkind" data-pkind>GROND</span><span class="plabel" data-plabel>PASS</span><div class="track"><div class="fill"></div><i class="shotmark"></i></div></div>
@@ -118,6 +134,11 @@ export class Hud {
           <span class="stext" data-stext></span>
         </div>
         <div class="hints" data-hints></div>
+        <div class="trainhelp" data-trainhelp>
+          <b>TRAINING</b>
+          <span>Dribbel door de <i>5 poortjes</i> (oranje kegels) en scoor zo snel mogelijk.</span>
+          <span>De tijd start aan de <i>witte lijn</i> · gemist poortje = <i>+2 s</i> · schieten vanuit de cirkel.</span>
+        </div>
         <div class="banner" data-banner><div class="stripe"></div><span data-banner-text></span><em data-scorer></em></div>
       </div>
       <div id="menu">
@@ -126,21 +147,42 @@ export class Hud {
           <h1>VELDHOCKEY</h1>
           <div class="pick">Kies de moeilijkheid</div>
           <div class="diffs">${cards}</div>
+          <div class="pick">Spelvorm</div>
+          <div class="diffs two">
+            <button class="diff" data-mode="outdoor"><span class="dname">Veldhockey</span><span class="dblurb">Buiten in het Gantoise-stadion</span></button>
+            <button class="diff" data-mode="indoor"><span class="dname">Zaalhockey</span><span class="dblurb">In de blaashal — boarding, snelle bal</span></button>
+          </div>
           <div class="pick">Tegenstander</div>
           <div class="diffs four">${opponents}</div>
-          <div class="pick">Terrein</div>
-          <div class="diffs two">${venues}</div>
+          <div class="loading" data-loading><div class="lbar"><div class="lfill2"></div></div><span data-loadtext>Spelers laden… 0%</span></div>
           <div class="actions">
             <button class="primary" data-start>Start wedstrijd</button>
+            <button class="secondary" data-training>Training</button>
             <button class="secondary" data-resume>Verder spelen</button>
+            <button class="secondary" data-mp>Multiplayer</button>
+            <button class="secondary" data-mpleave>Multiplayer verlaten</button>
           </div>
-          <p class="help">← → of 1 / 2 / 3 moeilijkheid · T tegenstander · V terrein · Enter om te starten · Controller: stick, LB/RB terrein, A</p>
-          <p class="help"><b>K</b> / <b>A</b> speelt de bal <b>over de grond</b>, <b>J</b> / <b>B</b> <b>door de lucht</b>. Tik voor een zachte pass, houd langer in voor een harde pass; helemaal opladen (voorbij het streepje) is een <b>schot</b>. Tackelen: <b>L</b> / <b>X</b>.</p>
-          <p class="help">Andere speler: <b>Q</b> / <b>Tab</b> / <b>LB</b> — nog eens drukken voor de volgende ploegmaat.</p>
+          <p class="help">← → of 1 / 2 / 3 moeilijkheid · <span data-key="KeyT">T</span> tegenstander · Enter om te starten · Controller: stick + A</p>
+          <p class="help">Lopen: <b><span data-key="KeyW">Z</span> <span data-key="KeyA">Q</span> <span data-key="KeyS">S</span> <span data-key="KeyD">D</span></b> of de <b>pijltjestoetsen</b>, sprinten met <b>Shift</b>.</p>
+          <p class="help"><b><span data-key="KeyK">K</span></b> / <b>A</b> speelt de bal <b>over de grond</b>, <b><span data-key="KeyJ">J</span></b> / <b>B</b> <b>door de lucht</b>. Tik voor een zachte pass, houd langer in voor een harde pass; helemaal opladen (voorbij het streepje) is een <b>schot</b>. Tackelen: <b><span data-key="KeyL">L</span></b> / <b>X</b>.</p>
+          <p class="help">Andere speler: <b><span data-key="KeyQ">A</span></b> / <b>Tab</b> / <b>LB</b> — nog eens drukken voor de volgende ploegmaat.</p>
           <p class="help">Wissels gebeuren vanzelf bij een onderbreking (na een goal, bal uit, …).</p>
+          <p class="help">U10-regels (KBHB): vrije slag op 5 m (zaal 3 m), hoge bal enkel op doel, strafcorner met 3 verdedigers + keeper.</p>
+          <a class="adminlink" href="/admin" target="_blank" rel="noopener">Beheer (statistieken)</a>
         </div>
       </div>`
     this.root = parent
+    this.applyKeyLabels()
+    const kb = (navigator as Navigator & { keyboard?: { getLayoutMap?: () => Promise<Map<string, string>> } }).keyboard
+    kb?.getLayoutMap?.()
+      .then((map) => {
+        for (const code of Object.keys(KEY_LABEL)) {
+          const key = map.get(code)
+          if (key) KEY_LABEL[code] = key.toUpperCase()
+        }
+        this.applyKeyLabels()
+      })
+      .catch(() => {})
     const q = (s: string) => parent.querySelector(s) as HTMLElement
     this.clock = q('[data-clock]')
     this.quarter = q('[data-q]')
@@ -176,22 +218,134 @@ export class Hud {
       el.addEventListener('click', () => handlers.onSelect(el.dataset.diff as DifficultyId))
       el.addEventListener('dblclick', () => handlers.onStart())
     }
+    this.modes = Array.from(parent.querySelectorAll('[data-mode]')) as HTMLElement[]
+    for (const el of this.modes) el.addEventListener('click', () => handlers.onMode(el.dataset.mode as GameMode))
     this.opps = Array.from(parent.querySelectorAll('[data-opp]')) as HTMLElement[]
     for (const el of this.opps) el.addEventListener('click', () => handlers.onOpponent(el.dataset.opp as OpponentId))
     this.awayName = q('[data-awayname]')
     this.oppName = q('[data-oppname]')
     this.scorer = q('[data-scorer]')
-    this.venues = Array.from(parent.querySelectorAll('[data-venue]')) as HTMLElement[]
-    for (const el of this.venues) el.addEventListener('click', () => handlers.onVenue(el.dataset.venue as VenueId))
     const pause = q('[data-pause]')
     pause.addEventListener('mousedown', (e) => e.stopPropagation())
     pause.addEventListener('click', () => handlers.onPause())
     this.startBtn.addEventListener('click', () => handlers.onStart())
+    q('[data-training]').addEventListener('click', () => handlers.onTraining())
     this.resume.addEventListener('click', () => handlers.onResume())
+    q('[data-mp]').addEventListener('click', () => handlers.onMultiplayer())
+    q('[data-mpleave]').addEventListener('click', () => handlers.onLeaveMultiplayer())
+    const mic = q('[data-gmic]')
+    mic.addEventListener('mousedown', (e) => e.stopPropagation())
+    mic.addEventListener('click', () => handlers.onMic())
+    this.chatInput = q('[data-gtext]') as HTMLInputElement
+    this.chatMsgs = q('[data-gmsgs]')
+    q('[data-gsay]').addEventListener('submit', (e) => {
+      e.preventDefault()
+      const text = this.chatInput.value.trim()
+      if (text) handlers.onChat(text)
+      this.closeChat()
+    })
+    this.chatInput.addEventListener('keydown', (e) => {
+      e.stopPropagation()
+      if (e.key === 'Escape') this.closeChat()
+    })
+    this.chatInput.addEventListener('keyup', (e) => e.stopPropagation())
+    this.setMultiplayer(false)
+  }
+
+  private readonly chatInput: HTMLInputElement
+  private readonly chatMsgs: HTMLElement
+  private multiplayer = false
+
+  /** Multiplayer on/off: other menu buttons, the in-game mic button and chat. */
+  setMultiplayer(on: boolean): void {
+    this.multiplayer = on
+    const show = (sel: string, visible: boolean) => ((this.root.querySelector(sel) as HTMLElement).style.display = visible ? '' : 'none')
+    show('[data-mp]', !on)
+    show('[data-mpleave]', on)
+    show('[data-training]', !on)
+    show('[data-start]', !on)
+    show('[data-gmic]', on)
+    show('[data-gchat]', on)
+    document.body.classList.toggle('mp', on)
+    if (!on) this.chatMsgs.innerHTML = ''
+  }
+
+  setMic(on: boolean, available = true): void {
+    const mic = this.root.querySelector('[data-gmic]') as HTMLElement
+    mic.classList.toggle('on', on)
+    ;(this.root.querySelector('[data-gmiclabel]') as HTMLElement).textContent = !available ? 'Geen micro' : on ? 'Micro aan' : 'Micro uit'
+  }
+
+  /** A chat line over the game; it fades after a few seconds. */
+  chat(from: string, text: string): void {
+    const line = document.createElement('div')
+    const b = document.createElement('b')
+    b.textContent = from
+    line.append(b, ' ', text)
+    this.chatMsgs.appendChild(line)
+    while (this.chatMsgs.childElementCount > 5) this.chatMsgs.firstElementChild?.remove()
+    window.setTimeout(() => line.classList.add('old'), 7000)
+  }
+
+  get chatting(): boolean {
+    return document.activeElement === this.chatInput
+  }
+
+  openChat(): void {
+    if (!this.multiplayer) return
+    this.chatInput.parentElement?.classList.add('open')
+    this.chatInput.focus()
+  }
+
+  closeChat(): void {
+    this.chatInput.value = ''
+    this.chatInput.blur()
+    this.chatInput.parentElement?.classList.remove('open')
+  }
+
+  /** Put the right letters (AZERTY/QWERTY) into the menu's help text. */
+  private applyKeyLabels(): void {
+    for (const el of Array.from(this.root.querySelectorAll('[data-key]')) as HTMLElement[]) {
+      el.textContent = KEY_LABEL[el.dataset.key ?? ''] ?? el.textContent
+    }
+  }
+
+  /** True while the player model is still loading (starting waits for it). */
+  get loading(): boolean {
+    return (this.root.querySelector('[data-start]') as HTMLButtonElement).disabled
+  }
+
+  /** Loading screen: progress of the player model; the start buttons wait until it's done. */
+  setLoading(fraction: number | null, text?: string): void {
+    const box = this.root.querySelector('[data-loading]') as HTMLElement
+    const fill = this.root.querySelector('.lfill2') as HTMLElement
+    const label = this.root.querySelector('[data-loadtext]') as HTMLElement
+    const buttons = Array.from(this.root.querySelectorAll('[data-start], [data-training]')) as HTMLButtonElement[]
+    if (fraction === null) {
+      box.style.display = 'none'
+      for (const b of buttons) b.disabled = false
+      return
+    }
+    box.style.display = 'flex'
+    fill.style.width = `${Math.round(fraction * 100)}%`
+    label.textContent = text ?? `Spelers laden… ${Math.round(fraction * 100)}%`
+    for (const b of buttons) b.disabled = true
   }
 
   canvas(): HTMLCanvasElement {
     return this.root.querySelector('canvas.view') as HTMLCanvasElement
+  }
+
+  selectMode(mode: GameMode): void {
+    for (const el of this.modes) el.classList.toggle('on', el.dataset.mode === mode)
+  }
+
+  /** Shown instead of the difficulty (multiplayer against each other: "TEGEN ELKAAR"). */
+  levelText: string | null = null
+
+  /** The away team's short name on the scoreboard (multiplayer: the other player's team). */
+  setAwayName(short: string): void {
+    this.awayName.textContent = short
   }
 
   selectOpponent(id: OpponentId): void {
@@ -204,14 +358,11 @@ export class Hud {
     document.documentElement.style.setProperty('--harbour-text', o.number)
   }
 
-  selectVenue(id: VenueId): void {
-    for (const el of this.venues) el.classList.toggle('on', el.dataset.venue === id)
-  }
-
   showMenu(mode: MenuMode, selected: DifficultyId): void {
     this.menu.style.display = 'flex'
     this.resume.style.display = mode === 'pause' ? 'inline-block' : 'none'
     this.startBtn.textContent = mode === 'pause' ? 'Opnieuw beginnen' : 'Start wedstrijd'
+    this.startBtn.style.display = this.multiplayer ? 'none' : ''
     this.select(selected)
   }
 
@@ -227,11 +378,12 @@ export class Hud {
     const secs = Math.ceil(match.clock)
     const m = Math.floor(secs / 60)
     const s = secs % 60
-    this.quarter.textContent = `Q${match.quarter}`
+    // U10: two halves outdoors, four quarters in the hall.
+    this.quarter.textContent = PITCH.periods === 2 ? `H${match.quarter}` : `Q${match.quarter}`
     this.clock.textContent = `${m}:${s.toString().padStart(2, '0')}`
     this.home.textContent = String(match.score[0])
     this.away.textContent = String(match.score[1])
-    this.level.textContent = match.difficulty.label.toUpperCase()
+    this.level.textContent = this.levelText ?? match.difficulty.label.toUpperCase()
     const bench = match.bench.map((b) => `<span><i>${b.number}</i>${b.name}</span>`).join('')
     if (bench !== this.lastBench) {
       this.lastBench = bench
@@ -240,7 +392,15 @@ export class Hud {
     const showSub = match.subNotice !== '' && match.time - match.subNoticeAt < 4
     this.subToast.classList.toggle('show', showSub)
     if (showSub) this.subText.textContent = match.subNotice
-    const status = match.hudStatus()
+    // Training: one line with goals and lap times instead of the match information.
+    document.body.classList.toggle('training', match.training)
+    const fmt = (t: number | null) => (t === null ? '–' : `${t.toFixed(1)} s`)
+    // During a stoppage the big banner tells the story; the small status line stays quiet.
+    const status = match.training
+      ? `TRAINING · tijd ${fmt(match.lapTime())} · poortjes ${match.cones.filter((c) => c.state === 'done').length}/${match.cones.length} · laatste ${fmt(match.lastLap)} · beste ${fmt(match.bestLap)} · goals ${match.trainingGoals}`
+      : match.stopped
+        ? ''
+        : match.hudStatus()
     this.status.style.display = status ? 'block' : 'none'
     this.status.textContent = status
     const player = match.players[match.controlled]
@@ -251,11 +411,17 @@ export class Hud {
     this.stamina.classList.toggle('low', player.stamina < 0.3)
     this.stamina.classList.toggle('tired', player.exhausted > 0)
     this.staminaText.textContent = player.exhausted > 0 ? 'UITGEPUT — je loopt trager' : player.stamina < 0.3 ? 'bijna op' : ''
-    const lines = device === 'gamepad' ? PAD : KEYBOARD
+    // On a tablet the buttons are on screen, so the key list is hidden.
+    this.hints.style.display = device === 'touch' || document.body.classList.contains('touch') ? 'none' : ''
+    const lines = [...(device === 'gamepad' ? PAD : keyboardHints()), ...(this.multiplayer && device !== 'gamepad' ? ['Enter chatten'] : [])]
     const extra = padConnected && device === 'keyboard' ? 'Controller verbonden' : ''
     this.hints.innerHTML = [extra, ...lines].filter(Boolean).map((l) => `<div>${l}</div>`).join('')
 
-    const banner = match.banner()
+    // Training: instructions until the first attempt starts, then the result of each attempt.
+    const result = match.training ? match.trainingResult : null
+    const help = this.root.querySelector('[data-trainhelp]') as HTMLElement
+    help.classList.toggle('show', match.training && !result && match.lapTime() === null)
+    const banner = match.training ? (result?.title ?? '') : match.banner()
     if (banner !== this.lastBanner) {
       this.lastBanner = banner
       this.banner.classList.remove('show', 'home', 'away')
@@ -263,9 +429,16 @@ export class Hud {
         void this.banner.offsetWidth // restart the CSS animation
         this.banner.classList.add('show')
         if (match.phase === 'goal') this.banner.classList.add(match.goalTeam === 0 ? 'home' : 'away')
+        if (result?.good) this.banner.classList.add('home')
       }
-      this.bannerText.textContent = match.phase === 'goal' ? 'GOAL!' : banner.toUpperCase()
-      this.scorer.textContent = match.phase === 'goal' && match.scorer ? `${match.scorer} scoort voor ${match.teamName(match.goalTeam)}!` : ''
+      this.bannerText.textContent = result ? result.title : match.phase === 'goal' && !match.stopped ? 'GOAL!' : banner.toUpperCase()
+      this.scorer.textContent = result
+        ? result.detail
+        : match.stopped
+        ? match.stopDetail
+        : match.phase === 'goal' && match.scorer
+          ? `${match.scorer} scoort voor ${match.teamName(match.goalTeam)}!`
+          : ''
     }
 
     const charging = match.charging || match.passCharging
@@ -281,6 +454,8 @@ export class Hud {
   }
 
   private drawMap(match: Match): void {
+    // Hidden on small screens: skip the drawing work too.
+    if (this.map.offsetParent === null) return
     const ctx = this.ctx
     const w = this.map.width
     const h = this.map.height
@@ -306,6 +481,7 @@ export class Hud {
       ctx.stroke()
     }
     for (const p of match.players) {
+      if (match.isParked(p.index)) continue
       const me = p.index === match.controlled
       ctx.fillStyle = p.team === 0 ? '#6cc0f0' : css(match.opponent.shirt)
       ctx.strokeStyle = me ? '#ffffff' : 'rgba(0,0,0,0.5)'
