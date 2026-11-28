@@ -8,7 +8,7 @@ Online te spelen op **https://hockey.jbouquet.be**.
 
 ## Wat zit erin
 
-- **Wedstrijd** tegen een computerploeg, in 3 moeilijkheden (makkelijk, normaal, moeilijk).
+- **Wedstrijd** tegen een computerploeg, in 3 moeilijkheden (makkelijk, normaal, moeilijk). Je eigen computerploegmaats spelen altijd op volle sterkte; de keeper speelt de bal na een redding zelf weg.
 - **Veldhockey** in het Gantoise-stadion, of **zaalhockey** in een blaashal met boarding en een snellere bal.
 - **Training:** dribbel door 5 poortjes en scoor zo snel mogelijk. Gemist poortje = +2 s, je beste tijd wordt onthouden.
 - **Multiplayer** met z'n tweeën via internet: een lobby met chat, kamers, en spraak met een microfoonknop.
@@ -17,9 +17,11 @@ Online te spelen op **https://hockey.jbouquet.be**.
 - **Spelersnamen en wissels:** de ploeg van 10 wordt elke wedstrijd door elkaar gezet (ook de keeper), en de bank wisselt vanzelf bij een onderbreking. De tegenstander heeft ook conditie en wissels.
 - **Conditiebalk:** sprinten is beperkt; wie uitgeput is, loopt even trager.
 - **Scheidsrechters** fluiten met de echte FIH-gebaren (vrije slag, voetfout, gevaarlijk spel, strafcorner, strafbal, goal, …). De camera zoomt kort op de scheids.
+- **Camera wisselt mee van kant:** in de tweede helft gaat de zijcamera naar de andere zijlijn, zodat je ploeg altijd naar rechts aanvalt.
+- **Herhaling:** na een goal of een fout volgt een korte herhaling van close-by, met het beslissende moment in slow motion. De wedstrijd staat zolang stil. Een toets, knop of tik slaat ze over. (Niet in multiplayer: daar speelt de ander gewoon door.)
 - **Geluid:** stick op bal, fluitje, juichend publiek. Alles wordt live gemaakt, er zijn geen geluidsbestanden. Met `M` zet je het geluid aan of uit.
 - **Tablets:** joystick en knoppen op het scherm.
-- **Oude computers en tablets:** het spel meet tijdens het spelen voortdurend hoe vlot het loopt. Hapert het, dan schakelt het stap voor stap grafische details uit (schaduwen, resolutie, publiek, belichting, en tot slot 30 beelden per seconde). Loopt het weer vlot, dan zet het ze stap voor stap terug aan. De stand wordt per toestel onthouden.
+- **Oude computers en tablets:** het spel meet tijdens het spelen voortdurend hoe vlot het loopt. Hapert het, dan schakelt het stap voor stap grafische details uit (schaduwen, resolutie, publiek, belichting, en tot slot 30 beelden per seconde). Loopt het weer vlot, dan zet het ze stap voor stap terug aan. De stand wordt per toestel onthouden. Wordt het beeld niet vlotter door details uit te zetten, dan ligt de grens bij de browser zelf (bv. energiebesparing op batterij beperkt tot 30 beelden per seconde). Dan zet het spel de details terug aan, want lagere kwaliteit helpt dan toch niet.
 
 | Zaalhockey | Training | Multiplayer-lobby |
 |---|---|---|
@@ -64,7 +66,7 @@ Het spel volgt de U10-regels van de KBHB/ARBH (seizoen 2025-26). Bronnen:
 | Vrije slag | tegenstanders op 5 m; op de helft van de tegenstander iedereen op 5 m | tegenstanders op 3 m |
 | Vrije slag op de helft van de tegenstander | bal eerst 5 m rollen of door een ander geraakt voor hij de cirkel in mag | 3 m |
 | Hoge bal | alleen toegestaan als schot op doel; boven de knie bij een speler = gevaarlijk spel | idem |
-| Strafcorner | keeper + 3 verdedigers in de goal, de rest in de andere cirkel; iedereen buiten de cirkel en 5 m van de aangever; geen goal voor de bal de cirkel uit was | keeper + 3 verdedigers, de rest aan de overkant |
+| Strafcorner | keeper + 3 verdedigers in de goal, de rest in de andere cirkel; iedereen buiten de cirkel en 5 m van de aangever; de bal wordt buiten de cirkel aangenomen, geen goal voor de bal de cirkel uit was | keeper + 3 verdedigers, de rest aan de overkant |
 | Bal bewust over eigen achterlijn | strafcorner | idem |
 | Opzettelijke fout in de cirkel (die een goal verhindert) | strafbal | strafcorner (geen strafbal in U10-zaal) |
 | Wissels | altijd, behalve bij een strafcorner | idem |

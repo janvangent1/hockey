@@ -1,7 +1,7 @@
 import { aiSpeed, chooseStrike, desireFor, pressersOf, type AiSnapshot, type StrikeChoice } from './ai'
 import { Ball } from './ball'
 import { OPPONENTS, type OpponentTeam } from './teams'
-import { DIFFICULTIES, settingsFor, type Difficulty } from './difficulty'
+import { FULL_STRENGTH, settingsFor, type Difficulty } from './difficulty'
 import { clamp, hypot } from './math'
 import {
   accelerate,
@@ -116,6 +116,8 @@ export interface NetSnapshot {
   subAt: number
   time: number
   ev: SimEvent[]
+  /** AI shot wind-ups: player index, progress 0..1, ... (so the backswing shows on the other end). */
+  w?: number[]
 }
 
 export interface HumanState {
@@ -163,9 +165,11 @@ export class Match {
   passCharging = false
   /** Lift dialled in by the user, 0..1. Builds while Space / LT is held. */
   lift = 0
-  difficulty: Difficulty = DIFFICULTIES.hard
+  difficulty: Difficulty = FULL_STRENGTH
   readonly events: SimEvent[] = []
   private windups = new Map<number, Windup>()
+  /** Wind-ups received in a snapshot (guest, replay): player index -> progress 0..1. */
+  private shownWindups = new Map<number, number>()
   time = 0
   /**
    * Multiplayer: the second human (team 1 when playing against each other, team 0 together).
@@ -443,8 +447,12 @@ export class Match {
         return
       }
       const r = event.restart
-      const title = r.kind === 'sideline' ? 'INSLAG' : r.kind === 'back15' ? '15 M-SLAG' : r.kind === 'longcorner' ? 'LANGE CORNER' : RESTART_LABEL[r.kind].toUpperCase()
-      const why = r.kind === 'sideline' ? 'Bal over de zijlijn' : r.kind === 'corner' ? 'Verdediger speelde de bal bewust over de achterlijn' : 'Bal over de achterlijn'
+      // Into the goal at a penalty corner before the ball had been outside the circle: no goal.
+      const cornerNoGoal = r.kind === 'back15' && this.cornerExit !== 0 && Math.sign(this.ball.x) === this.cornerExit && Math.abs(this.ball.z) < PITCH.post
+      const title = cornerNoGoal ? 'GEEN GOAL' : r.kind === 'sideline' ? 'INSLAG' : r.kind === 'back15' ? '15 M-SLAG' : r.kind === 'longcorner' ? 'LANGE CORNER' : RESTART_LABEL[r.kind].toUpperCase()
+      const why = cornerNoGoal
+        ? 'Strafcorner: de bal moet eerst buiten de cirkel aangenomen worden'
+        : r.kind === 'sideline' ? 'Bal over de zijlijn' : r.kind === 'corner' ? 'Verdediger speelde de bal bewust over de achterlijn' : 'Bal over de achterlijn'
       this.callStop(r, title, r.kind === 'sideline' ? 'sideline' : r.kind === 'back15' ? 'back15' : r.kind === 'longcorner' ? 'longcorner' : 'corner', why)
       return
     } else if (this.phase === 'play') {
@@ -912,7 +920,7 @@ export class Match {
   /** 0..1 progress of an AI shot wind-up, or null. Used to animate the backswing. */
   windupOf(index: number): number | null {
     const w = this.windups.get(index)
-    return w ? 1 - w.left / w.total : null
+    return w ? 1 - w.left / w.total : (this.shownWindups.get(index) ?? null)
   }
 
   private emit(e: SimEvent): void {
@@ -945,6 +953,8 @@ export class Match {
     if (this.phase !== 'play' || this.ball.carrier === null) return
     const carrier = this.players[this.ball.carrier]
     if (this.isHuman(carrier.index)) return
+    // Penalty corner: first take the ball out of the circle (it dribbles out, see the movement).
+    if (this.waitsOutsideCircle(carrier)) return
     const level = settingsFor(carrier.team, this.difficulty)
     // A shot is telegraphed by a short backswing; the ball can still be tackled away meanwhile.
     const pending = this.windups.get(carrier.index)
@@ -954,6 +964,16 @@ export class Match {
       this.windups.delete(carrier.index)
       const c = pending.choice
       this.strike(carrier, c.dirX, c.dirZ, c.power, c.shot)
+      carrier.think = level.decisionDelay
+      return
+    }
+    // A keeper with the ball clears it straight away: holding it on the goal line only invites
+    // an attacker to take it off them and walk it in.
+    if (carrier.role === 'GK') {
+      carrier.think = Math.min(carrier.think, 0.2)
+      if (carrier.think > 0) return
+      const clear = chooseStrike(carrier, this.snapshot(), true)
+      if (clear) this.strike(carrier, clear.dirX, clear.dirZ, clear.power, false)
       carrier.think = level.decisionDelay
       return
     }
@@ -1041,6 +1061,9 @@ export class Match {
         if (incoming(p)) faceBall(p)
       } else {
         const desire = desireFor(p, view, pressing)
+        // After a corner injection the attackers take the ball outside the circle first, as in
+        // the real game: nobody runs into the circle to meet it, the carrier dribbles out.
+        if (this.waitsOutsideCircle(p)) this.outsideCircle(desire, this.cornerExit > 0)
         // At a restart the computer players respect the distance to the ball. Team-mates of the
         // taker may stand closer in their own half, but they keep clear as well so nobody stands
         // inside the circle drawn on the field.
@@ -1286,7 +1309,7 @@ export class Match {
     const carrier = this.players[this.ball.carrier]
     const trySteal = (p: Player, user: boolean): boolean => {
       if (p.team === carrier.team || p.retrap > 0) return false
-      const level = user ? DIFFICULTIES.hard : settingsFor(p.team, this.difficulty)
+      const level = user ? FULL_STRENGTH : settingsFor(p.team, this.difficulty)
       const stick = stickPoint(p)
       const stickD = hypot(stick.x - this.ball.x, stick.z - this.ball.z)
       const body = hypot(p.x - carrier.x, p.z - carrier.z)
@@ -1375,6 +1398,8 @@ export class Match {
         // Our team won the ball: steer the carrier (in co-op, the human whose player is nearer).
         const other = humans.find((o) => o !== h && o.team === h.team)
         if (this.isHuman(carrier.index)) continue
+        // The keeper clears the ball by themselves; the human takes over whoever receives it.
+        if (carrier.role === 'GK') continue
         if (other) {
           const mine = this.players[h.get()]
           const theirs = this.players[other.get()]
@@ -1571,8 +1596,9 @@ export class Match {
    * the post, the injector with a foot outside the field. Defending: the keeper in the goal and
    * 3 defenders behind the back-line; all other defenders wait in the other circle (indoor: near
    * the far back-line) until the ball is played. Everyone except the injector stays outside the
-   * circle and 5 m from the injector. The striker waits at the top of the circle, a few attackers
-   * around it, the rest stays back as cover.
+   * circle and 5 m from the injector. The striker waits at the top of the circle to take the ball
+   * outside it (a goal only counts once the ball has been out), two attackers wait at the sides
+   * of the circle, the rest stays back as cover.
    */
   private setupCorner(r: Restart): void {
     const att = r.team
@@ -1591,12 +1617,13 @@ export class Match {
     const attackers = this.players.filter((p) => p.team === att && p.role !== 'GK' && p.index !== this.taker && active(p))
     const striker = attackers.find((p) => p.role === 'ST') ?? attackers[0]
     const others = attackers.filter((p) => p !== striker)
-    const ring = others.slice(0, 3)
-    const cover = others.slice(3)
-    if (striker) hold(striker, goalX + into * (R + 0.8), 0, r.x, r.z)
+    const ring = others.slice(0, 2)
+    const cover = others.slice(2)
+    // Far enough out that the ball is stopped outside the circle, not on its line.
+    if (striker) hold(striker, goalX + into * (R + 3), 0, r.x, r.z)
     // Around the circle, but away from the injector's side so nobody is within 5 m of the ball.
     const side = Math.sign(r.z) || 1
-    const angles = [-side * 50, -side * 25, side * 30]
+    const angles = [-side * 40, side * 30]
     ring.forEach((p, i) => {
       const a = (angles[i] * Math.PI) / 180
       let rad = R + 1.4
@@ -1609,7 +1636,8 @@ export class Match {
       }
       hold(p, x, z, goalX, 0)
     })
-    cover.forEach((p, i) => hold(p, goalX + into * (R + 11), (i === 0 ? -1 : 1) * PITCH.halfW * 0.35, goalX, 0))
+    // Cover: spread out well behind the circle, ready for a counter-attack.
+    cover.forEach((p, i) => hold(p, goalX + into * (R + 10 + (i % 2) * 6), (i - (cover.length - 1) / 2) * PITCH.halfW * 0.45, goalX, 0))
 
     const def = otherTeam(att)
     const keeper = this.players.find((p) => p.team === def && p.role === 'GK')
@@ -1837,6 +1865,32 @@ export class Match {
   }
 
   /** Penalty corner: an attacker may not enter the circle or come within 5 m of the injector. */
+  /** An attacker (not the keeper) while their penalty corner ball has not yet left the circle. */
+  private waitsOutsideCircle(p: Player): boolean {
+    return this.cornerExit !== 0 && p.role !== 'GK' && attacksPositive(p.team, this.team0AttacksPositive) === this.cornerExit > 0
+  }
+
+  /**
+   * Move a point out of the circle at the `goalPositive` end (straight away from the goal), with
+   * room to spare: a player reaches a little in front of himself, and should stop the ball outside.
+   */
+  private outsideCircle(pt: { x: number; z: number }, goalPositive: boolean): void {
+    const goalX = goalXOf(goalPositive)
+    let moved = false
+    for (let k = 0; k < 40 && inCircle(pt.x, pt.z, goalPositive); k++) {
+      const dx = pt.x - goalX
+      const d = hypot(dx, pt.z) || 1
+      pt.x += (dx / d) * 0.3
+      pt.z += (pt.z / d) * 0.3
+      moved = true
+    }
+    if (!moved) return
+    const dx = pt.x - goalX
+    const d = hypot(dx, pt.z) || 1
+    pt.x += (dx / d) * 3
+    pt.z += (pt.z / d) * 3
+  }
+
   private keepOutOfCircle(p: Player): void {
     const r = this.restart
     if (!r) return
@@ -2039,6 +2093,7 @@ export class Match {
       subAt: r(this.subNoticeAt),
       time: r(this.time),
       ev: events,
+      w: [...this.windups].flatMap(([i, w]) => [i, r(1 - w.left / w.total)]),
     }
   }
 
@@ -2103,6 +2158,9 @@ export class Match {
     this.benchOpp = s.benchOpp
     this.subNotice = s.sub
     this.subNoticeAt = s.subAt
+    this.shownWindups.clear()
+    const w = s.w ?? []
+    for (let k = 0; k + 1 < w.length; k += 2) this.shownWindups.set(w[k], w[k + 1])
     this.time = s.time
     for (const e of s.ev) this.events.push(e)
     return changed

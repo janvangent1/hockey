@@ -15,9 +15,27 @@ type Pattern = (Pulse | number)[]
 interface RumbleActuator {
   playEffect(type: 'dual-rumble', params: { startDelay?: number; duration: number; strongMagnitude: number; weakMagnitude: number }): Promise<unknown>
 }
+/** Firefox's older form (only with a setting switched on). */
+interface PulseActuator {
+  pulse(value: number, duration: number): Promise<unknown>
+}
+/** Controller motors need time to spin up: shorter pulses are hardly felt. */
+const MIN_PAD_MS = 90
 
 export class Haptics {
   private timers: number[] = []
+  private greeted = false
+  private warned = false
+
+  /**
+   * Call every frame with the device in use. The first time a controller is used, it gives a
+   * short buzz: the player knows straight away that vibration works.
+   */
+  watch(device: Device): void {
+    if (device !== 'gamepad' || this.greeted) return
+    this.greeted = true
+    this.rumble([{ ms: 160, strength: 0.6 }])
+  }
 
   /** React to what happened in the match this frame. */
   onEvent(e: SimEvent, match: Match, device: Device): void {
@@ -65,9 +83,15 @@ export class Haptics {
   }
 
   private rumble(pattern: Pattern): void {
-    const pad = activePad()
-    const actuator = (pad as unknown as { vibrationActuator?: RumbleActuator } | null)?.vibrationActuator
-    if (!actuator?.playEffect) return
+    const pad = activePad() as (Gamepad & { vibrationActuator?: RumbleActuator | null; hapticActuators?: readonly PulseActuator[] }) | null
+    if (!pad) return
+    const actuator = typeof pad.vibrationActuator?.playEffect === 'function' ? pad.vibrationActuator : null
+    const pulse = typeof pad.hapticActuators?.[0]?.pulse === 'function' ? pad.hapticActuators[0] : null
+    if (!actuator && !pulse) {
+      if (!this.warned) console.info(`Rumble: this browser gives no access to the controller's motors (${pad.id})`)
+      this.warned = true
+      return
+    }
     for (const id of this.timers) clearTimeout(id)
     this.timers = []
     let at = 0
@@ -76,10 +100,14 @@ export class Haptics {
         at += step
         continue
       }
-      const { ms, strength } = step
+      const ms = Math.max(MIN_PAD_MS, step.ms)
+      const strength = step.strength
       const fire = () => {
-        // The heavy motor carries the strong pulses, the light one gives every pulse some buzz.
-        actuator.playEffect('dual-rumble', { duration: ms, strongMagnitude: strength * strength, weakMagnitude: Math.min(1, 0.3 + strength * 0.7) }).catch(() => undefined)
+        // The heavy motor carries the strong pulses, the light one gives every pulse a clear buzz.
+        const strong = Math.min(1, 0.15 + strength * 0.85)
+        const weak = Math.min(1, 0.5 + strength * 0.5)
+        if (actuator) actuator.playEffect('dual-rumble', { startDelay: 0, duration: ms, strongMagnitude: strong, weakMagnitude: weak }).catch(() => undefined)
+        else pulse?.pulse(strong, ms).catch(() => undefined)
       }
       if (at === 0) fire()
       else this.timers.push(window.setTimeout(fire, at))

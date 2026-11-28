@@ -10,13 +10,14 @@ import { Actors } from './render/actors'
 import { buildWorld, type World } from './render/world'
 import { Match } from './sim/match'
 import { runSimTests } from './sim/simtest'
-import { DIFFICULTIES, DIFFICULTY_ORDER, type DifficultyId } from './sim/difficulty'
+import { DIFFICULTIES, DIFFICULTY_ORDER, FULL_STRENGTH, type DifficultyId } from './sim/difficulty'
 import { OPPONENTS, OPPONENT_ORDER, type OpponentId, type OpponentTeam } from './sim/teams'
 import { AutoQuality } from './render/quality'
 import { Post } from './render/post'
 import { setGameMode, type GameMode } from './sim/pitch'
 import { loadBodyTemplate } from './render/body'
 import { Sound } from './render/audio'
+import { Replay } from './render/replay'
 import { emptyActions, type Basis, type InputActions } from './sim/types'
 import { Net, reportEvent, type NetMessage, type RoomView } from './net/net'
 import { Voice } from './net/voice'
@@ -121,6 +122,37 @@ const touch = new TouchControls(app)
 controls.attachTouch(touch)
 attachPinchZoom(canvas, (amount) => controls.addZoom(amount))
 const haptics = new Haptics()
+const replay = new Replay()
+const replayBox = document.createElement('div')
+replayBox.className = 'replay'
+replayBox.innerHTML = '<div class="replay-bar top"></div><div class="replay-bar bottom"></div><div class="replay-tag">HERHALING</div><div class="replay-skip"></div>'
+app.appendChild(replayBox)
+let replayJustStarted = false
+/** When the last replay ended: the key that skipped it must not also open the menu. */
+let replayEndedAt = -Infinity
+
+function startReplay(): void {
+  if (!replay.start(match)) return
+  replayJustStarted = true
+  const skip = replayBox.querySelector('.replay-skip') as HTMLElement
+  skip.textContent = controls.lastDevice === 'touch' ? 'Tik om over te slaan' : controls.lastDevice === 'gamepad' ? 'Druk op A om over te slaan' : 'Druk op een toets om over te slaan'
+  replayBox.classList.add('on')
+  app.classList.add('replaying')
+}
+
+function stopReplay(): void {
+  if (!replay.playing) return
+  replay.stop()
+  replayEndedAt = performance.now()
+  replayBox.classList.remove('on')
+  app.classList.remove('replaying')
+  // The button used to skip should not also pass or shoot.
+  swallow = true
+}
+
+// Skip the replay: any key, a click or a tap on the field.
+window.addEventListener('keydown', () => stopReplay())
+canvas.addEventListener('pointerdown', () => stopReplay())
 const fullscreen = new AutoFullscreen()
 
 if (import.meta.env.DEV) {
@@ -130,7 +162,8 @@ if (import.meta.env.DEV) {
   debugWindow.match = match
   debugWindow.debug = debug
   debugWindow.actors = actors
-  ;(window as unknown as { sound?: Sound }).sound = sound
+  ;(window as unknown as { sound?: Sound; replay?: Replay }).sound = sound
+  ;(window as unknown as { replay?: Replay }).replay = replay
   if (failures.length) {
     console.error('Rule checks failed', failures)
     document.title = `Field Hockey — checks failed: ${failures.join(', ')}`
@@ -200,6 +233,7 @@ function startMatch(): void {
   if (mp?.playing) return
   match.difficulty = DIFFICULTIES[selected]
   match.startMatch()
+  replay.reset()
   closeMenu()
   fullscreen.again()
   reportEvent({ type: 'match_start', mode: gameMode, difficulty: selected, opponent: opponentId })
@@ -210,6 +244,7 @@ const BEST_LAP_KEY = 'fieldhockey.bestLap'
 function startTraining(): void {
   match.difficulty = DIFFICULTIES[selected]
   match.startTraining()
+  replay.reset()
   const best = Number(localStorage.getItem(BEST_LAP_KEY))
   match.bestLap = best > 0 ? best : null
   closeMenu()
@@ -499,12 +534,13 @@ async function toggleMic(): Promise<void> {
 }
 
 /** Field, opponent and difficulty of the room (the world is rebuilt when they differ). */
-function useSettings(game: GameMode, difficulty: DifficultyId, opponent: OpponentId): void {
+/** `difficulty` null: both teams at full strength (two people against each other). */
+function useSettings(game: GameMode, difficulty: DifficultyId | null, opponent: OpponentId): void {
   const rebuild = MODE.indoor !== (game === 'indoor') || match.opponent.id !== opponent
   setGameMode(game)
   hud.selectMode(game)
-  match.difficulty = DIFFICULTIES[difficulty]
-  hud.select(difficulty)
+  match.difficulty = difficulty ? DIFFICULTIES[difficulty] : FULL_STRENGTH
+  if (difficulty) hud.select(difficulty)
   match.setOpponent(OPPONENTS[opponent])
   hud.selectOpponent(opponent)
   if (rebuild) {
@@ -517,7 +553,7 @@ function beginMultiplayer(room: RoomView, role: 'host' | 'guest'): void {
   const versus = room.mode === 'versus'
   // Against each other: no computer opponent and no difficulty. The second player's team gets
   // their name, and both teams' computer team-mates play at the same level.
-  useSettings(room.game, versus ? 'hard' : room.difficulty, versus ? 'leeuwen' : room.opponent)
+  useSettings(room.game, versus ? null : room.difficulty, versus ? 'leeuwen' : room.opponent)
   if (versus) {
     const guest = (room.guest?.name ?? 'Gast').trim() || 'Gast'
     match.setOpponent({ ...OPPONENTS.leeuwen, name: `Team ${guest}`, short: guest.slice(0, 3).toUpperCase() })
@@ -668,8 +704,17 @@ function frame(now: number): void {
   const dt = Math.min(0.05, (now - last) / 1000) * debug.timeScale
   last = now
   let actions = controls.sample()
-  touch.setVisible(menuMode === null)
+  touch.setVisible(menuMode === null && !replay.playing)
   const online = mp?.playing ? mp.role : null
+  if (performance.now() - replayEndedAt < 200) {
+    actions.menu = false
+    actions.toggleCamera = false
+  }
+  // Replay: the match stands still meanwhile; a button press skips it.
+  if (replay.playing) {
+    if (actions.pass || actions.shoot || actions.tackle || actions.switchPlayer || actions.menu || actions.toggleCamera) stopReplay()
+    else if (!replay.update(dt)) stopReplay()
+  }
 
   if (online === 'guest') {
     // The host runs the match; here only the input goes out and the state comes in.
@@ -682,8 +727,8 @@ function frame(now: number): void {
       sendClock = 0
       sendInput()
     }
-  } else if (menuMode !== null && online !== 'host') {
-    menuInput(actions)
+  } else if ((menuMode !== null || replay.playing) && online !== 'host') {
+    if (menuMode !== null) menuInput(actions)
     acc = 0
   } else {
     if (menuMode !== null) menuInput(actions)
@@ -712,6 +757,13 @@ function frame(now: number): void {
     }
   }
   reportMatch()
+  // Solo matches keep the last seconds for a replay after a goal or foul.
+  if (online === null && !match.training && !replay.playing && menuMode === null) {
+    replay.record(match)
+    if (replay.due(match)) startReplay()
+  }
+  if (replay.playing) for (const e of replay.view.events) sound.onEvent(e)
+  haptics.watch(controls.lastDevice)
   for (const e of match.events) {
     sound.onEvent(e)
     haptics.onEvent(e, match, controls.lastDevice)
@@ -724,22 +776,28 @@ function frame(now: number): void {
   if (match.training && match.bestLap !== null && String(match.bestLap) !== localStorage.getItem(BEST_LAP_KEY)) {
     localStorage.setItem(BEST_LAP_KEY, String(match.bestLap))
   }
-  match.beginRender(online === 'guest' ? (now - snapAt) / snapGap : menuMode !== null && !online ? 1 : acc / STEP)
+  // During a replay the recorded copy of the match is drawn instead of the live one.
+  const shown = replay.playing ? replay.view : match
+  if (replay.playing) shown.beginRender(replay.alpha())
+  else match.beginRender(online === 'guest' ? (now - snapAt) / snapGap : menuMode !== null && !online ? 1 : acc / STEP)
   const ta = performance.now()
-  actors.sync(match, dt)
+  actors.sync(shown, replay.playing ? dt * replay.speed : dt)
   const playersMs = performance.now() - ta
-  if (debug.cam) {
+  if (replay.playing) {
+    camera.replay(shown, dt, replay.spot, replayJustStarted)
+    replayJustStarted = false
+  } else if (debug.cam) {
     const [x, y, z, tx, ty, tz] = debug.cam
     const p = match.players[match.controlled]
     camera.camera.position.set(p.x + x, y, p.z + z)
     camera.camera.lookAt(p.x + tx, ty, p.z + tz)
   } else camera.update(match, dt, actors.umpireFocus())
   actors.setCamera(camera.camera.position)
-  world.update(dt, match, camera.camera)
+  world.update(dt, shown, camera.camera)
   hud.update(match, controls.lastDevice, controls.padConnected)
   const t1 = performance.now()
   post.render()
-  match.endRender()
+  shown.endRender()
   const t2 = performance.now()
   perfReport(now, frameMs, t1 - t0, t2 - t1, playersMs)
   if (menuMode === null) quality.sample(now, frameMs)

@@ -67,7 +67,9 @@ export class MatchCamera {
       this.lookAt.set(p.x + fx * 7, 1.1, p.z + fz * 7)
     } else if (match.cameraMode === 'side') {
       // High tactical view from the side-line, looking steeply down; the pitch runs left-right
-      // and the camera slides along with the ball. This is the default view.
+      // and the camera slides along with the ball. This is the default view. When the teams
+      // change ends at half-time the camera moves to the other side-line, so the player's own
+      // team keeps attacking to the right of the screen.
       // Scaled to the field: the smaller indoor hall gets a lower, closer camera.
       // Zoomed in, less of the field is in view: follow the ball further, also across.
       const s = PITCH.width / 55
@@ -75,8 +77,9 @@ export class MatchCamera {
       const reach = Math.max(0, PITCH.halfL - 24 * s * f)
       const x = Math.max(-reach, Math.min(reach, ball.x))
       const z = ball.z * (0.3 + 0.4 * this.zoom)
-      this.desired.set(x, (46 * s + 4) * f, z + (36 * s + 2) * f)
-      this.lookAt.set(x, 0, z - 3 * s)
+      const side = this.sideOf(match)
+      this.desired.set(x, (46 * s + 4) * f, z + side * (36 * s + 2) * f)
+      this.lookAt.set(x, 0, z - side * 3 * s)
     } else {
       if (ball.carrier !== null) {
         const team = match.players[ball.carrier].team
@@ -97,6 +100,31 @@ export class MatchCamera {
     this.target.lerp(this.lookAt, k)
     this.camera.lookAt(this.target)
     this.extract()
+  }
+
+  /**
+   * Replay camera: close to the action from the side-line, low enough to see sticks and feet.
+   * For a foul it frames both the ball and the spot of the foul. `snap` jumps there at once.
+   */
+  replay(match: Match, dt: number, spot: { x: number; z: number } | null, snap: boolean): void {
+    const ball = match.ball
+    const tx = spot ? ball.x * 0.6 + spot.x * 0.4 : ball.x
+    const tz = spot ? ball.z * 0.6 + spot.z * 0.4 : ball.z
+    // Indoors the hall is small: stay a bit closer.
+    const back = PITCH.width < 40 ? 8 : 11
+    // A little toward the middle of the field: the view looks toward the goal at that end.
+    this.desired.set(tx - Math.sign(tx || 1) * 3.5, back * 0.45, tz + this.sideOf(match) * back)
+    this.lookAt.set(tx, 0.7, tz)
+    const k = snap || dt === 0 ? 1 : 1 - Math.exp(-4 * dt)
+    this.camera.position.lerp(this.desired, k)
+    this.target.lerp(this.lookAt, k)
+    this.camera.lookAt(this.target)
+  }
+
+  /** Which side-line the camera stands on (+1 / -1): the one from where the player's team attacks to the right. */
+  private sideOf(match: Match): number {
+    const team = match.players[match.controlled]?.team ?? 0
+    return attacksPositive(team, match.team0AttacksPositive) ? 1 : -1
   }
 
   private extract(): void {

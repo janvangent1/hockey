@@ -1,6 +1,8 @@
 /**
- * Difficulty only changes the opponent (Harbour, team 1).
- * 'hard' reproduces the original game exactly; the other two soften the opponent AI.
+ * Difficulty only changes the opponent (team 1). The user's computer team-mates always play at
+ * full strength (FULL_STRENGTH, the original game). The three levels soften the opponent AI:
+ * 'hard' is what used to be 'normal'; the new 'normal' is a little harder than 'easy' (about a third
+ * of the way from 'easy' to 'hard').
  */
 export type DifficultyId = 'easy' | 'normal' | 'hard'
 
@@ -64,7 +66,27 @@ export const DIFFICULTIES: Record<DifficultyId, Difficulty> = {
   normal: {
     id: 'normal',
     label: 'Normaal',
-    blurb: 'Een eerlijke wedstrijd',
+    blurb: 'Een eerlijke wedstrijd, net iets pittiger dan makkelijk',
+    speed: 0.87,
+    tackleReach: 0.92,
+    tackleChance: 0.25,
+    tackleCooldown: 0.78,
+    decisionDelay: 1.15,
+    recheckDelay: 0.45,
+    shotError: 2,
+    shotPower: 0.64,
+    passError: 0.18,
+    keeperReach: 0.53,
+    keeperSpeed: 0.57,
+    keeperSaveChance: 0.45,
+    interceptChance: 0.47,
+    shotWindup: 0.37,
+    marking: 0.2,
+  },
+  hard: {
+    id: 'hard',
+    label: 'Moeilijk',
+    blurb: 'Sterke tegenstanders die goed samenspelen',
     speed: 0.93,
     tackleReach: 0.96,
     tackleChance: 0.4,
@@ -81,31 +103,36 @@ export const DIFFICULTIES: Record<DifficultyId, Difficulty> = {
     shotWindup: 0.3,
     marking: 0.6,
   },
-  hard: {
-    id: 'hard',
-    label: 'Moeilijk',
-    blurb: 'Snelle, slimme tegenstanders — geen genade',
-    speed: 1,
-    tackleReach: 1.02,
-    tackleChance: 1,
-    tackleCooldown: 0,
-    decisionDelay: 0.7,
-    recheckDelay: 0.22,
-    shotError: 0.5,
-    shotPower: 0.82,
-    passError: 0,
-    keeperReach: 1,
-    keeperSpeed: 1,
-    keeperSaveChance: 1,
-    interceptChance: 1,
-    shotWindup: 0.2,
-    marking: 1,
-  },
+}
+
+/**
+ * Full strength: the user's computer team-mates, and both teams when two people play against
+ * each other. Not offered in the menu.
+ */
+export const FULL_STRENGTH: Difficulty = {
+  id: 'hard',
+  label: 'Volle sterkte',
+  blurb: '',
+  speed: 1,
+  tackleReach: 1.02,
+  tackleChance: 1,
+  tackleCooldown: 0,
+  decisionDelay: 0.7,
+  recheckDelay: 0.22,
+  shotError: 0.5,
+  shotPower: 0.82,
+  passError: 0,
+  keeperReach: 1,
+  keeperSpeed: 1,
+  keeperSaveChance: 1,
+  interceptChance: 1,
+  shotWindup: 0.2,
+  marking: 1,
 }
 
 export const DIFFICULTY_ORDER: DifficultyId[] = ['easy', 'normal', 'hard']
 
 /** The settings that apply to a player: teammates of the user always play at full strength. */
 export function settingsFor(team: number, d: Difficulty): Difficulty {
-  return team === 1 ? d : DIFFICULTIES.hard
+  return team === 1 ? d : FULL_STRENGTH
 }
