@@ -82,7 +82,7 @@ export class Hud {
   private readonly opps: HTMLElement[]
   private readonly modes: HTMLElement[]
   private readonly awayName: HTMLElement
-  private readonly oppName: HTMLElement
+  private readonly homeName: HTMLElement
   private readonly scorer: HTMLElement
   private readonly resume: HTMLElement
   private readonly startBtn: HTMLElement
@@ -98,17 +98,17 @@ export class Hud {
   constructor(parent: HTMLElement, handlers: MenuHandlers) {
     const cards = DIFFICULTY_ORDER.map((id) => {
       const d = DIFFICULTIES[id]
-      return `<button class="diff" data-diff="${id}"><span class="dname">${d.label}</span><span class="dblurb">${d.blurb}</span></button>`
+      return `<button class="seg" data-diff="${id}" title="${d.blurb}">${d.label}</button>`
     }).join('')
     const opponents = OPPONENT_ORDER.map((id) => {
       const o = OPPONENTS[id]
-      return `<button class="diff opp" data-opp="${id}"><span class="kit" style="background:${css(o.shirt)};border-color:${css(o.trim)}"></span><span class="dname">${o.name}</span></button>`
+      return `<button class="seg" data-opp="${id}"><span class="kit" style="background:${css(o.shirt)};border-color:${css(o.trim)}"></span>${o.name}</button>`
     }).join('')
     parent.innerHTML = `
       <canvas class="view"></canvas>
       <div id="hud">
         <div class="scoreboard">
-          <div class="sb-team home"><span class="bar"></span><span class="abbr">GAN</span><span class="score" data-home>0</span></div>
+          <div class="sb-team home"><span class="bar"></span><span class="abbr" data-homename>GAN</span><span class="score" data-home>0</span></div>
           <div class="sb-team away"><span class="score" data-away>0</span><span class="abbr" data-awayname>LEE</span><span class="bar"></span></div>
           <div class="sb-clock"><span data-q></span><span data-clock></span></div>
         </div>
@@ -143,32 +143,38 @@ export class Hud {
       </div>
       <div id="menu">
         <div class="card">
-          <div class="kicker">GANTOISE <span>tegen</span> <b data-oppname>RODE LEEUWEN</b> · 8 tegen 8</div>
-          <h1>VELDHOCKEY</h1>
-          <div class="pick">Kies de moeilijkheid</div>
-          <div class="diffs">${cards}</div>
-          <div class="pick">Spelvorm</div>
-          <div class="diffs two">
-            <button class="diff" data-mode="outdoor"><span class="dname">Veldhockey</span><span class="dblurb">Buiten in het Gantoise-stadion</span></button>
-            <button class="diff" data-mode="indoor"><span class="dname">Zaalhockey</span><span class="dblurb">In de blaashal — boarding, snelle bal</span></button>
+          <h1>GANTOISE HOCKEY</h1>
+          <div class="choices">
+            <span class="pick">Niveau</span>
+            <div class="segs">${cards}</div>
+            <span class="pick">Spelvorm</span>
+            <div class="segs">
+              <button class="seg" data-mode="outdoor" title="Buiten in het Gantoise-stadion">Veld</button>
+              <button class="seg" data-mode="indoor" title="In de blaashal — boarding, snelle bal">Zaal</button>
+            </div>
+            <span class="pick">Tegen</span>
+            <div class="segs opps">${opponents}</div>
           </div>
-          <div class="pick">Tegenstander</div>
-          <div class="diffs four">${opponents}</div>
           <div class="loading" data-loading><div class="lbar"><div class="lfill2"></div></div><span data-loadtext>Spelers laden… 0%</span></div>
           <div class="actions">
+            <button class="primary" data-resume>Verder spelen</button>
             <button class="primary" data-start>Start wedstrijd</button>
-            <button class="secondary" data-training>Training</button>
-            <button class="secondary" data-resume>Verder spelen</button>
-            <button class="secondary" data-mp>Multiplayer</button>
-            <button class="secondary" data-mpleave>Multiplayer verlaten</button>
           </div>
-          <p class="help">← → of 1 / 2 / 3 moeilijkheid · <span data-key="KeyT">T</span> tegenstander · Enter om te starten · Controller: stick + A</p>
-          <p class="help">Lopen: <b><span data-key="KeyW">Z</span> <span data-key="KeyA">Q</span> <span data-key="KeyS">S</span> <span data-key="KeyD">D</span></b> of de <b>pijltjestoetsen</b>, sprinten met <b>Shift</b>.</p>
-          <p class="help"><b><span data-key="KeyK">K</span></b> / <b>A</b> speelt de bal <b>over de grond</b>, <b><span data-key="KeyJ">J</span></b> / <b>B</b> <b>door de lucht</b>. Tik voor een zachte pass, houd langer in voor een harde pass; helemaal opladen (voorbij het streepje) is een <b>schot</b>. Tackelen: <b><span data-key="KeyL">L</span></b> / <b>X</b>.</p>
-          <p class="help">Andere speler: <b><span data-key="KeyQ">A</span></b> / <b>Tab</b> / <b>LB</b> — nog eens drukken voor de volgende ploegmaat.</p>
-          <p class="help">Wissels gebeuren vanzelf bij een onderbreking (na een goal, bal uit, …).</p>
-          <p class="help">U10-regels (KBHB): vrije slag op 5 m (zaal 3 m), hoge bal enkel op doel, strafcorner met 3 verdedigers + keeper.</p>
-          <a class="adminlink" href="/admin" target="_blank" rel="noopener">Beheer (statistieken)</a>
+          <div class="more">
+            <button class="link" data-training>Training</button>
+            <button class="link" data-mp>Multiplayer</button>
+            <button class="link" data-mpleave>Multiplayer verlaten</button>
+          </div>
+          <details class="howto">
+            <summary>Besturing &amp; regels</summary>
+            <p class="help">← → of 1 / 2 / 3 moeilijkheid · <span data-key="KeyT">T</span> tegenstander · Enter om te starten · Controller: stick + A</p>
+            <p class="help">Lopen: <b><span data-key="KeyW">Z</span> <span data-key="KeyA">Q</span> <span data-key="KeyS">S</span> <span data-key="KeyD">D</span></b> of de <b>pijltjestoetsen</b>, sprinten met <b>Shift</b>.</p>
+            <p class="help"><b><span data-key="KeyK">K</span></b> / <b>A</b> speelt de bal <b>over de grond</b>, <b><span data-key="KeyJ">J</span></b> / <b>B</b> <b>door de lucht</b>. Tik voor een zachte pass, houd langer in voor een harde pass; helemaal opladen (voorbij het streepje) is een <b>schot</b>. Tackelen: <b><span data-key="KeyL">L</span></b> / <b>X</b>.</p>
+            <p class="help">Andere speler: <b><span data-key="KeyQ">A</span></b> / <b>Tab</b> / <b>LB</b> — nog eens drukken voor de volgende ploegmaat.</p>
+            <p class="help">Wissels gebeuren vanzelf bij een onderbreking (na een goal, bal uit, …).</p>
+            <p class="help">U10-regels (KBHB): vrije slag op 5 m (zaal 3 m), hoge bal enkel op doel, strafcorner met 3 verdedigers + keeper.</p>
+            <a class="adminlink" href="/admin" target="_blank" rel="noopener">Beheer (statistieken)</a>
+          </details>
         </div>
       </div>`
     this.root = parent
@@ -223,7 +229,7 @@ export class Hud {
     this.opps = Array.from(parent.querySelectorAll('[data-opp]')) as HTMLElement[]
     for (const el of this.opps) el.addEventListener('click', () => handlers.onOpponent(el.dataset.opp as OpponentId))
     this.awayName = q('[data-awayname]')
-    this.oppName = q('[data-oppname]')
+    this.homeName = q('[data-homename]')
     this.scorer = q('[data-scorer]')
     const pause = q('[data-pause]')
     pause.addEventListener('mousedown', (e) => e.stopPropagation())
@@ -348,11 +354,15 @@ export class Hud {
     this.awayName.textContent = short
   }
 
+  /** The home team's short name on the scoreboard (GAN, or the first player's name). */
+  setHomeName(short: string): void {
+    this.homeName.textContent = short
+  }
+
   selectOpponent(id: OpponentId): void {
     const o = OPPONENTS[id]
     for (const el of this.opps) el.classList.toggle('on', el.dataset.opp === id)
     this.awayName.textContent = o.short
-    this.oppName.textContent = o.name.toUpperCase()
     // Team colour used by the scoreboard bar and the away goal banner.
     document.documentElement.style.setProperty('--harbour', css(o.shirt))
     document.documentElement.style.setProperty('--harbour-text', o.number)
@@ -360,14 +370,19 @@ export class Hud {
 
   showMenu(mode: MenuMode, selected: DifficultyId): void {
     this.menu.style.display = 'flex'
+    // The match info behind the menu (hints, bench, minimap, ...) would only clutter it.
+    this.root.classList.add('menu-open')
     this.resume.style.display = mode === 'pause' ? 'inline-block' : 'none'
     this.startBtn.textContent = mode === 'pause' ? 'Opnieuw beginnen' : 'Start wedstrijd'
+    // Paused: carrying on is the main button, starting over the quiet one.
+    this.startBtn.className = mode === 'pause' ? 'secondary' : 'primary'
     this.startBtn.style.display = this.multiplayer ? 'none' : ''
     this.select(selected)
   }
 
   hideMenu(): void {
     this.menu.style.display = 'none'
+    this.root.classList.remove('menu-open')
   }
 
   select(id: DifficultyId): void {

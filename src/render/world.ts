@@ -308,6 +308,7 @@ export interface World {
   /**
    * Lighter drawing for slow computers and tablets (see the automatic quality in main.ts):
    * from level 3 the crowd is hidden, from level 4 the surfaces use a simpler (cheaper) lighting.
+   * At the extra "ultra" level (-1, strong graphics cards) shadows get twice the resolution.
    */
   setDetail(level: number): void
 }
@@ -343,7 +344,8 @@ export function buildWorld(scene: THREE.Scene, opponent: OpponentTeam): World {
   scene.fog = new THREE.Fog(v.fog, 150, 360)
   root.add(skyDome(v))
 
-  root.add(new THREE.HemisphereLight(v.hemi, 0x2c4a30, v.hemiIntensity))
+  // Light bouncing up from the blue turf tints the players' undersides blue, as on a real pitch.
+  root.add(new THREE.HemisphereLight(v.hemi, 0x1d3f7c, v.hemiIntensity))
   const sun = new THREE.DirectionalLight(v.sun, v.sunIntensity)
   sun.position.set(...v.sunPos)
   sun.castShadow = true
@@ -352,12 +354,14 @@ export function buildWorld(scene: THREE.Scene, opponent: OpponentTeam): World {
   sun.shadow.camera.right = 62
   sun.shadow.camera.top = 48
   sun.shadow.camera.bottom = -48
-  sun.shadow.camera.near = 10
-  sun.shadow.camera.far = 170
+  sun.shadow.camera.near = 20
+  sun.shadow.camera.far = 200
   sun.shadow.bias = -0.0004
   sun.shadow.normalBias = 0.03
   sun.shadow.radius = 3
   root.add(sun)
+  root.add(sun.target)
+  const fitShadow = shadowFitter(sun, v.sunPos)
   const fill = new THREE.DirectionalLight(0xbcd4ff, 0.5)
   fill.position.set(40, 30, -30)
   root.add(fill)
@@ -378,7 +382,8 @@ export function buildWorld(scene: THREE.Scene, opponent: OpponentTeam): World {
     new THREE.PlaneGeometry(PITCH.length, PITCH.width),
     new THREE.MeshStandardMaterial({
       map: pitchTexture(v),
-      roughness: 0.82,
+      // Water-based hockey turf has a soft sheen where the sun catches it.
+      roughness: MODE.indoor ? 0.6 : 0.66,
       normalMap: turfNormalMap(),
       normalScale: new THREE.Vector2(0.45, 0.45),
     }),
@@ -415,6 +420,13 @@ export function buildWorld(scene: THREE.Scene, opponent: OpponentTeam): World {
   let simple = false
   return {
     setDetail(level) {
+      // Sharper shadows at ultra; the shadow map is made again at the new size.
+      const shadowSize = level < 0 ? 4096 : 2048
+      if (sun.shadow.mapSize.x !== shadowSize) {
+        sun.shadow.mapSize.set(shadowSize, shadowSize)
+        sun.shadow.map?.dispose()
+        sun.shadow.map = null
+      }
       root.traverse((o) => {
         if (o.userData.crowd) o.visible = level < 3
       })
@@ -448,6 +460,7 @@ export function buildWorld(scene: THREE.Scene, opponent: OpponentTeam): World {
     },
     update(dt, match, camera) {
       for (const p of parts) p.update(dt, match)
+      fitShadow(camera)
       // Hide whatever stands between a camera behind the goal and the pitch.
       for (const g of ends) g.visible = camera.position.x * g.userData.occluder < PITCH.halfL + 3
     },
@@ -464,6 +477,79 @@ export function buildWorld(scene: THREE.Scene, opponent: OpponentTeam): World {
         }
       })
     },
+  }
+}
+
+/**
+ * The sun's shadow map covers only the part of the field the camera shows, instead of the whole
+ * field: the same map then gives much sharper player shadows (2 to 4 times in close views).
+ * The covered box moves in whole shadow-map texels, so the shadow edges don't crawl.
+ */
+function shadowFitter(sun: THREE.DirectionalLight, sunPos: [number, number, number]): (camera: THREE.Camera) => void {
+  const toSun = new THREE.Vector3(...sunPos).normalize()
+  const DIST = 100
+  // The light's own axes (fixed, since the sun doesn't move).
+  const axes = new THREE.Object3D()
+  axes.position.copy(toSun)
+  axes.lookAt(0, 0, 0)
+  axes.updateMatrixWorld(true)
+  const right = new THREE.Vector3().setFromMatrixColumn(axes.matrixWorld, 0)
+  const up = new THREE.Vector3().setFromMatrixColumn(axes.matrixWorld, 1)
+  const corners: [number, number][] = [[-1, -1], [1, -1], [-1, 1], [1, 1], [0, -1], [0, 1]]
+  const foot = corners.map(() => new THREE.Vector3())
+  const center = new THREE.Vector3()
+  const pt = new THREE.Vector3()
+  const dir = new THREE.Vector3()
+  const cam = sun.shadow.camera
+  return (camera) => {
+    const size = sun.shadow.mapSize.x
+    const limX = PITCH.halfL + 6
+    const limZ = PITCH.halfW + 6
+    let minX = Infinity
+    let maxX = -Infinity
+    let minZ = Infinity
+    let maxZ = -Infinity
+    // Where the edges of the view meet the ground (looking above the horizon: up to 90 m away).
+    corners.forEach(([x, y], i) => {
+      pt.set(x, y, 0.5).unproject(camera)
+      dir.subVectors(pt, camera.position).normalize()
+      const t = dir.y < -0.01 ? Math.min(90, -camera.position.y / dir.y) : 90
+      const f = foot[i].copy(camera.position).addScaledVector(dir, t)
+      f.x = Math.max(-limX, Math.min(limX, f.x))
+      f.z = Math.max(-limZ, Math.min(limZ, f.z))
+      f.y = 0
+      minX = Math.min(minX, f.x)
+      maxX = Math.max(maxX, f.x)
+      minZ = Math.min(minZ, f.z)
+      maxZ = Math.max(maxZ, f.z)
+    })
+    center.set((minX + maxX) / 2, 0, (minZ + maxZ) / 2)
+    // Size in the light's view, with room for players just outside the view casting into it.
+    let hx = 0
+    let hy = 0
+    for (const f of foot) {
+      pt.subVectors(f, center)
+      hx = Math.max(hx, Math.abs(pt.dot(right)))
+      hy = Math.max(hy, Math.abs(pt.dot(up)))
+    }
+    // Whole 4 m steps: the texel size only changes now and then.
+    hx = Math.max(16, Math.ceil((hx + 4) / 4) * 4)
+    hy = Math.max(16, Math.ceil((hy + 4) / 4) * 4)
+    // Move the box in whole texels.
+    const tx = (2 * hx) / size
+    const ty = (2 * hy) / size
+    const cr = center.dot(right)
+    const cu = center.dot(up)
+    center.addScaledVector(right, Math.round(cr / tx) * tx - cr).addScaledVector(up, Math.round(cu / ty) * ty - cu)
+    sun.target.position.copy(center)
+    sun.position.copy(center).addScaledVector(toSun, DIST)
+    if (cam.right !== hx || cam.top !== hy) {
+      cam.left = -hx
+      cam.right = hx
+      cam.top = hy
+      cam.bottom = -hy
+      cam.updateProjectionMatrix()
+    }
   }
 }
 
@@ -564,7 +650,7 @@ function boardTexture(messages: { text: string; bg: string; fg: string }[]): THR
 /** Pitch-side boards that scroll, and flash GOAL after a goal. */
 function addBoards(root: THREE.Group, v: Venue): Updatable {
   const normalTex = boardTexture([
-    { text: 'VELDHOCKEY', bg: v.boardBg, fg: v.boardFg },
+    { text: 'GANTOISE HOCKEY', bg: v.boardBg, fg: v.boardFg },
     { text: 'GANTOISE', bg: '#6cc0f0', fg: '#ffffff' },
     { text: 'HUP GANTOISE!', bg: v.boardBg, fg: v.boardAccent },
     { text: OPP_TEXT, bg: css(HARBOUR), fg: OPP_FG },

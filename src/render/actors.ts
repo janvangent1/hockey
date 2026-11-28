@@ -307,6 +307,10 @@ function blobTexture(): THREE.CanvasTexture {
 /* ---------------------------------------------------------------- rig */
 
 const STICK_LEN = 0.95
+/** The top hand's fist centre, this far down from the end of the shaft (a fist is about 9 cm wide). */
+const TOP_GRIP = 0.05
+/** Most the model bends further forward to reach the stick (radians). */
+const MAX_REACH_LEAN = 0.45
 const THIGH = 0.46
 const SHIN = 0.46
 const UPPER_ARM = 0.3
@@ -354,6 +358,11 @@ class Rig {
   readonly body: ModelBody | null = null
   private readonly hipH: number
   private readonly handT = [new THREE.Vector3(), new THREE.Vector3()] as [THREE.Vector3, THREE.Vector3]
+  private readonly shaftT = new THREE.Vector3()
+  /** Extra forward bend so the model's shorter arms reach the stick, and the lean last posed. */
+  private reachLean = 0
+  private posedLean = 0
+  private readonly gripT: [number, number] = [1, 1]
   private readonly footT = [new THREE.Vector3(), new THREE.Vector3()] as [THREE.Vector3, THREE.Vector3]
   private readonly footPitch: [number, number] = [0, 0]
   private headYaw = 0
@@ -804,20 +813,25 @@ class Rig {
     this.G.set(ps.gx, ps.gy, ps.gz)
     _dir.subVectors(this.H, this.G).normalize()
     this.G.copy(this.H).addScaledVector(_dir, -STICK_LEN)
+    if (this.body) this.bendToStick(spineLean, dt)
     if (this.body && this.oneHand < 0.5) {
       // The model's arms are shorter than the simple rig's: tilt the stick (blade stays put)
-      // until the top hand can reach the grip.
+      // until the top hand's fist, just below the end of the shaft, is within reach.
       const shoulder = this.body.shoulders[0]
-      const reach = this.body.armReach * 0.97
-      for (let i = 0; i < 3; i++) {
-        const d = this.G.distanceTo(shoulder)
+      const reach = this.body.armReach * 0.95
+      const fistLen = STICK_LEN - TOP_GRIP
+      for (let i = 0; i < 8; i++) {
+        this.tgt.copy(this.H).addScaledVector(_dir, -fistLen)
+        const d = this.tgt.distanceTo(shoulder)
         if (d <= reach) break
-        this.G.sub(shoulder).multiplyScalar(reach / d).add(shoulder)
-        _dir.subVectors(this.H, this.G).normalize()
-        this.G.copy(this.H).addScaledVector(_dir, -STICK_LEN)
+        this.tgt.sub(shoulder).multiplyScalar(reach / d).add(shoulder)
+        _dir.subVectors(this.H, this.tgt).normalize()
       }
+      this.G.copy(this.H).addScaledVector(_dir, -STICK_LEN)
     }
     this.stick.position.copy(this.G)
+    // Kept for the hands: `_dir` is reused by the arm and leg IK below.
+    this.shaftT.copy(_dir)
     this.q.setFromUnitVectors(DOWN, _dir)
     this.qr.setFromAxisAngle(UP, ps.roll)
     this.stick.quaternion.copy(this.q).multiply(this.qr)
@@ -829,16 +843,19 @@ class Rig {
       const arm = this.arms[i]
       this.S.set(0.0, 0.5, side * 0.2 * bulk).applyMatrix4(this.spine.matrix)
       if (i === 0) {
-        this.tgt.copy(this.G).addScaledVector(_dir, 0.02)
+        this.tgt.copy(this.G).addScaledVector(this.shaftT, TOP_GRIP)
         if (this.oneHand > 0.01) {
           // Free left arm pumping with the stride.
           this.free.set(Math.sin(this.gait) * 0.3 + 0.05, -0.42, -0.08).add(this.S)
           this.tgt.lerp(this.free, this.oneHand)
         }
       } else {
-        this.tgt.copy(this.G).addScaledVector(_dir, Math.max(0.06, ps.rightT * STICK_LEN))
+        // (Not `_dir`: the left arm's IK just reused it.)
+        this.tgt.copy(this.G).addScaledVector(this.shaftT, Math.max(0.06, ps.rightT * STICK_LEN))
       }
       this.handT[i].copy(this.tgt)
+      // The left hand lets go of the stick while it swings free.
+      this.gripT[i] = i === 0 ? 1 - this.oneHand : 1
       this.pole.set(-0.35, -0.5, side * 0.9)
       ik(this.S, this.tgt, UPPER_ARM, FOREARM, this.pole, this.mid, this.end)
       seg(arm.upper, this.S, this.mid, 0.048 * bulk)
@@ -904,15 +921,54 @@ class Rig {
     if (this.body) {
       this.body.pose(this.root, {
         hip: this.P,
-        lean: spineLean,
+        lean: spineLean + this.reachLean,
         yaw: spineYaw,
         tilt: spineTilt,
         headYaw: this.headYaw,
         hands: this.handT,
         feet: this.footT,
         footPitch: this.footPitch,
+        shaft: this.shaftT,
+        grip: this.gripT,
       })
     }
+  }
+
+  /**
+   * The model's arms are shorter than the simple rig's, and the stick poses were made for that
+   * rig: standing that upright, the model can't get both hands on the stick. Bend the back a
+   * little further, just as much as needed (both shoulders within reach of their grip).
+   * Uses the shoulders from the last pose and turns them about the hips to test each lean.
+   */
+  private bendToStick(spineLean: number, dt: number): void {
+    const body = this.body as ModelBody
+    let want = 0
+    if (this.oneHand < 0.5) {
+      const reach = body.armReach * 0.95
+      // Blade to left shoulder: the stick may tilt, so only the length counts. The bottom hand
+      // grips a fist below the top one; its shoulder must reach that point on the shaft.
+      const topFar = STICK_LEN - TOP_GRIP + reach
+      const low = this.tgt.copy(this.H).addScaledVector(_dir, -(STICK_LEN - TOP_GRIP - 0.1))
+      const lowReach = body.armReach * 0.92
+      const fits = (extra: number) => {
+        // Turn each shoulder about the hips by the change in lean since the last pose.
+        const d = spineLean + extra - this.posedLean
+        const c = Math.cos(d)
+        const s = Math.sin(d)
+        for (let i = 0; i < 2; i++) {
+          const sh = body.shoulders[i]
+          const rx = sh.x - this.P.x
+          const ry = sh.y - this.P.y
+          const x = this.P.x + rx * c + ry * s
+          const y = this.P.y - rx * s + ry * c
+          if (i === 0 ? Math.hypot(x - this.H.x, y - this.H.y, sh.z - this.H.z) > topFar : Math.hypot(x - low.x, y - low.y, sh.z - low.z) > lowReach) return false
+        }
+        return true
+      }
+      while (want < MAX_REACH_LEAN && !fits(want)) want = Math.min(MAX_REACH_LEAN, want + 0.05)
+    }
+    this.reachLean += (want - this.reachLean) * (dt === 0 ? 1 : Math.min(1, dt * 8))
+    this.posedLean = spineLean + this.reachLean
   }
 
   /** The stick heel in world space (where the ball sits while dribbling). */
@@ -1010,6 +1066,10 @@ class Umpire {
   private readonly lineTo = new THREE.Vector3()
   private readonly tmpDir = new THREE.Vector3()
   private readonly hands: [THREE.Vector3, THREE.Vector3] = [new THREE.Vector3(), new THREE.Vector3()]
+  /** Per hand: which way the palm faces (null = towards the body), and how far the fingers curl. */
+  private readonly palms: [THREE.Vector3 | null, THREE.Vector3 | null] = [null, null]
+  private readonly palmDirs: [THREE.Vector3, THREE.Vector3] = [new THREE.Vector3(), new THREE.Vector3()]
+  private readonly curl: [number, number] = [0.35, 0.35]
   private readonly feet: [THREE.Vector3, THREE.Vector3] = [new THREE.Vector3(), new THREE.Vector3()]
   private readonly footPitch: [number, number] = [0, 0]
   private readonly hip = new THREE.Vector3()
@@ -1106,15 +1166,23 @@ class Umpire {
     let lean = 0.04
 
     // Arms: relaxed by the sides, or the signal (FIH Rules of Hockey, Umpiring Rule 4).
+    // Hanging relaxed, fingers lightly curled; signals are given with open, flat hands.
     this.hands[0].set(0.05, 0.84, -0.26)
     this.hands[1].set(0.05, 0.84, 0.26)
+    this.palms[0] = this.palms[1] = null
+    this.curl[0] = this.curl[1] = signalling ? 0 : 0.35
+    /** Hand `i`'s palm faces player-local (x, y, z). */
+    const palm = (i: number, x: number, y: number, z: number) => {
+      this.palms[i] = this.palmDirs[i].set(x, y, z)
+    }
     if (signalling) {
       this.signalT += dt
       const toLocal = (v: THREE.Vector3) => [v.x * c + v.z * s, -v.x * s + v.z * c] as const
-      /** Point an arm (0 left, 1 right) along a world direction, at shoulder height or lower. */
+      /** Point an arm (0 left, 1 right) along a world direction, at shoulder height or lower, palm down. */
       const point = (i: number, v: THREE.Vector3, height = 1.42) => {
         const [lx, lz] = toLocal(v)
         this.hands[i].set(lx * 0.62, height, (i === 0 ? -0.2 : 0.2) + lz * 0.62)
+        palm(i, 0, -1, 0)
       }
       const armFor = (v: THREE.Vector3) => (toLocal(v)[1] >= 0 ? 1 : 0)
       /** Penalty stroke: one arm pointing at the penalty spot, the other straight up. */
@@ -1122,6 +1190,7 @@ class Umpire {
         const i = armFor(this.goalDir)
         point(i, this.goalDir, 1.1)
         this.hands[1 - i].set(0.04, 2.05, i === 0 ? 0.24 : -0.24)
+        palm(1 - i, 1, 0, 0)
       }
       const penalty = () => {
         if (this.penalty === 'corner') {
@@ -1146,6 +1215,8 @@ class Umpire {
           // Over the back-line by an attacker: both arms horizontally sideways.
           this.hands[0].set(0.02, 1.42, -0.84)
           this.hands[1].set(0.02, 1.42, 0.84)
+          palm(0, 0, -1, 0)
+          palm(1, 0, -1, 0)
           break
         case 'longcorner': {
           // Arm well below shoulder level, drawing a line from the back-line to the 23 m spot.
@@ -1163,26 +1234,34 @@ class Umpire {
           if (offence) {
             this.hands[1].set(0.3, 1.38, -0.18)
             this.hands[0].set(0.05, 0.84, -0.26)
+            palm(1, -1, 0, 0)
           } else penalty()
           break
         case 'end':
           // Stop time: fully extended arms crossed at the wrists above the head.
-          this.hands[0].set(0.06, 2.02, 0.1)
-          this.hands[1].set(0.06, 2.02, -0.1)
+          // One arm in front of the other, so they cross instead of passing through each other.
+          this.hands[0].set(0.16, 2.0, 0.1)
+          this.hands[1].set(-0.02, 2.0, -0.1)
+          palm(0, 1, 0, 0)
+          palm(1, 1, 0, 0)
           break
         case 'foot':
           // Kick: slightly raise a leg and touch it near the ankle; then the penalty.
           if (offence) {
             this.feet[1].set(0.18, 0.28, 0.16)
             this.hands[1].set(0.22, 0.36, 0.2)
+            palm(1, 0, 0, -1)
             lean = 0.55
           } else penalty()
           break
         case 'obstruction':
           // Obstruction: crossed forearms in front of the chest; then the penalty.
           if (offence) {
-            this.hands[0].set(0.34, 1.22, 0.1)
-            this.hands[1].set(0.34, 1.22, -0.1)
+            // Left forearm in front of and above the right one.
+            this.hands[0].set(0.42, 1.28, 0.12)
+            this.hands[1].set(0.3, 1.14, -0.12)
+            palm(0, 0, -1, 0)
+            palm(1, 0, -1, 0)
           } else penalty()
           break
         default:
@@ -1192,7 +1271,7 @@ class Umpire {
     } else {
       this.signal = null
     }
-    this.body.pose(this.root, { hip: this.hip, lean, yaw: 0, tilt: 0, headYaw: 0, hands: this.hands, feet: this.feet, footPitch: this.footPitch })
+    this.body.pose(this.root, { hip: this.hip, lean, yaw: 0, tilt: 0, headYaw: 0, hands: this.hands, feet: this.feet, footPitch: this.footPitch, grip: this.curl, palms: this.palms })
   }
 }
 

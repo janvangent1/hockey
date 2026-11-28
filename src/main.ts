@@ -10,7 +10,7 @@ import { Actors } from './render/actors'
 import { buildWorld, type World } from './render/world'
 import { Match } from './sim/match'
 import { runSimTests } from './sim/simtest'
-import { DIFFICULTIES, DIFFICULTY_ORDER, FULL_STRENGTH, type DifficultyId } from './sim/difficulty'
+import { DIFFICULTIES, DIFFICULTY_ORDER, VERSUS, type DifficultyId } from './sim/difficulty'
 import { OPPONENTS, OPPONENT_ORDER, type OpponentId, type OpponentTeam } from './sim/teams'
 import { AutoQuality } from './render/quality'
 import { Post } from './render/post'
@@ -24,6 +24,7 @@ import { Voice } from './net/voice'
 import { Lobby } from './net/lobby'
 import type { NetSnapshot, SimEvent } from './sim/match'
 import { MODE } from './sim/pitch'
+import { HOME_NAME, HOME_SHORT } from './sim/player'
 
 const STEP = 1 / 60
 const STORAGE_KEY = 'fieldhockey.difficulty'
@@ -69,7 +70,14 @@ const hud = new Hud(app, {
   onChat: (text) => net.send({ t: 'chat', text }),
 })
 const canvas = hud.canvas()
-const renderer = new THREE.WebGLRenderer({ canvas, antialias: true })
+// Soft darkening towards the screen edges, as on TV. Plain CSS above the canvas and below the
+// HUD: the browser blends it in, the 3D drawing doesn't change.
+const vignette = document.createElement('div')
+vignette.className = 'vignette'
+canvas.insertAdjacentElement('afterend', vignette)
+// Computers with a separate graphics card: ask for that one rather than the chip built into the
+// processor (browsers on laptops with both otherwise often pick the weaker, energy-saving one).
+const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: isTouchDevice() ? 'default' : 'high-performance' })
 // Sharp enough on high-DPI screens without drawing 4x the pixels.
 // Tablets have very sharp screens but modest graphics chips: draw at 1:1 there.
 renderer.setPixelRatio(isTouchDevice() ? 1 : Math.min(window.devicePixelRatio, 1.25))
@@ -343,6 +351,17 @@ window.addEventListener('keydown', (event) => {
   if (event.code === 'KeyF' && !event.repeat) perfBox.style.display = perfBox.style.display === 'none' ? 'block' : 'none'
 })
 
+/** The graphics card as the browser reports it (some browsers hide it). */
+let gpu: string | null = null
+function gpuName(): string {
+  if (gpu === null) {
+    const gl = renderer.getContext()
+    const ext = gl.getExtension('WEBGL_debug_renderer_info')
+    gpu = String(ext ? gl.getParameter(ext.UNMASKED_RENDERER_WEBGL) : gl.getParameter(gl.RENDERER))
+  }
+  return gpu
+}
+
 function perfReport(now: number, frameMs: number, logicMs: number, drawMs: number, playersMs: number): void {
   perf.frames++
   perf.players += playersMs
@@ -354,7 +373,9 @@ function perfReport(now: number, frameMs: number, logicMs: number, drawMs: numbe
   const fps = (perf.frames * 1000) / span
   const info = renderer.info.render
   const text = `${fps.toFixed(0)} fps · traagste frame ${perf.worst.toFixed(0)} ms · logica ${(perf.logic / perf.frames).toFixed(1)} ms (waarvan spelers ${(perf.players / perf.frames).toFixed(1)} ms) · tekenen ${(perf.draw / perf.frames).toFixed(1)} ms · ${info.calls} tekenopdrachten · ${(info.triangles / 1000).toFixed(0)}k driehoeken`
-  perfBox.textContent = text
+  const hz = quality.screenHz
+  perfBox.textContent = `${text}
+kwaliteit ${quality.level < 0 ? 'ultra' : quality.level}${quality.locked ? ' (vast)' : ` (auto: ${quality.reason})`} · scherm ${hz ? `~${hz.toFixed(0)} Hz` : '?'} · ${renderer.domElement.width}x${renderer.domElement.height}px · ${gpuName()}`
   if (now >= perf.logAt) {
     perf.logAt = now + 5000
     console.info(`perf ${text} · ${renderer.domElement.width}x${renderer.domElement.height}px`)
@@ -370,6 +391,8 @@ function perfReport(now: number, frameMs: number, logicMs: number, drawMs: numbe
 /** Automatic quality for slow computers and tablets: see render/quality.ts. */
 const basePixelRatio = renderer.getPixelRatio()
 const PIXEL_SCALE = [1, 1, 0.8, 0.8, 0.65, 0.5]
+/** Ultra (strong graphics cards): more pixels than the screen's own scale, for a smoother, sharper picture. */
+const ULTRA_PIXEL_RATIO = Math.min(2, window.devicePixelRatio * 1.25)
 let appliedLevel = -1
 const qualityToast = document.createElement('div')
 qualityToast.className = 'qtoast'
@@ -386,9 +409,10 @@ const quality = new AutoQuality({
         for (const mat of Array.isArray(m) ? m : m ? [m] : []) mat.needsUpdate = true
       })
     }
-    renderer.setPixelRatio(basePixelRatio * PIXEL_SCALE[level])
+    renderer.setPixelRatio(level < 0 ? ULTRA_PIXEL_RATIO : basePixelRatio * PIXEL_SCALE[level])
     resize()
     actors.detailRange = level >= 3 ? 7 : 15
+    vignette.style.display = level >= 3 ? 'none' : ''
     // The cheaper stadium materials can't be switched back: build it again when going up.
     if (before >= 4 && level < 4) rebuildWorld(match.opponent)
     else world.setDetail(level)
@@ -399,7 +423,7 @@ const quality = new AutoQuality({
     void qualityToast.offsetWidth
     qualityToast.classList.add('show')
   },
-})
+}, !isTouchDevice())
 quality.start()
 
 /*
@@ -534,12 +558,12 @@ async function toggleMic(): Promise<void> {
 }
 
 /** Field, opponent and difficulty of the room (the world is rebuilt when they differ). */
-/** `difficulty` null: both teams at full strength (two people against each other). */
+/** `difficulty` null: the computer players of both teams at 'normal' (two people against each other). */
 function useSettings(game: GameMode, difficulty: DifficultyId | null, opponent: OpponentId): void {
   const rebuild = MODE.indoor !== (game === 'indoor') || match.opponent.id !== opponent
   setGameMode(game)
   hud.selectMode(game)
-  match.difficulty = difficulty ? DIFFICULTIES[difficulty] : FULL_STRENGTH
+  match.difficulty = difficulty ? DIFFICULTIES[difficulty] : VERSUS
   if (difficulty) hud.select(difficulty)
   match.setOpponent(OPPONENTS[opponent])
   hud.selectOpponent(opponent)
@@ -551,11 +575,14 @@ function useSettings(game: GameMode, difficulty: DifficultyId | null, opponent: 
 function beginMultiplayer(room: RoomView, role: 'host' | 'guest'): void {
   mp = { role, room, playing: true }
   const versus = room.mode === 'versus'
-  // Against each other: no computer opponent and no difficulty. The second player's team gets
-  // their name, and both teams' computer team-mates play at the same level.
+  // Against each other: no computer opponent and no difficulty. Each team is named after its
+  // player, and both teams' computer team-mates play at 'normal'.
   useSettings(room.game, versus ? null : room.difficulty, versus ? 'leeuwen' : room.opponent)
   if (versus) {
+    const host = (room.host?.name ?? 'Speler 1').trim() || 'Speler 1'
     const guest = (room.guest?.name ?? 'Gast').trim() || 'Gast'
+    match.homeName = `Team ${host}`
+    hud.setHomeName(host.slice(0, 3).toUpperCase())
     match.setOpponent({ ...OPPONENTS.leeuwen, name: `Team ${guest}`, short: guest.slice(0, 3).toUpperCase() })
     hud.setAwayName(guest.slice(0, 3).toUpperCase())
     hud.levelText = 'TEGEN ELKAAR'
@@ -583,6 +610,8 @@ function endMultiplayer(): void {
   match.human2 = null
   hud.setMultiplayer(false)
   hud.levelText = null
+  match.homeName = HOME_NAME
+  hud.setHomeName(HOME_SHORT)
   useSettings(gameMode, selected, opponentId)
   match.setOpponent(OPPONENTS[opponentId])
   hud.selectOpponent(opponentId)

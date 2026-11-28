@@ -40,6 +40,8 @@ export interface Difficulty {
   shotWindup: number
   /** 0..1: how keenly defenders pick up free attackers (0 = only hold their place in the shape). */
   marking: number
+  /** Also applies to the computer players of team 0 (two people against each other). */
+  bothTeams?: boolean
 }
 
 export const DIFFICULTIES: Record<DifficultyId, Difficulty> = {
@@ -106,8 +108,7 @@ export const DIFFICULTIES: Record<DifficultyId, Difficulty> = {
 }
 
 /**
- * Full strength: the user's computer team-mates, and both teams when two people play against
- * each other. Not offered in the menu.
+ * Full strength: the user's computer team-mates, and the humans themselves. Not offered in the menu.
  */
 export const FULL_STRENGTH: Difficulty = {
   id: 'hard',
@@ -130,9 +131,23 @@ export const FULL_STRENGTH: Difficulty = {
   marking: 1,
 }
 
+/**
+ * Two people against each other: the computer players of both teams play at 'normal', so the
+ * humans make the difference (at full strength they won every ball straight away). Winning the
+ * ball is softer still (a little below 'easy'): the second player steers with some network delay
+ * and can't dodge a tackle as well as in the single-player game.
+ */
+export const VERSUS: Difficulty = {
+  ...DIFFICULTIES.normal,
+  tackleReach: 0.88,
+  tackleChance: 0.14,
+  tackleCooldown: 1.2,
+  bothTeams: true,
+}
+
 export const DIFFICULTY_ORDER: DifficultyId[] = ['easy', 'normal', 'hard']
 
-/** The settings that apply to a player: teammates of the user always play at full strength. */
+/** The settings that apply to a computer player: the user's team-mates play at full strength. */
 export function settingsFor(team: number, d: Difficulty): Difficulty {
-  return team === 1 ? d : FULL_STRENGTH
+  return team === 1 || d.bothTeams ? d : FULL_STRENGTH
 }

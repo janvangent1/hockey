@@ -41,6 +41,66 @@ MAX_FRAME = 256 * 1024
 
 # --------------------------------------------------------------------------- statistics
 
+# How many days of device/browser counts to keep in stats.json.
+AGENT_DAYS = 90
+BOT_MARKERS = (
+    "bot", "crawl", "spider", "slurp", "curl", "wget", "python", "httpclient", "go-http", "java/",
+    "headless", "lighthouse", "facebookexternalhit", "whatsapp", "telegram", "preview", "monitor",
+)
+
+
+def classify_agent(agent: str) -> dict[str, str]:
+    """Rough device, browser and OS of a User-Agent string. Nothing else is kept from it."""
+    ua = agent.lower()
+    if not ua or any(m in ua for m in BOT_MARKERS):
+        return {"device": "bot", "browser": "bot", "os": "bot"}
+
+    if "iphone" in ua or "ipod" in ua:
+        os_name = "iOS"
+    elif "ipad" in ua:
+        os_name = "iPadOS"
+    elif "android" in ua:
+        os_name = "Android"
+    elif "cros" in ua:
+        os_name = "ChromeOS"
+    elif "windows" in ua:
+        os_name = "Windows"
+    elif "macintosh" in ua or "mac os x" in ua:
+        os_name = "macOS"  # iPads ask for the desktop site by default and land here too
+    elif "linux" in ua:
+        os_name = "Linux"
+    else:
+        os_name = "other"
+
+    if any(m in ua for m in ("smart-tv", "smarttv", "tizen", "webos", "crkey", "appletv")):
+        device = "tv"
+    elif os_name == "iPadOS" or "tablet" in ua or "kindle" in ua or "silk/" in ua or (os_name == "Android" and "mobile" not in ua):
+        device = "tablet"
+    elif os_name in ("iOS", "Android") or "mobile" in ua:
+        device = "phone"
+    else:
+        device = "desktop"
+
+    if "fban" in ua or "fbav" in ua:
+        browser = "Facebook-app"
+    elif "instagram" in ua:
+        browser = "Instagram-app"
+    elif "edg/" in ua or "edga/" in ua or "edgios/" in ua:
+        browser = "Edge"
+    elif "samsungbrowser" in ua:
+        browser = "Samsung Internet"
+    elif "opr/" in ua or "opera" in ua:
+        browser = "Opera"
+    elif "firefox" in ua or "fxios" in ua:
+        browser = "Firefox"
+    elif "crios" in ua or "chrome" in ua or "chromium" in ua:
+        browser = "Chrome"
+    elif "safari" in ua:
+        browser = "Safari"
+    else:
+        browser = "other"
+    return {"device": device, "browser": browser, "os": os_name}
+
 
 class Stats:
     """Counters kept in data/stats.json, written a few seconds after a change."""
@@ -60,7 +120,7 @@ class Stats:
         self.salt = secrets.token_hex(16)
         self.seen: dict[str, set[str]] = {}
         self.timer: threading.Timer | None = None
-        self.data = {"visits": {}, "visitors": {}, "events": {}, "mode": {}, "difficulty": {}, "opponent": {}, "multiplayer": {}, "since": date.today().isoformat()}
+        self.data = {"visits": {}, "visitors": {}, "bots": {}, "agents": {}, "events": {}, "mode": {}, "difficulty": {}, "opponent": {}, "multiplayer": {}, "since": date.today().isoformat()}
         try:
             loaded = json.loads(path.read_text(encoding="utf-8"))
             if isinstance(loaded, dict):
@@ -75,12 +135,25 @@ class Stats:
     def visit(self, ip: str, agent: str) -> None:
         today = date.today().isoformat()
         token = hashlib.sha256(f"{self.salt}|{today}|{ip}|{agent}".encode()).hexdigest()[:20]
+        kind = classify_agent(agent)
         with self.lock:
             self._bump("visits", today)
             seen = self.seen.setdefault(today, set())
             if token not in seen:
                 seen.add(token)
-                self._bump("visitors", today)
+                if kind["device"] == "bot":
+                    self._bump("bots", today)
+                else:
+                    self._bump("visitors", today)
+                # Per day and per unique visitor: device, browser and operating system.
+                agents = self.data.setdefault("agents", {})
+                day = agents.setdefault(today, {})
+                for group, value in kind.items():
+                    bucket = day.setdefault(group, {})
+                    bucket[value] = int(bucket.get(value, 0)) + 1
+                cutoff = (date.today() - timedelta(days=AGENT_DAYS)).isoformat()
+                for old in [d for d in agents if d < cutoff]:
+                    del agents[old]
             for day in list(self.seen):
                 if day != today:
                     del self.seen[day]
@@ -506,14 +579,15 @@ LABELS = {
     "outdoor": "Veldhockey", "indoor": "Zaalhockey", "easy": "Makkelijk", "normal": "Normaal", "hard": "Moeilijk",
     "leeuwen": "Rode Leeuwen", "draken": "Groene Draken", "panters": "Zwarte Panters", "zeemeeuwen": "Oranje Zeemeeuwen",
     "versus": "Tegen elkaar", "coop": "Samen",
+    "phone": "Telefoon", "tablet": "Tablet", "desktop": "Computer", "tv": "Tv", "bot": "Bots", "other": "Anders",
 }
 
 
 def admin_html(message: str = "") -> str:
     msg = f'<p class="msg">{html.escape(message)}</p>' if message else ""
     return f"""<!doctype html><html lang="nl"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Veldhockey — admin</title><style>{STYLE}</style></head><body><div class="card" style="max-width:360px">
-<h1>Admin</h1><p class="muted">Statistieken van het veldhockeyspel</p>{msg}
+<title>Gantoise Hockey — admin</title><style>{STYLE}</style></head><body><div class="card" style="max-width:360px">
+<h1>Admin</h1><p class="muted">Statistieken van Gantoise Hockey</p>{msg}
 <form method="post" action="/admin"><input type="password" name="password" placeholder="Wachtwoord" autofocus> <button>Inloggen</button></form>
 </div></body></html>"""
 
@@ -529,14 +603,34 @@ def table(title: str, counts: dict) -> str:
     return f"<h2>{html.escape(title)}</h2><table>{rows}</table>"
 
 
+def agent_totals(agents: dict, days: list[str], group: str) -> dict:
+    """Sum one group (device, browser, os) over the given days, without bots."""
+    out: dict[str, int] = {}
+    for d in days:
+        for k, v in agents.get(d, {}).get(group, {}).items():
+            if k != "bot":
+                out[k] = out.get(k, 0) + int(v)
+    return out
+
+
+def device_split(counts: dict) -> str:
+    parts = [f"{counts[k]} {LABELS[k].lower()}" for k in ("phone", "tablet", "desktop", "tv") if counts.get(k)]
+    return ", ".join(parts) or "—"
+
+
 def stats_html(s: dict, online: int, rooms: int) -> str:
     visits = s.get("visits", {})
     visitors = s.get("visitors", {})
+    bots = s.get("bots", {})
+    agents = s.get("agents", {})
     today = date.today()
     days = [(today - timedelta(days=i)).isoformat() for i in range(13, -1, -1)]
+    month = [(today - timedelta(days=i)).isoformat() for i in range(30)]
     top = max([visits.get(d, 0) for d in days] + [1])
     day_rows = "".join(
-        f"<tr><td>{d[8:]}/{d[5:7]}</td><td style='width:55%'><div class='bar' style='width:{100 * visits.get(d, 0) / top:.0f}%'></div></td><td>{visits.get(d, 0)} bezoeken</td><td>{visitors.get(d, 0)} bezoekers</td></tr>"
+        f"<tr><td>{d[8:]}/{d[5:7]}</td><td style='width:35%'><div class='bar' style='width:{100 * visits.get(d, 0) / top:.0f}%'></div></td>"
+        f"<td>{visits.get(d, 0)} bezoeken</td><td>{visitors.get(d, 0)} bezoekers</td>"
+        f"<td class='muted'>{html.escape(device_split(agents.get(d, {}).get('device', {})))}</td><td class='muted'>{bots.get(d, 0) or ''}{' bots' if bots.get(d) else ''}</td></tr>"
         for d in days
     )
     ev = s.get("events", {})
@@ -548,10 +642,13 @@ def stats_html(s: dict, online: int, rooms: int) -> str:
     ]
     kpi_html = "".join(f"<div class='kpi'><b>{v}</b><span>{html.escape(k)}</span></div>" for k, v in kpis)
     return f"""<!doctype html><html lang="nl"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<meta http-equiv="refresh" content="30"><title>Veldhockey — statistieken</title><style>{STYLE}</style></head><body>
-<div class="card"><h1>Veldhockey — statistieken</h1><p class="muted">Sinds {html.escape(str(s.get('since', '')))} · ververst elke 30 s · bezoekers anoniem geteld (geen IP-adressen bewaard)</p>
+<meta http-equiv="refresh" content="30"><title>Gantoise Hockey — statistieken</title><style>{STYLE}</style></head><body>
+<div class="card"><h1>Gantoise Hockey — statistieken</h1><p class="muted">Sinds {html.escape(str(s.get('since', '')))} · ververst elke 30 s · bezoekers anoniem geteld (geen IP-adressen bewaard)</p>
 <div class="kpis">{kpi_html}</div></div>
-<div class="card"><h2>Bezoeken per dag (14 dagen)</h2><table>{day_rows}</table></div>
+<div class="card"><h2>Bezoeken per dag (14 dagen)</h2><table>{day_rows}</table>
+<p class="muted">Bezoekers = unieke bezoekers per dag. Bots en linkvoorbeelden (WhatsApp, ...) tellen niet mee als bezoeker.</p></div>
+<div class="card"><p class="muted">Unieke bezoekers, laatste 30 dagen. iPads tonen zich meestal als Mac (computer).</p>
+{table('Toestel', agent_totals(agents, month, 'device'))}{table('Browser', agent_totals(agents, month, 'browser'))}{table('Besturingssysteem', agent_totals(agents, month, 'os'))}</div>
 <div class="card">{table('Spelvorm', s.get('mode', {}))}{table('Moeilijkheid', s.get('difficulty', {}))}</div>
 <div class="card">{table('Tegenstander', s.get('opponent', {}))}{table('Multiplayer', s.get('multiplayer', {}))}{table('Gebeurtenissen', ev)}</div>
 </body></html>"""

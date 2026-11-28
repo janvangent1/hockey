@@ -40,6 +40,7 @@ export async function loadBodyTemplate(onProgress?: (fraction: number) => void):
     if (o.name === 'SuperHero_Male' && m) {
       if (m.map) skinDark = m.map
       normal = m.normalMap
+      addClothShape((o as THREE.Mesh).geometry)
     }
   })
   return { scene: body.scene, hair: [buzzed.scene, parted.scene, long.scene], skinLight, skinDark, normal }
@@ -61,6 +62,146 @@ export interface BodyLook {
   keeper: boolean
 }
 
+/** The same regions as `kitRegion` in the shader, for the CPU. */
+function kitRegionOf(x: number, y: number): number {
+  const ax = Math.abs(x)
+  if (y < 0.125) return 5
+  if (y < 0.47) return 4
+  if (y < 0.6) return 0
+  if (y < 1.03) return ax < 0.32 ? 3 : 0
+  if (ax < 0.36) {
+    if (ax >= 0.19 && y > 1.33 && y < 1.6) return 2
+    if (y < 1.545 || (ax >= 0.115 && y < 1.6)) return 1
+    if (y < 1.578) return 6
+  }
+  return 0
+}
+
+/**
+ * The base mesh is a bodybuilder: every muscle is modelled into the surface, so a shirt drawn on
+ * it looks painted on (six-pack and pecs showing through). Once, at load, a smoothed copy of the
+ * clothed parts is made (Taubin smoothing, which doesn't shrink the shape) and stored as extra
+ * attributes; the shader uses it for shirt, sleeves and shorts, so the kit hangs like fabric.
+ * Nothing extra is computed while playing.
+ */
+function addClothShape(geo: THREE.BufferGeometry): void {
+  const pos = geo.getAttribute('position') as THREE.BufferAttribute
+  const nor = geo.getAttribute('normal') as THREE.BufferAttribute
+  const index = geo.index
+  if (!index || !nor) return
+  const n = pos.count
+  // The mesh is split at texture seams: weld vertices at the same spot so smoothing sees one surface.
+  const keyToId = new Map<string, number>()
+  const weld = new Int32Array(n)
+  const wx: number[] = []
+  const wy: number[] = []
+  const wz: number[] = []
+  for (let i = 0; i < n; i++) {
+    const key = `${Math.round(pos.getX(i) * 1e4)},${Math.round(pos.getY(i) * 1e4)},${Math.round(pos.getZ(i) * 1e4)}`
+    let id = keyToId.get(key)
+    if (id === undefined) {
+      id = wx.length
+      keyToId.set(key, id)
+      wx.push(pos.getX(i))
+      wy.push(pos.getY(i))
+      wz.push(pos.getZ(i))
+    }
+    weld[i] = id
+  }
+  const m = wx.length
+  const nbrs: Set<number>[] = Array.from({ length: m }, () => new Set<number>())
+  for (let t = 0; t < index.count; t += 3) {
+    const a = weld[index.getX(t)]
+    const b = weld[index.getX(t + 1)]
+    const c = weld[index.getX(t + 2)]
+    nbrs[a].add(b).add(c)
+    nbrs[b].add(a).add(c)
+    nbrs[c].add(a).add(b)
+  }
+  const lists = nbrs.map((s) => [...s])
+  // How much each part is smoothed: the shirt fully, sleeves and shorts a bit less, skin not.
+  const weight = new Float32Array(m)
+  for (let k = 0; k < m; k++) {
+    const r = kitRegionOf(wx[k], wy[k])
+    weight[k] = r === 1 ? 1 : r === 2 ? 0.8 : r === 3 ? 0.65 : r === 6 ? 0.6 : 0
+  }
+  let px = Float32Array.from(wx)
+  let py = Float32Array.from(wy)
+  let pz = Float32Array.from(wz)
+  const step = (f: number) => {
+    const nx = new Float32Array(m)
+    const ny = new Float32Array(m)
+    const nz = new Float32Array(m)
+    for (let k = 0; k < m; k++) {
+      const l = lists[k]
+      const w = weight[k] * f
+      if (w === 0 || l.length === 0) {
+        nx[k] = px[k]
+        ny[k] = py[k]
+        nz[k] = pz[k]
+        continue
+      }
+      let ax = 0
+      let ay = 0
+      let az = 0
+      for (const j of l) {
+        ax += px[j]
+        ay += py[j]
+        az += pz[j]
+      }
+      nx[k] = px[k] + w * (ax / l.length - px[k])
+      ny[k] = py[k] + w * (ay / l.length - py[k])
+      nz[k] = pz[k] + w * (az / l.length - pz[k])
+    }
+    px = nx
+    py = ny
+    pz = nz
+  }
+  // A low pass band: everything muscle-sized is smoothed away, the overall shape stays.
+  for (let it = 0; it < 80; it++) {
+    step(0.62)
+    step(-0.63)
+  }
+  // Normals of the smoothed surface.
+  const sn = new Float32Array(m * 3)
+  const va = new THREE.Vector3()
+  const vb = new THREE.Vector3()
+  const vc = new THREE.Vector3()
+  for (let t = 0; t < index.count; t += 3) {
+    const a = weld[index.getX(t)]
+    const b = weld[index.getX(t + 1)]
+    const c = weld[index.getX(t + 2)]
+    va.set(px[b] - px[a], py[b] - py[a], pz[b] - pz[a])
+    vb.set(px[c] - px[a], py[c] - py[a], pz[c] - pz[a])
+    vc.crossVectors(va, vb)
+    for (const k of [a, b, c]) {
+      sn[k * 3] += vc.x
+      sn[k * 3 + 1] += vc.y
+      sn[k * 3 + 2] += vc.z
+    }
+  }
+  const outP = new Float32Array(n * 3)
+  const outN = new Float32Array(n * 3)
+  const orig = new THREE.Vector3()
+  const smooth = new THREE.Vector3()
+  for (let i = 0; i < n; i++) {
+    const k = weld[i]
+    outP[i * 3] = px[k]
+    outP[i * 3 + 1] = py[k]
+    outP[i * 3 + 2] = pz[k]
+    // Blend towards the smooth normal where there is cloth; skin keeps its own normal.
+    orig.fromBufferAttribute(nor, i)
+    smooth.set(sn[k * 3], sn[k * 3 + 1], sn[k * 3 + 2]).normalize()
+    if (orig.dot(smooth) < 0) smooth.negate()
+    orig.lerp(smooth, weight[k]).normalize()
+    outN[i * 3] = orig.x
+    outN[i * 3 + 1] = orig.y
+    outN[i * 3 + 2] = orig.z
+  }
+  geo.setAttribute('clothPos', new THREE.BufferAttribute(outP, 3))
+  geo.setAttribute('clothNormal', new THREE.BufferAttribute(outN, 3))
+}
+
 /* Kit regions measured on the rest pose (metres, model space, character faces +Z, T-pose). */
 const REGION_GLSL = /* glsl */ `
 float kitRegion(vec3 p) {
@@ -71,37 +212,10 @@ float kitRegion(vec3 p) {
   if (p.y < 1.03) return ax < 0.32 ? 3.0 : 0.0;   // shorts
   if (ax < 0.36) {
     if (ax >= 0.19 && p.y > 1.33 && p.y < 1.6) return 2.0;  // short sleeves
-    if (p.y < 1.5) return 1.0;              // shirt body
+    if (p.y < 1.545 || (ax >= 0.115 && p.y < 1.6)) return 1.0;  // shirt body, up to the neck
+    if (p.y < 1.578) return 6.0;            // polo collar standing round the neck
   }
   return 0.0;                               // skin
-}
-`
-
-/*
- * Slimming: the base mesh is a bodybuilder. In the rest pose, pull each part towards its own
- * centre line: torso narrower and flatter, arms (horizontal in the T-pose) and legs thinner.
- * Weights blend smoothly between parts so no seams open up.
- */
-const SLIM_GLSL = /* glsl */ `
-vec3 slimBody(vec3 p) {
-  float ax = abs(p.x);
-  float sx = sign(p.x);
-  // Arms and hands stick out sideways in the T-pose; the torso slimming must not touch them.
-  float armZone = smoothstep(0.17, 0.27, ax) * smoothstep(1.22, 1.32, p.y);
-  float armW = armZone * (1.0 - smoothstep(0.66, 0.72, ax));
-  float legW = 1.0 - smoothstep(0.84, 1.0, p.y);
-  float torsoW = smoothstep(0.84, 1.0, p.y) * (1.0 - smoothstep(1.5, 1.6, p.y)) * (1.0 - armZone);
-  vec3 q = p;
-  vec3 legC = vec3(sx * 0.114, p.y, -0.035);
-  q = mix(q, legC + (q - legC) * vec3(0.84, 1.0, 0.86), legW);
-  vec3 torC = vec3(0.0, p.y, 0.0);
-  q = mix(q, torC + (q - torC) * vec3(0.84, 1.0, 0.82), torsoW);
-  vec3 armC = vec3(p.x, 1.455, -0.068);
-  q = mix(q, armC + (q - armC) * vec3(1.0, 0.72, 0.72), armW);
-  // Lower the bulky neck/shoulder muscles a little.
-  float trapW = (1.0 - smoothstep(0.08, 0.24, ax)) * smoothstep(1.42, 1.5, p.y) * (1.0 - smoothstep(1.53, 1.6, p.y));
-  q.y -= trapW * 0.02;
-  return q;
 }
 `
 
@@ -137,16 +251,19 @@ function kitMaterial(t: BodyTemplate, look: BodyLook): THREE.MeshStandardMateria
   m.onBeforeCompile = (shader) => {
     Object.assign(shader.uniforms, uniforms)
     shader.vertexShader = shader.vertexShader
-      .replace('#include <common>', `#include <common>\nvarying vec3 vBind;\nuniform float uPads;\n${REGION_GLSL}\n${SLIM_GLSL}`)
+      .replace('#include <common>', `#include <common>\nvarying vec3 vBind;\nuniform float uPads;\nattribute vec3 clothPos;\nattribute vec3 clothNormal;\nvarying vec3 vCloth;\n${REGION_GLSL}`)
+      .replace('#include <beginnormal_vertex>', '#include <beginnormal_vertex>\nobjectNormal = clothNormal;')
       .replace(
         '#include <begin_vertex>',
         `#include <begin_vertex>
         vBind = position;
+        // The shirt pattern is laid out on the smoothed rest shape, so it doesn't wave over muscles.
+        vCloth = clothPos;
         {
           // Push cloth out along the rest-pose normal so the kit has a little volume.
           float r = kitRegion(position);
-          float inflate = r > 4.5 ? 0.022 : r > 3.5 ? 0.007 + uPads * 0.035 : r > 2.5 ? 0.034 : r > 1.5 ? 0.012 : r > 0.5 ? 0.013 + uPads * 0.02 : 0.0;
-          transformed = slimBody(position) + normal * inflate;
+          float inflate = r > 5.5 ? 0.016 : r > 4.5 ? 0.022 : r > 3.5 ? 0.007 + uPads * 0.035 : r > 2.5 ? 0.034 : r > 1.5 ? 0.016 : r > 0.5 ? 0.02 + uPads * 0.02 : 0.0;
+          transformed = clothPos + clothNormal * inflate;
         }`,
       )
     shader.fragmentShader = shader.fragmentShader
@@ -154,6 +271,8 @@ function kitMaterial(t: BodyTemplate, look: BodyLook): THREE.MeshStandardMateria
         '#include <common>',
         `#include <common>
         varying vec3 vBind;
+        // Rest-pose position on the smoothed body: stripes and number are laid out on it.
+        varying vec3 vCloth;
         uniform vec3 uShirt; uniform vec3 uStripe; uniform float uHasStripe; uniform vec3 uShorts;
         uniform vec3 uSocks; uniform vec3 uShoes; uniform vec3 uSkinTint;
         uniform sampler2D uNumber; uniform vec3 uNumberColor;
@@ -163,16 +282,27 @@ function kitMaterial(t: BodyTemplate, look: BodyLook): THREE.MeshStandardMateria
         '#include <map_fragment>',
         `#include <map_fragment>
         float kitR = kitRegion(vBind);
-        if (kitR < 0.5) {
+        if (kitR > 5.5) {
+          // Polo collar: in the shirt's light colour with a narrow edge in the other colour
+          // along the top.
+          vec3 cc = uHasStripe > 0.5 ? uStripe : uShirt;
+          vec3 edge = uHasStripe > 0.5 ? uShirt : uStripe;
+          diffuseColor.rgb = vBind.y > 1.571 ? edge : cc;
+        } else if (kitR < 0.5) {
           diffuseColor.rgb *= uSkinTint;
         } else {
           vec3 kc;
           if (kitR < 1.5) {
-            float st = step(0.5, fract(vBind.x * 9.0 + 0.25));
+            float st = step(0.5, fract(vCloth.x * 9.0 + 0.25));
             kc = mix(uShirt, uStripe, st * uHasStripe);
+            // Polo placket: a short plain strip down the front from the collar, with a thin
+            // edge line in the stripe colour.
+            if (vBind.z > 0.0 && vBind.y > 1.46 && abs(vBind.x) < 0.022) {
+              kc = abs(vBind.x) < 0.004 ? uShirt : uStripe;
+            }
             // Shirt number on the back.
-            if (vBind.z < -0.02) {
-              vec2 nuv = vec2(0.5 - vBind.x / 0.27, (vBind.y - 1.1) / 0.27);
+            if (vCloth.z < -0.02) {
+              vec2 nuv = vec2(0.5 - vCloth.x / 0.27, (vCloth.y - 1.1) / 0.27);
               if (nuv.x > 0.0 && nuv.x < 1.0 && nuv.y > 0.0 && nuv.y < 1.0) {
                 kc = mix(kc, uNumberColor, texture2D(uNumber, nuv).a);
               }
@@ -184,11 +314,24 @@ function kitMaterial(t: BodyTemplate, look: BodyLook): THREE.MeshStandardMateria
           diffuseColor.rgb = kc;
         }`,
       )
-      // Muscle detail from the normal map stays on skin but is mostly hidden under the kit.
-      // Muscle detail is softened on skin and nearly gone under the kit.
-      .replace('mapN.xy *= normalScale;', 'mapN.xy *= normalScale * (kitR > 0.5 ? 0.1 : 0.45);')
+      // No muscle relief under the kit (the shirt hangs loose); skin keeps the model's detail.
+      // (The chunk is expanded here: its text isn't in the shader yet when this runs.)
+      .replace(
+        '#include <normal_fragment_maps>',
+        THREE.ShaderChunk.normal_fragment_maps.replace('mapN.xy *= normalScale;', 'mapN.xy *= normalScale * (kitR > 0.5 ? 0.0 : 1.0);'),
+      )
+      // Rim light: a thin bright edge along the silhouette, as with sunlight from behind on TV.
+      // It makes players stand out from the turf for a handful of instructions per pixel.
+      .replace(
+        '#include <emissivemap_fragment>',
+        `#include <emissivemap_fragment>
+        {
+          float facing = 1.0 - saturate(dot(normal, normalize(vViewPosition)));
+          totalEmissiveRadiance += vec3(0.62, 0.72, 0.85) * (facing * facing * facing) * 0.4;
+        }`,
+      )
   }
-  m.customProgramCacheKey = () => 'kit-body-v3'
+  m.customProgramCacheKey = () => 'kit-body-v13'
   return m
 }
 
@@ -205,6 +348,15 @@ export interface BodyPose {
   feet: [THREE.Vector3, THREE.Vector3]
   /** Toe angle per foot in radians (positive = toes up). */
   footPitch?: [number, number]
+  /**
+   * Stick shaft direction (player-local, from the top end to the blade). With it, a hand whose
+   * `grip` is above 0.5 closes round the shaft at its target point instead of reaching for it.
+   */
+  shaft?: THREE.Vector3
+  /** Per hand [left, right]: 1 = fist round the stick, 0 = open and flat. Default 1. */
+  grip?: [number, number]
+  /** Per hand: which way an open palm faces (player-local). Default: towards the body. */
+  palms?: [THREE.Vector3 | null, THREE.Vector3 | null]
 }
 
 const _a = new THREE.Vector3()
@@ -227,6 +379,50 @@ const _tot = new THREE.Quaternion()
 const _step = new THREE.Quaternion()
 const _q2 = new THREE.Quaternion()
 const _obj = new THREE.Quaternion()
+const _hx = new THREE.Vector3()
+const _hy = new THREE.Vector3()
+const _hz = new THREE.Vector3()
+const _hp = new THREE.Vector3()
+const _fa = new THREE.Vector3()
+const _hm = new THREE.Matrix4()
+const _hq = new THREE.Quaternion()
+const _hq2 = new THREE.Quaternion()
+const _wrist = new THREE.Vector3()
+const _X = new THREE.Vector3(1, 0, 0)
+const _Z = new THREE.Vector3(0, 0, 1)
+
+/**
+ * Turn `bone` about the world axis `axis` (unit, through the bone's own joint) by `angle`.
+ * Used to roll the forearm: the wrist sits on that axis, so it stays where the IK put it.
+ */
+function roll(bone: THREE.Object3D, axis: THREE.Vector3, angle: number): void {
+  rotWorld(bone, _hq2.setFromAxisAngle(axis, angle))
+}
+
+/** Signed angle (radians) about `axis` that turns `from` onto `to`, both projected off the axis. */
+function angleAbout(from: THREE.Vector3, to: THREE.Vector3, axis: THREE.Vector3): number {
+  const a = _t1.copy(from).addScaledVector(axis, -from.dot(axis))
+  const b = _t2.copy(to).addScaledVector(axis, -to.dot(axis))
+  if (a.lengthSq() < 1e-8 || b.lengthSq() < 1e-8) return 0
+  return Math.atan2(_t3.crossVectors(a, b).dot(axis), a.dot(b))
+}
+const _t1 = new THREE.Vector3()
+const _t2 = new THREE.Vector3()
+const _t3 = new THREE.Vector3()
+
+/** Most the shoulder (clavicle) swings towards a far hand target (radians). */
+const MAX_SHOULDER_REACH = 0.3
+/** Most the forearm turns about its own axis (radians); beyond this the wrist would look broken. */
+const MAX_FOREARM_ROLL = 1.7
+/** Shaft centre seen from the wrist joint when the fist is closed: along the hand, and off the palm. */
+const FIST_ALONG = 0.068
+const FIST_OFF_PALM = 0.024
+
+/** Finger joint bends (radians) for a fist round the stick, and for a relaxed open hand. */
+const CURL_GRIP = [1.15, 1.35, 0.9]
+const CURL_OPEN = [0.06, 0.1, 0.06]
+/** Thumb joints [base, middle, tip]: how far each swings in to wrap the shaft (radians). */
+const THUMB_WRAP = [0.75, 0.75, 0.6]
 
 /** Recompute one object's world matrix from its (already fresh) parent. */
 function upd(o: THREE.Object3D): void {
@@ -274,7 +470,7 @@ function ik(a: THREE.Vector3, target: THREE.Vector3, l1: number, l2: number, pol
   end.copy(a).addScaledVector(dir, dist)
 }
 
-const DRIVEN = ['pelvis', 'spine_01', 'spine_02', 'spine_03', 'neck_01', 'Head', 'upperarm_l', 'lowerarm_l', 'hand_l', 'upperarm_r', 'lowerarm_r', 'hand_r', 'thigh_l', 'calf_l', 'foot_l', 'thigh_r', 'calf_r', 'foot_r']
+const DRIVEN = ['pelvis', 'spine_01', 'spine_02', 'spine_03', 'neck_01', 'Head', 'clavicle_l', 'clavicle_r', 'upperarm_l', 'lowerarm_l', 'hand_l', 'upperarm_r', 'lowerarm_r', 'hand_r', 'thigh_l', 'calf_l', 'foot_l', 'thigh_r', 'calf_r', 'foot_r']
 const FINGERS = ['index', 'middle', 'ring', 'pinky']
 
 export class ModelBody {
@@ -293,11 +489,25 @@ export class ModelBody {
   private readonly mid = new THREE.Vector3()
   private readonly end = new THREE.Vector3()
   private readonly tmp = new THREE.Vector3()
+  private readonly shaftDir = new THREE.Vector3()
+  private readonly handDir = new THREE.Vector3()
+  private readonly wantQ = new THREE.Quaternion()
+  private readonly gripAt = new THREE.Vector3()
+  private readonly topGrip = new THREE.Vector3()
+  /** Where the top (left) hand ended up on the shaft this pose, if it holds the stick. */
+  private readonly topTarget = new THREE.Vector3()
+  private topHeld = false
   /** Eyes and eyebrows: only worth drawing when the camera is close. */
   private readonly detail: THREE.Object3D[] = []
   private detailOn = true
   /** Model object down to the pelvis's parent: refreshed once per pose. */
   private readonly chain: THREE.Object3D[] = []
+  /** Finger and thumb joints per hand [left, right], and the curl they were last set to. */
+  private readonly hands: {
+    fingers: { bone: THREE.Bone; rest: THREE.Quaternion; joint: number }[]
+    thumbs: { bone: THREE.Bone; rest: THREE.Quaternion }[]
+    curl: number
+  }[] = []
   /** Shoulder joints [left, right] in the player's frame, from the last pose. */
   readonly shoulders: [THREE.Vector3, THREE.Vector3] = [new THREE.Vector3(0.1, 1.3, -0.2), new THREE.Vector3(0.1, 1.3, 0.2)]
   /** Shoulder-to-wrist length plus the half fist that wraps the stick. */
@@ -342,17 +552,21 @@ export class ModelBody {
     this.footRest = [bone('foot_l').getWorldQuaternion(new THREE.Quaternion()), bone('foot_r').getWorldQuaternion(new THREE.Quaternion())]
     for (const n of DRIVEN) this.rest.set(n, bone(n).quaternion.clone())
 
-    // Hands closed round the stick: curl each finger joint.
+    // Finger and thumb joints with their rest rotations, for curling the hands per pose.
     for (const side of ['l', 'r']) {
+      const fingers: { bone: THREE.Bone; rest: THREE.Quaternion; joint: number }[] = []
       for (const f of FINGERS) {
-        for (const j of ['01', '02', '03']) {
-          const b = this.bones.get(`${f}_${j}_${side}`)
-          // Natural grip: knuckle ~70°, middle joint ~80°, tip ~45° (local X bends towards the palm).
-          if (b) b.quaternion.multiply(_q.setFromAxisAngle(new THREE.Vector3(1, 0, 0), j === '01' ? 1.2 : j === '02' ? 1.4 : 0.8))
+        for (let j = 0; j < 3; j++) {
+          const b = this.bones.get(`${f}_0${j + 1}_${side}`)
+          if (b) fingers.push({ bone: b, rest: b.quaternion.clone(), joint: j })
         }
       }
-      const thumb = this.bones.get(`thumb_02_${side}`)
-      if (thumb) thumb.quaternion.multiply(_q.setFromAxisAngle(new THREE.Vector3(1, 0, 0), 0.35))
+      const thumbs: { bone: THREE.Bone; rest: THREE.Quaternion }[] = []
+      for (let j = 1; j <= 3; j++) {
+        const b = this.bones.get(`thumb_0${j}_${side}`)
+        if (b) thumbs.push({ bone: b, rest: b.quaternion.clone() })
+      }
+      this.hands.push({ fingers, thumbs, curl: -1 })
     }
 
     // Hair (authored in model space) follows the head bone.
@@ -434,17 +648,56 @@ export class ModelBody {
     for (let i = 0; i < 2; i++) {
       const s = i === 0 ? 'l' : 'r'
       const side = i === 0 ? -1 : 1
-      upd(b(`clavicle_${s}`))
+      const clavicle = b(`clavicle_${s}`)
+      upd(clavicle)
       const upper = b(`upperarm_${s}`)
       upd(upper)
+      const lower = b(`lowerarm_${s}`)
+      const hand = b(`hand_${s}`)
+      // A long reach brings the shoulder forward a little (the shoulder blade slides round).
+      wpos(upper, _t1)
+      wpos(clavicle, _t2)
+      const goal = toWorld(_t3.copy(p.hands[i]))
+      const short = _t1.distanceTo(goal) - this.armReach
+      if (short > 0) {
+        const from = _t1.sub(_t2)
+        const to = goal.sub(_t2)
+        const len = from.length()
+        const axis = _hz.crossVectors(from, to)
+        if (axis.lengthSq() > 1e-8 && len > 1e-3) {
+          rotWorld(clavicle, _hq2.setFromAxisAngle(axis.normalize(), Math.min(MAX_SHOULDER_REACH, short / len)))
+          upd(upper)
+        }
+      }
       const sh = toLocal(wpos(upper, this.shoulders[i]))
-      // Aim the wrist a fist's width short of the grip point so the fist closes on the stick.
-      const target = this.tmp.copy(p.hands[i])
+      const grip = p.grip?.[i] ?? 1
+      const holds = p.shaft !== undefined && grip > 0.5
+      if (i === 0) this.topHeld = holds
+      this.setCurl(i, holds ? 1 : Math.min(grip, 0.5))
+      const reach = (wrist: THREE.Vector3) => {
+        ik(sh, wrist, this.upperArm, this.foreArm, _pole.set(-0.35, -0.5, side * 0.9), this.mid, this.end)
+        // Copies: mid and end stay in the player's frame for the hand code.
+        aimFresh(upper, lower, toWorld(_t3.copy(this.mid)))
+        aimFresh(lower, hand, toWorld(_t3.copy(this.end)))
+      }
+      if (holds) {
+        this.holdStick(i, p.hands[i], p.shaft as THREE.Vector3, sh, reach, lower, hand)
+        continue
+      }
+      // Open hand: the wrist stops a hand's length short of the target point.
+      const target = _wrist.copy(p.hands[i])
       const back = _v.copy(sh).sub(target)
       target.addScaledVector(back.normalize(), Math.min(0.07, sh.distanceTo(target)))
-      ik(sh, target, this.upperArm, this.foreArm, _pole.set(-0.35, -0.5, side * 0.9), this.mid, this.end)
-      aimFresh(upper, b(`lowerarm_${s}`), toWorld(this.mid))
-      aimFresh(b(`lowerarm_${s}`), b(`hand_${s}`), toWorld(this.end))
+      reach(target)
+      // Roll the forearm so the palm faces the asked way (default: towards the body).
+      const palm = p.palms?.[i]
+      _hp.copy(palm ?? _Z.set(0, 0, -side)).applyQuaternion(_rq)
+      this.forearmAxis(lower, hand)
+      wq(hand, _hq)
+      const now = _hx.set(side < 0 ? 1 : -1, 0, 0).applyQuaternion(_hq)
+      const turn = angleAbout(now, _hp, _fa)
+      roll(lower, _fa, Math.max(-MAX_FOREARM_ROLL, Math.min(MAX_FOREARM_ROLL, turn)))
+      upd(hand)
     }
 
     // Legs: knees bend forwards; the ankle sits above and a little behind the shoe centre.
@@ -469,6 +722,119 @@ export class ModelBody {
     }
   }
 
+  /**
+   * Close hand `i` round the stick at `g` (player-local). The shaft runs across the palm through
+   * the curled fingers with the thumb pointing down the shaft towards the blade, as a hockey stick
+   * is held. The forearm rolls (within what a forearm can do) and the wrist bends for the rest.
+   */
+  private holdStick(
+    i: number,
+    g: THREE.Vector3,
+    shaft: THREE.Vector3,
+    sh: THREE.Vector3,
+    reach: (wrist: THREE.Vector3) => void,
+    lower: THREE.Bone,
+    hand: THREE.Bone,
+  ): void {
+    const left = i === 0
+    const s = this.shaftDir.copy(shaft).normalize()
+    // The model's arms are shorter than the stick poses assume: slide the hand along the shaft
+    // towards the shoulder until the wrist is within reach. Never above the given point for the
+    // top hand; the bottom hand stays a fist's width below the top hand. Each try places the
+    // wrist as the fist will (beside the shaft, not on it).
+    const tMin = left ? 0 : this.topHeld ? this.topGrip.copy(this.topTarget).sub(g).dot(s) + 0.095 : -Infinity
+    const toNearest = -_t1.copy(g).sub(sh).dot(s)
+    const step = toNearest < 0 ? -0.02 : 0.02
+    const arm = this.upperArm + this.foreArm - 0.003
+    let t = Math.max(0, tMin)
+    for (let k = 0; k < 40; k++) {
+      const at = this.gripAt.copy(g).addScaledVector(s, t)
+      const dir = this.handDir.copy(at).sub(sh)
+      dir.addScaledVector(s, -dir.dot(s))
+      if (dir.lengthSq() < 1e-6) break
+      dir.normalize()
+      const palm = this.palmFor(left, s, _hp)
+      const wrist = _t2.copy(at).addScaledVector(dir, -FIST_ALONG).addScaledVector(palm, -FIST_OFF_PALM)
+      if (wrist.distanceTo(sh) <= arm) break
+      const next = t + step
+      if (next < tMin || (step > 0 ? next > toNearest : next < toNearest)) break
+      t = next
+    }
+    g = this.gripAt.copy(g).addScaledVector(s, t)
+    if (left) this.topTarget.copy(g)
+    // First guess at the hand's direction: from the shoulder to the grip, square to the shaft.
+    const along = this.handDir.copy(g).sub(sh)
+    along.addScaledVector(s, -along.dot(s))
+    if (along.lengthSq() < 1e-6) along.set(1, 0, 0)
+    along.normalize()
+    reach(_wrist.copy(g).addScaledVector(along, -FIST_ALONG))
+    // Then follow the forearm as it ended up, place the wrist so the shaft sits in the fist, and
+    // settle the arm there.
+    this.squareTo(s)
+    const palm = this.palmFor(left, s, _hp)
+    reach(_wrist.copy(g).addScaledVector(this.handDir, -FIST_ALONG).addScaledVector(palm, -FIST_OFF_PALM))
+    // The fingers point from where the wrist really ended up to the shaft, so the fist lands on it.
+    const toShaft = _t2.copy(g).addScaledVector(palm, -FIST_OFF_PALM).sub(this.end)
+    toShaft.addScaledVector(s, -toShaft.dot(s))
+    if (toShaft.lengthSq() > 1e-6) this.handDir.copy(toShaft.normalize())
+    this.palmFor(left, s, palm)
+    this.forearmAxis(lower, hand)
+    // The hand's wanted orientation: bone Y along the fingers, Z (thumb side) down the shaft.
+    _hz.copy(s)
+    _hy.copy(this.handDir)
+    _hx.crossVectors(_hy, _hz)
+    _hm.makeBasis(_hx, _hy, _hz)
+    const want = this.wantQ.setFromRotationMatrix(_hm).premultiply(_rq)
+    // Roll the forearm towards it first (a wrist can't twist), then bend the wrist for the rest.
+    wq(hand, _hq)
+    const nowPalm = _hx.set(left ? 1 : -1, 0, 0).applyQuaternion(_hq)
+    const wantPalm = _hp.copy(palm).applyQuaternion(_rq)
+    const turn = angleAbout(nowPalm, wantPalm, _fa)
+    roll(lower, _fa, Math.max(-MAX_FOREARM_ROLL, Math.min(MAX_FOREARM_ROLL, turn)))
+    upd(hand)
+    wq(hand, _hq)
+    rotWorld(hand, _hq2.copy(want).multiply(_hq.invert()))
+  }
+
+  /** Hand direction from the arm as posed now: the forearm's direction, square to the shaft. */
+  private squareTo(s: THREE.Vector3): void {
+    const f = _hy.copy(this.end).sub(this.mid)
+    f.addScaledVector(s, -f.dot(s))
+    if (f.lengthSq() > 1e-6) this.handDir.copy(f.normalize())
+  }
+
+  /** Palm normal (player-local) for a hand on the shaft `s` with the thumb towards the blade. */
+  private palmFor(left: boolean, s: THREE.Vector3, out: THREE.Vector3): THREE.Vector3 {
+    // Hand bone axes: Y along the fingers, Z down the shaft; left palm = +X = Y x Z, right = -X.
+    out.crossVectors(this.handDir, s)
+    return left ? out.normalize() : out.negate().normalize()
+  }
+
+  /** World direction of the forearm (elbow to wrist) into `_fa`. */
+  private forearmAxis(lower: THREE.Bone, hand: THREE.Bone): void {
+    wpos(lower, _t2)
+    wpos(hand, _fa)
+    _fa.sub(_t2).normalize()
+  }
+
+  /** Curl hand `i`'s fingers: 1 = fist round the stick, 0 = open. Skipped when unchanged. */
+  private setCurl(i: number, a: number): void {
+    const h = this.hands[i]
+    if (Math.abs(h.curl - a) < 0.02) return
+    h.curl = a
+    for (const f of h.fingers) {
+      const angle = CURL_OPEN[f.joint] + (CURL_GRIP[f.joint] - CURL_OPEN[f.joint]) * a
+      // Local X bends a finger joint towards the palm.
+      f.bone.quaternion.copy(f.rest).multiply(_q.setFromAxisAngle(_X.set(1, 0, 0), angle))
+    }
+    // Thumb: swings in under the palm and wraps the shaft from the other side.
+    h.thumbs.forEach((t, j) => {
+      t.bone.quaternion.copy(t.rest)
+      if (a <= 0) return
+      // The thumb's local Z lines up with the fingers' bend axis: same sense as their curl.
+      t.bone.quaternion.multiply(_q.setFromAxisAngle(_Z.set(0, 0, 1), THUMB_WRAP[j] * a))
+    })
+  }
 }
 
 /** A trainer: coloured upper, white sole, laces. `side` is +1 for the left foot (+x). */

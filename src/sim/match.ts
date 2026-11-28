@@ -626,8 +626,11 @@ export class Match {
   }
   private resultLap: number | null = null
 
+  /** Name of team 0: Gantoise, or the first player's team when two people play against each other. */
+  homeName = HOME_NAME
+
   teamName(team: TeamId): string {
-    return team === 0 ? HOME_NAME : this.opponent.name
+    return team === 0 ? this.homeName : this.opponent.name
   }
 
   /** Switch opponent: their players take the new team's names. */
@@ -1280,7 +1283,7 @@ export class Match {
     if (!best) return
     const speed = hypot(this.ball.vx, this.ball.vz)
     // On easier levels opponents often fail to stop a fast ball going past them.
-    const level = settingsFor(best.team, this.difficulty)
+    const level = this.isHuman(best.index) ? FULL_STRENGTH : settingsFor(best.team, this.difficulty)
     const stopChance = best.role === 'GK' ? level.keeperSaveChance : level.interceptChance
     if (speed > 12 && stopChance < 1 && Math.random() > stopChance) {
       best.retrap = 0.3

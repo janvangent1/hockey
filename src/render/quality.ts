@@ -6,6 +6,8 @@
  * smooth windows in a row switch one level back on. So the game keeps adapting both ways: when the
  * device gets busy it steps down, when it has room again it steps back up.
  *
+ *  -1  ultra, only on computers (not tablets or phones) with room to spare: sharper picture
+ *      (more pixels than the screen's own scale) and shadows at twice the resolution
  *   0  everything
  *   1  no real-time shadows (the soft blob shadows under players and ball stay)
  *   2  a little lower resolution (80%)
@@ -13,8 +15,16 @@
  *   4  simpler lighting on the stadium; resolution 65%
  *   5  drawing at 30 frames per second (the game itself keeps its speed); resolution 50%
  *
- * To avoid switching back and forth, a level that just proved too slow is only retried after a
- * wait, and that wait doubles each time the level fails again (15 s, 30 s, 1 min, ... up to 4 min).
+ * Each window ignores its slowest 5% of frames, so a few hitches (a goal celebration, switching
+ * tabs) don't count as the device being slow.
+ *
+ * Smooth is measured against what the screen can show: the game learns the shortest steady frame
+ * time (the screen's refresh, or a cap the browser sets, e.g. 44 per second), and a device that
+ * keeps up with that rhythm counts as smooth even when it is slower than 60 per second.
+ *
+ * A better level that turned out too slow is tried again after a while (20 s, then 1 min). If it
+ * is fine then, it stays; after two failures it is not tried again during this visit, so the game
+ * doesn't keep stuttering on a level the device can't hold.
  *
  * Every step down is checked. The screen shows frames in fixed steps (60, 30, 20 per second), so
  * one step down does not always help visibly; then the next level is tried, and the next. If even
@@ -25,6 +35,8 @@
  * The current level is remembered on the device, so the next visit starts where it ended.
  */
 export const MAX_QUALITY_LEVEL = 5
+/** The extra level above "everything" for strong graphics cards. */
+export const ULTRA_LEVEL = -1
 
 const STORAGE_KEY = 'fieldhockey.quality'
 const CEILING_KEY = 'fieldhockey.qualityCeiling'
@@ -37,10 +49,18 @@ const FAST_MS = 17.6
 const FAST_MS_HALF_RATE = 34.5
 /** Smooth windows in a row before trying one level better (about 6 seconds). */
 const FAST_WINDOWS = 3
+/** Frames of each window left out as hitches (the slowest 5%). */
+const HITCHES = Math.round(WINDOW_FRAMES * 0.05)
+/** Frame times at or above this can't be told apart from a slow device: no screen limit is assumed. */
+const MAX_SCREEN_MS = 23.5
 /** A step down must make frames at least this much faster (12%) to count as helping. */
 const MUST_IMPROVE = 0.88
-const FIRST_RETRY_MS = 15_000
-const MAX_RETRY_MS = 240_000
+const FIRST_RETRY_MS = 20_000
+const RETRY_GROWTH = 3
+/** A level that turned out too slow this often is not tried again during this visit. */
+const MAX_FAILS = 2
+/** A better level tried below the screen's full rate is kept unless frames get this much slower (10%). */
+const TRIAL_SLOWER = 1.1
 
 export interface QualityHooks {
   /** Apply a level (0 = full quality). */
@@ -52,7 +72,6 @@ export interface QualityHooks {
 export class AutoQuality {
   level = 0
   private frames = 0
-  private total = 0
   private settleUntil = 0
   private fastWindows = 0
   private lastDraw = 0
@@ -62,16 +81,46 @@ export class AutoQuality {
   private readonly blockedUntil = new Map<number, number>()
   /** Per level: how long the next wait will be if it fails again. */
   private readonly retryWait = new Map<number, number>()
+  /** Per level: how often it turned out too slow during this visit. */
+  private readonly fails = new Map<number, number>()
+  /** Frame times of the current window, and a scratch copy for sorting. */
+  private readonly times = new Float32Array(WINDOW_FRAMES)
+  private readonly sorted = new Float32Array(WINDOW_FRAMES)
+  /** Shortest steady frame time seen (the screen's rhythm), from the fastest tenth of each window. */
+  private screenMs = Infinity
+  /** Frame time steadily reached at the 30-per-second level (every 2nd or 3rd refresh). */
+  private halfRateMs = Infinity
+  /** Level fixed through the address (?kwaliteit=...): no automatic changes. */
+  readonly locked: boolean
+  /** Why the level last changed, for the diagnostics line. */
+  reason = 'start'
+
+  /** The screen's refresh rate as measured (0 = not known yet). */
+  get screenHz(): number {
+    return Number.isFinite(this.screenMs) ? 1000 / this.screenMs : 0
+  }
+  /** Trying one level better from `from`, where frames took `avg` ms (not at the screen's full rate). */
+  private trial: { from: number; avg: number } | null = null
   /** Stepping down from level `from`, where frames took `avg` ms: has a lower level helped yet? */
   private probe: { from: number; avg: number } | null = null
   /** Frame time the device can't get below whatever we draw (0 = none seen). */
   private ceiling = Number(localStorage.getItem(CEILING_KEY)) || 0
 
-  constructor(private readonly hooks: QualityHooks) {
+  /** Best level this device may use: ultra on computers, "everything" on tablets and phones. */
+  private readonly best: number
+
+  /**
+   * `allowUltra`: computers only. Ultra is only reached when the game already runs at the screen's
+   * full rate; it stays when it keeps that up.
+   */
+  constructor(private readonly hooks: QualityHooks, allowUltra: boolean) {
+    this.best = allowUltra ? ULTRA_LEVEL : 0
+    // ?kwaliteit=0 (to 5) fixes the level for testing: no automatic changes then.
     const forced = new URLSearchParams(location.search).get('kwaliteit')
+    this.locked = forced !== null && forced !== ''
     const saved = forced ?? localStorage.getItem(STORAGE_KEY)
-    const n = Number(saved)
-    this.level = Number.isFinite(n) ? Math.max(0, Math.min(MAX_QUALITY_LEVEL, Math.round(n))) : 0
+    const n = saved === 'ultra' ? ULTRA_LEVEL : Number(saved)
+    this.level = Number.isFinite(n) ? Math.max(this.best, Math.min(MAX_QUALITY_LEVEL, Math.round(n))) : 0
     this.worstShown = this.level
     this.settleUntil = performance.now() + 6000
   }
@@ -95,14 +144,36 @@ export class AutoQuality {
 
   /** Call once per drawn frame while a match is being played. */
   sample(now: number, frameMs: number): void {
-    if (now < this.settleUntil) return
-    this.frames++
-    this.total += Math.min(frameMs, 100)
+    if (this.locked || now < this.settleUntil) return
+    this.times[this.frames++] = Math.min(frameMs, 100)
     if (this.frames < WINDOW_FRAMES) return
-    const avg = this.total / this.frames
     this.frames = 0
-    this.total = 0
+    // Average without the slowest frames (hitches), and the fastest tenth (the screen's rhythm).
+    this.sorted.set(this.times)
+    this.sorted.sort()
+    let sum = 0
+    for (let k = 0; k < WINDOW_FRAMES - HITCHES; k++) sum += this.sorted[k]
+    const avg = sum / (WINDOW_FRAMES - HITCHES)
     const halfRate = this.level === MAX_QUALITY_LEVEL
+    const steady = this.sorted[Math.floor(WINDOW_FRAMES / 10)]
+    if (!halfRate) this.screenMs = Math.min(this.screenMs, steady)
+    else this.halfRateMs = Math.min(this.halfRateMs, steady)
+    if (this.trial) {
+      // Just went one level better: keep it unless frames clearly got slower.
+      const { from, avg: before } = this.trial
+      this.trial = null
+      // (Too slow on its own counts below, like at any level.)
+      if (avg > before * TRIAL_SLOWER) {
+        this.failed(this.level, now)
+        this.set(from, now)
+        this.reason = `hogere stand niet vlot genoeg (${before.toFixed(0)} -> ${avg.toFixed(0)} ms)`
+        console.info(`Quality back to level ${from}: level ${from - 1} was slower (${before.toFixed(0)} -> ${avg.toFixed(0)} ms)`)
+        return
+      }
+      localStorage.setItem(STORAGE_KEY, String(this.level))
+      this.reason = `hogere stand even vlot (${before.toFixed(0)} -> ${avg.toFixed(0)} ms)`
+      console.info(`Quality kept at level ${this.level}: as smooth as level ${from}`)
+    }
     if (this.probe) {
       const { from, avg: before } = this.probe
       if (avg > before * MUST_IMPROVE) {
@@ -116,8 +187,10 @@ export class AutoQuality {
         this.setCeiling(Math.max(this.ceiling, Math.min(avg, before)))
         this.blockedUntil.delete(from)
         this.retryWait.delete(from)
+        this.fails.delete(from)
         this.fastWindows = 0
         this.set(from, now)
+        this.reason = `grens van het toestel (~${(1000 / this.ceiling).toFixed(0)} fps)`
         console.info(`Quality back to level ${from}: lowering did not help (${before.toFixed(0)} -> ${avg.toFixed(0)} ms), the device limits frames to about ${this.ceiling.toFixed(0)} ms`)
         return
       }
@@ -130,28 +203,46 @@ export class AutoQuality {
     }
     // The device got faster than its old limit (e.g. plugged in again): forget the limit.
     if (!halfRate && this.ceiling > 0 && avg < this.ceiling * 0.8) this.setCeiling(0)
-    const slowMs = Math.max(halfRate ? SLOW_MS_HALF_RATE : SLOW_MS, this.ceiling * 1.25)
-    const fastMs = Math.max(halfRate ? FAST_MS_HALF_RATE : FAST_MS, this.ceiling * 1.06)
+    // A screen (or browser) that shows fewer than 60 frames a second: keeping up with it is smooth.
+    // At the 30-per-second level the same holds for its own rhythm (e.g. 24 per second on a 48 Hz
+    // screen), as long as that is at least 20 frames a second.
+    const screen = halfRate ? (this.halfRateMs <= 50 ? this.halfRateMs : 0) : this.screenMs < MAX_SCREEN_MS ? this.screenMs : 0
+    const slowMs = Math.max(halfRate ? SLOW_MS_HALF_RATE : SLOW_MS, screen * 1.25, this.ceiling * 1.25)
+    const fastMs = Math.max(halfRate ? FAST_MS_HALF_RATE : FAST_MS, screen * 1.08, this.ceiling * 1.06)
     if (avg > slowMs) {
       this.fastWindows = 0
       if (this.level >= MAX_QUALITY_LEVEL) return
-      // This level is too heavy right now: block it for a while, longer each time it fails.
-      const wait = this.retryWait.get(this.level) ?? FIRST_RETRY_MS
-      this.blockedUntil.set(this.level, now + wait)
-      this.retryWait.set(this.level, Math.min(MAX_RETRY_MS, wait * 2))
+      this.failed(this.level, now)
       this.probe = { from: this.level, avg }
       this.set(this.level + 1, now, false)
+      this.reason = `te traag (${avg.toFixed(0)} ms per beeld)`
       console.info(`Quality lowered automatically to level ${this.level} (average ${avg.toFixed(0)} ms per frame)`)
       return
     }
+    // Not too slow: after a few such windows, try one level better, and keep it when it runs about
+    // as fast (checked on the next window). Below the screen's full rate the drawing may not be
+    // what holds it back (another program, the browser), so better levels are tried there too.
     const fast = avg < fastMs
-    this.fastWindows = fast ? this.fastWindows + 1 : 0
-    if (this.fastWindows < FAST_WINDOWS || this.level === 0) return
+    this.fastWindows++
+    if (this.fastWindows < FAST_WINDOWS || this.level <= this.best) return
     const better = this.level - 1
+    // Ultra costs extra drawing for a nicer picture: only when frames come at the screen's full rate.
+    if (better === ULTRA_LEVEL && !fast) return
     if (now < (this.blockedUntil.get(better) ?? 0)) return
+    if ((this.fails.get(better) ?? 0) >= MAX_FAILS) return
     this.fastWindows = 0
-    this.set(better, now)
-    console.info(`Quality raised to level ${this.level}`)
+    this.trial = { from: this.level, avg }
+    this.set(better, now, false)
+    this.reason = fast ? `vlot (${avg.toFixed(0)} ms per beeld)` : `hogere stand proberen (${avg.toFixed(0)} ms per beeld)`
+    console.info(`Quality ${fast ? 'raised' : 'trying'} level ${this.level}`)
+  }
+
+  /** Level `level` turned out too slow: retry it later (20 s, then 1 min), not after two failures. */
+  private failed(level: number, now: number): void {
+    const wait = this.retryWait.get(level) ?? FIRST_RETRY_MS
+    this.blockedUntil.set(level, now + wait)
+    this.retryWait.set(level, wait * RETRY_GROWTH)
+    this.fails.set(level, (this.fails.get(level) ?? 0) + 1)
   }
 
   /** `remember`: false while still trying levels, so leaving mid-try doesn't start the next visit low. */
@@ -160,7 +251,6 @@ export class AutoQuality {
     // Switching can cause a hitch (e.g. rebuilding the stadium): don't measure that.
     this.settleUntil = now + 3000
     this.frames = 0
-    this.total = 0
     if (remember) localStorage.setItem(STORAGE_KEY, String(level))
     this.hooks.apply(level)
   }

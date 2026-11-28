@@ -82,6 +82,9 @@ export class Net {
 
 /** Report what is played, for the admin statistics (ignored when there is no server). */
 export function reportEvent(payload: Record<string, string>): void {
+  // The dev server has no statistics server behind it: sending would only fill its log with
+  // proxy errors (and test games don't belong in the statistics anyway).
+  if (import.meta.env.DEV) return
   try {
     void fetch('/api/event', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload), keepalive: true }).catch(() => {})
   } catch {

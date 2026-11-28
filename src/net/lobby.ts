@@ -197,7 +197,7 @@ export class Lobby {
     const versus = room.mode === 'versus'
     const host = room.host?.name ?? '?'
     const guest = room.guest?.name
-    const team = (isHost: boolean) => (versus ? (isHost ? 'Gantoise' : `Team ${guest ?? ''}`) : 'Gantoise')
+    const team = (isHost: boolean) => (versus ? `Team ${isHost ? host : guest ?? ''}` : 'Gantoise')
     this.q('[data-lroominfo]').innerHTML = `
       <div class="lsummary">${esc(roomSummary(room))}</div>
       <div class="lplayer"><b>${esc(host)}</b> (maker) speelt met <i>${esc(team(true))}</i></div>
