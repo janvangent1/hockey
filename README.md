@@ -4,7 +4,7 @@ Een 3D-hockeyspel voor in de browser, gemaakt voor de U10-B4 van Hockey club Gan
 
 Online te spelen op **https://hockey.jbouquet.be**.
 
-![Wedstrijd in het Gantoise-stadion](screenshots/16-spel-gantoise.png)
+![Wedstrijd in het Gantoise-stadion](screenshots/02-middenuitslag.png)
 
 ## Wat zit erin
 
@@ -27,7 +27,7 @@ Online te spelen op **https://hockey.jbouquet.be**.
 
 | Zaalhockey | Training | Multiplayer-lobby |
 |---|---|---|
-| ![Zaal](screenshots/26-zaal-spel.png) | ![Training](screenshots/31-training.png) | ![Lobby](screenshots/35-mp-lobby.png) |
+| ![Zaal](screenshots/17-zaal.png) | ![Training](screenshots/16-training.png) | ![Lobby](screenshots/18-lobby.png) |
 
 ## Besturing
 
