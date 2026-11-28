@@ -1,6 +1,6 @@
-# Gantoise Hockey — U10
+# Gantoise Hockey — U10-B4
 
-Een 3D-hockeyspel voor in de browser, gemaakt voor een jonge speler van Hockey club Gantoise (U10). Je speelt altijd met Gantoise, 8 tegen 8 op het veld of 6 tegen 6 in de zaal, met de Belgische U10-regels.
+Een 3D-hockeyspel voor in de browser, gemaakt voor de U10-B4 van Hockey club Gantoise. Je speelt altijd met Gantoise, 8 tegen 8 op het veld of 6 tegen 6 in de zaal, met de Belgische U10-regels.
 
 Online te spelen op **https://hockey.jbouquet.be**.
 
