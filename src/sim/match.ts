@@ -1447,11 +1447,15 @@ export class Match {
     this.ball.x = stick.x + dx * 0.35
     this.ball.z = stick.z + dz * 0.35
     this.ball.y = 0.16
-    const base = shot ? 11 + power * 21 : PASS_MIN_SPEED + power * (PASS_MAX_SPEED - PASS_MIN_SPEED)
+    // Indoor (U10) hitting is not allowed, only pushing: a shot leaves the stick no faster than the
+    // hardest push and stays on the floor unless it is lifted on purpose (allowed at goal).
+    const push = shot && MODE.indoor
+    const hitSpeed = 11 + power * 21
+    const base = shot ? (push ? Math.min(hitSpeed, PASS_MAX_SPEED) : hitSpeed) : PASS_MIN_SPEED + power * (PASS_MAX_SPEED - PASS_MIN_SPEED)
     const speed = base * (1 - (shot ? 0.25 : 0.3) * lift)
     this.ball.vx = dx * speed
     this.ball.vz = dz * speed
-    this.ball.vy = (shot ? power * 0.85 : 0.15) + lift * (shot ? 6.5 : 8.5)
+    this.ball.vy = (shot && !push ? power * 0.85 : 0.15) + lift * (shot ? 6.5 : 8.5)
     p.retrap = 0.3
     p.facing = Math.atan2(dz, dx)
     this.emit({ kind: shot ? 'shot' : 'pass', player: p.index, power, lift })
@@ -1487,7 +1491,7 @@ export class Match {
     this.lastTouchBy[p.team] = p.index
     void hit
     this.deliberateOut = false
-    // Free hit in the opponents' half (U10): the restriction ends once another player touches the ball.
+    // Free hit near the circle (U10): the restriction ends once another player touches the ball.
     if (this.restrict) {
       if (this.restrict.by < 0) this.restrict.by = p.index
       else if (p.index !== this.restrict.by) this.restrict = null

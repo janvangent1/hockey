@@ -486,7 +486,8 @@ export class Hud {
     this.power.classList.toggle('pass', !shot)
     this.power.classList.toggle('air', match.charging)
     this.powerKind.textContent = match.charging ? 'LUCHT' : 'GROND'
-    this.powerLabel.textContent = shot ? 'SCHOT' : 'PASS'
+    // Indoor there is no hitting: a full charge is a hard push.
+    this.powerLabel.textContent = shot ? (MODE.indoor ? 'HARDE PUSH' : 'SCHOT') : 'PASS'
     this.fill.style.width = `${Math.round(value * 100)}%`
     this.drawMap(match)
   }

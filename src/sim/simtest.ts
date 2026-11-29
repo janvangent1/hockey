@@ -1,5 +1,5 @@
 import { readStandardPad, applyDeadzone } from '../input/controls'
-import { Match, SUB_INTERVAL } from './match'
+import { Match, PASS_MAX_SPEED, SUB_INTERVAL } from './match'
 import { DIFFICULTIES } from './difficulty'
 import { inCircle, MODE, PITCH, setGameMode } from './pitch'
 import { centerRestart, evaluateBallOut, freeHit, penaltyCorner, restartForFoul } from './rules'
@@ -628,6 +628,20 @@ function runChecks(): string[] {
   }
   check('indoor: the board is not a touch (still 3 m to go after the rebound)', vbBounced && vbRestrictedAfterBounce, failures)
   check('indoor: off the board into the circle after 3 m is allowed', vbInCircle && !vbEarly, failures)
+  // Indoor: no hitting, only pushing. A full shot is no faster than the hardest push, and flat.
+  const shotSpeed = (lift: number) => {
+    const m = new Match()
+    m.debugForcePlay()
+    const p = m.playerByRole(0, 'CM')
+    m.strike(p, 1, 0, 1, true, lift)
+    return { speed: Math.hypot(m.ball.vx, m.ball.vz), vy: m.ball.vy }
+  }
+  const indoorShot = shotSpeed(0)
+  check('indoor: a full shot is a hard push at most', indoorShot.speed <= PASS_MAX_SPEED + 0.01 && indoorShot.vy < 0.2, failures, indoorShot.speed.toFixed(1))
+  check('indoor: a lifted push at goal still rises', shotSpeed(0.75).vy > 4, failures)
+  setGameMode('outdoor')
+  check('outdoor: a full shot is still a hit', shotSpeed(0).speed > PASS_MAX_SPEED + 5, failures)
+  setGameMode('indoor')
   setGameMode('outdoor')
 
   // Opponents tire and are substituted as well.

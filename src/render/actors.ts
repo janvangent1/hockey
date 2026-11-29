@@ -612,6 +612,8 @@ class Rig {
   start(kind: Action['kind'], power: number, side: number, lift = 0): void {
     const now = copyPose(this.pose)
     let keys: Action['keys']
+    // Indoor there is no hitting, only pushing: shots are drawn as a push, the stick stays low.
+    if (kind === 'shot' && MODE.indoor) kind = 'pass'
     switch (kind) {
       case 'shot': {
         const follow = mix(IMPACT, FOLLOW, 0.45 + 0.55 * power, pose({}))
@@ -629,7 +631,8 @@ class Rig {
         break
       }
       case 'pass': {
-        const hard = power > 0.45
+        // Indoor every pass is a push that ends low, without the follow-through of a hit.
+        const hard = power > 0.45 && !MODE.indoor
         const out = hard ? mix(PUSH_OUT, FOLLOW, (power - 0.45) * 1.2, pose({})) : copyPose(PUSH_OUT)
         // Scoop / aerial: blade opens and the stick lifts the ball up and away.
         if (lift > 0.05) {
@@ -703,7 +706,8 @@ class Rig {
     if (isMe && (match.charging || match.passCharging)) {
       // Backswing grows with the charge, whichever button is held.
       const power = match.charging ? match.shotPower : match.passPower
-      mix(ADDRESS, BACK_TOP, 0.1 + 0.9 * power, out)
+      // Indoor a push has no real backswing: the stick only draws back a little.
+      mix(ADDRESS, BACK_TOP, 0.1 + (MODE.indoor ? 0.2 : 0.9) * power, out)
       // Dialling in lift opens the blade and drops the hips to get under the ball.
       out.roll -= match.lift * 0.9
       out.crouch += match.lift * 0.08
@@ -711,7 +715,7 @@ class Rig {
       return out
     }
     const windup = match.windupOf(p.index)
-    if (windup !== null) return mix(ADDRESS, BACK_TOP, 0.3 + 0.7 * smooth(windup), out)
+    if (windup !== null) return mix(ADDRESS, BACK_TOP, MODE.indoor ? 0.1 + 0.2 * smooth(windup) : 0.3 + 0.7 * smooth(windup), out)
     if (p.hasBall) {
       // Indian dribble: the blade sweeps across the ball and flips between forehand and reverse.
       const s = Math.sin(this.dribble)

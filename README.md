@@ -70,6 +70,7 @@ Het spel volgt de U10-regels van de KBHB/ARBH (seizoen 2025-26). Bronnen:
 | Vrije slag | tegenstanders op 5 m; op de helft van de tegenstander iedereen op 5 m | tegenstanders op 3 m |
 | Vrije slag dicht bij de cirkel | binnen de aanvallende 23 m-zone: bal eerst 5 m rollen of door een ander geraakt voor hij de cirkel in mag | op de hele aanvallende helft: bal eerst 3 m rollen of door een ander geraakt; via de boarding de cirkel in mag, de weg langs de boarding telt mee voor de 3 m |
 | Hoge bal | alleen toegestaan als schot op doel; boven de knie bij een speler = gevaarlijk spel | idem |
+| Slaan | toegestaan (vol opladen = schot) | verboden, alleen pushen: vol opladen geeft een harde push, de stick blijft laag |
 | Strafcorner | keeper + 3 verdedigers in de goal, de rest in de andere cirkel; iedereen buiten de cirkel en 5 m van de aangever; de bal wordt buiten de cirkel aangenomen, geen goal voor de bal de cirkel uit was | keeper + 3 verdedigers, de rest aan de overkant |
 | Bal bewust over eigen achterlijn | strafcorner | idem |
 | Opzettelijke fout in de cirkel (die een goal verhindert) | strafbal | strafcorner (geen strafbal in U10-zaal) |
