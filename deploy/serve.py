@@ -32,8 +32,9 @@ from urllib.parse import parse_qs
 HERE = Path(__file__).resolve().parent
 SITE = HERE / "site"
 DATA = HERE / "data"
-# Password for /admin. Override it on the server with the HOCKEY_ADMIN_PASSWORD environment variable.
-ADMIN_PASSWORD = os.environ.get("HOCKEY_ADMIN_PASSWORD", "100")
+# Password for /admin, from the HOCKEY_ADMIN_PASSWORD environment variable. There is no default:
+# without it, /admin is switched off.
+ADMIN_PASSWORD = os.environ.get("HOCKEY_ADMIN_PASSWORD", "")
 WS_GUID = "258EAFA5-E914-47DA-95CA-C5AB0DC85B11"
 MAX_CLIENTS = 200
 MAX_FRAME = 256 * 1024
@@ -455,7 +456,12 @@ class Handler(SimpleHTTPRequestHandler):
                 return True
         return False
 
+    def admin_off(self) -> None:
+        self.reply(503, admin_html("Beheer staat uit: er is geen wachtwoord ingesteld (HOCKEY_ADMIN_PASSWORD).", form=False).encode(), "text/html; charset=utf-8")
+
     def admin_login(self, body: bytes) -> None:
+        if not ADMIN_PASSWORD:
+            return self.admin_off()
         ip = hashlib.sha256(self.client_ip().encode()).hexdigest()[:16]
         now = time.time()
         attempts = [t for t in FAILED.get(ip, []) if now - t < 600]
@@ -473,6 +479,8 @@ class Handler(SimpleHTTPRequestHandler):
         self.reply(303, b"", "text/plain", {"Location": "/admin", "Set-Cookie": f"hockey_admin={token}; HttpOnly; SameSite=Strict; Path=/admin; Max-Age=43200{secure}"})
 
     def admin_page(self) -> None:
+        if not ADMIN_PASSWORD:
+            return self.admin_off()
         if not self.session_ok():
             return self.reply(200, admin_html().encode(), "text/html; charset=utf-8")
         online, rooms = HUB.online()
@@ -583,12 +591,13 @@ LABELS = {
 }
 
 
-def admin_html(message: str = "") -> str:
+def admin_html(message: str = "", form: bool = True) -> str:
     msg = f'<p class="msg">{html.escape(message)}</p>' if message else ""
+    login = '<form method="post" action="/admin"><input type="password" name="password" placeholder="Wachtwoord" autofocus> <button>Inloggen</button></form>' if form else ""
     return f"""<!doctype html><html lang="nl"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Gantoise Hockey — admin</title><style>{STYLE}</style></head><body><div class="card" style="max-width:360px">
 <h1>Admin</h1><p class="muted">Statistieken van Gantoise Hockey</p>{msg}
-<form method="post" action="/admin"><input type="password" name="password" placeholder="Wachtwoord" autofocus> <button>Inloggen</button></form>
+{login}
 </div></body></html>"""
 
 
@@ -672,6 +681,8 @@ def main():
     server = ThreadingHTTPServer((args.host, args.port), Handler)
     server.daemon_threads = True
     print(f"Field hockey on http://{args.host}:{args.port}/ (WebSocket /ws, admin /admin)", flush=True)
+    if not ADMIN_PASSWORD:
+        print("HOCKEY_ADMIN_PASSWORD is not set: /admin is switched off.", flush=True)
     server.serve_forever()
 
 

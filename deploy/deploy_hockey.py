@@ -201,6 +201,21 @@ def build_site(log):
         raise RuntimeError("The build finished without dist/index.html.")
 
 
+# Holds HOCKEY_ADMIN_PASSWORD on the Pi. Only root can read it; systemd passes it to serve.py.
+ADMIN_ENV_FILE = "/etc/hockey.env"
+
+
+def validate_admin_password(password):
+    """An empty password keeps whatever is set on the Pi. A new one must be safe to put in a systemd env file."""
+    if not password:
+        return ""
+    if len(password) < 8:
+        raise ValueError("The admin password needs at least 8 characters.")
+    if re.search(r"[\s\"'\\$`]", password):
+        raise ValueError("The admin password cannot contain spaces, quotes, backslashes, $ or `.")
+    return password
+
+
 def service_unit(user, remote_dir, port, python_bin):
     return f"""[Unit]
 Description=Field hockey game
@@ -214,6 +229,7 @@ ExecStart={python_bin} {remote_dir}/serve.py --host 127.0.0.1 --port {port}
 Restart=always
 RestartSec=3
 Environment=PYTHONUNBUFFERED=1
+EnvironmentFile=-{ADMIN_ENV_FILE}
 MemoryMax=64M
 
 [Install]
@@ -428,7 +444,7 @@ def neighbour_regressions(before, after):
     return problems
 
 
-def install_service(ssh, remote_dir, port, log):
+def install_service(ssh, remote_dir, port, admin_password, log):
     code, out, err = ssh.run("command -v python3")
     python_bin = out.strip().splitlines()[0].strip() if out.strip() else ""
     if code != 0 or not python_bin.startswith("/"):
@@ -458,6 +474,17 @@ def install_service(ssh, remote_dir, port, log):
     finally:
         sftp.close()
 
+    # The script reaches bash over stdin, so the password is never on a command line.
+    if admin_password:
+        admin_env = f"""(umask 077; printf '%s\\n' {shlex.quote("HOCKEY_ADMIN_PASSWORD=" + admin_password)} > {ADMIN_ENV_FILE}.new)
+chown root:root {ADMIN_ENV_FILE}.new
+mv -f {ADMIN_ENV_FILE}.new {ADMIN_ENV_FILE}
+echo "ADMIN_PASSWORD_SET"
+"""
+    else:
+        admin_env = f"""if [ -s {ADMIN_ENV_FILE} ]; then echo "ADMIN_PASSWORD_KEPT"; else echo "ADMIN_PASSWORD_MISSING"; fi
+"""
+
     script = f"""
 set -eu
 PORT={port}
@@ -469,7 +496,7 @@ if ss -ltnH "sport = :$PORT" | grep -q .; then
     exit 3
   fi
 fi
-install -m 644 /tmp/hockey.service /etc/systemd/system/{SERVICE_NAME}.service
+{admin_env}install -m 644 /tmp/hockey.service /etc/systemd/system/{SERVICE_NAME}.service
 rm -f /tmp/hockey.service
 systemctl daemon-reload
 systemctl enable {SERVICE_NAME}
@@ -495,6 +522,8 @@ echo "SERVICE_OK"
     code, out, err = ssh.sudo_bash(script, timeout=90)
     if out.strip():
         log(out.rstrip())
+    if "ADMIN_PASSWORD_MISSING" in out:
+        log("No admin password is set on the Pi, so /admin is switched off. Fill in 'Admin password' and deploy again to turn it on.")
     if code != 0:
         detail = (err or out).strip()
         if "PORT_BUSY" in out:
@@ -586,11 +615,16 @@ class DeployApp:
         self.domain.insert(0, cfg.get("domain", DEFAULT_DOMAIN))
         self.domain.grid(row=2, column=1, sticky=tk.EW, padx=(8, 0), pady=2)
 
+        ttk.Label(app_frame, text="Admin password").grid(row=3, column=0, sticky=tk.W, pady=2)
+        self.admin_password = ttk.Entry(app_frame, show="*")
+        self.admin_password.insert(0, cfg.get("admin_password", ""))
+        self.admin_password.grid(row=3, column=1, sticky=tk.EW, padx=(8, 0), pady=2)
+
         ttk.Label(
             app_frame,
-            text="The site is built on this PC, then copied to that folder. The service listens on 127.0.0.1 only. Regenboog stays on 3000, TrackWise on 8000, Misio on 8765, automation on 8800, and change control on 8810.",
+            text="The site is built on this PC, then copied to that folder. The service listens on 127.0.0.1 only. Regenboog stays on 3000, TrackWise on 8000, Misio on 8765, automation on 8800, and change control on 8810. The admin password is for /admin (at least 8 characters); left empty, the one already on the Pi is kept.",
             wraplength=680,
-        ).grid(row=3, column=0, columnspan=2, sticky=tk.W, pady=(6, 0))
+        ).grid(row=4, column=0, columnspan=2, sticky=tk.W, pady=(6, 0))
 
         buttons = ttk.Frame(root)
         buttons.grid(row=2, column=0, sticky=tk.EW, pady=10)
@@ -611,7 +645,7 @@ class DeployApp:
 
         self._log_queue = queue.Queue()
         self.win.after(100, self._drain_log)
-        for widget in (self.host, self.ssh_port, self.username, self.password, self.key_path, self.remote_dir, self.app_port, self.domain):
+        for widget in (self.host, self.ssh_port, self.username, self.password, self.key_path, self.remote_dir, self.app_port, self.domain, self.admin_password):
             widget.bind("<KeyRelease>", lambda _event: self._schedule_save())
 
     def log(self, message):
@@ -651,6 +685,7 @@ class DeployApp:
                 "remote_dir": self.remote_dir.get().strip(),
                 "app_port": self.app_port.get().strip() or str(DEFAULT_PORT),
                 "domain": self.domain.get().strip() or DEFAULT_DOMAIN,
+                "admin_password": self.admin_password.get(),
             }
         )
 
@@ -670,7 +705,9 @@ class DeployApp:
             raise ValueError("Enter the SSH password or choose a private key.")
         remote_dir = validate_remote_dir(self.remote_dir.get(), username)
         domain = self.domain.get().strip() or DEFAULT_DOMAIN
+        admin_password = validate_admin_password(self.admin_password.get())
         return {
+            "admin_password": admin_password,
             "host": host,
             "ssh_port": ssh_port,
             "username": username,
@@ -740,7 +777,7 @@ class DeployApp:
                 self.log(format_snapshot(*before))
                 self.log(f"Uploading the built site to {settings['remote_dir']}...")
                 upload_site(ssh, settings["remote_dir"], self.log)
-                install_service(ssh, settings["remote_dir"], settings["app_port"], self.log)
+                install_service(ssh, settings["remote_dir"], settings["app_port"], settings["admin_password"], self.log)
                 after = snapshot(ssh)
                 self.log("Other sites after deploy:")
                 self.log(format_snapshot(*after))
@@ -780,7 +817,7 @@ class DeployApp:
                 before = snapshot(ssh)
                 self.log("Other sites before restart:")
                 self.log(format_snapshot(*before))
-                install_service(ssh, settings["remote_dir"], settings["app_port"], self.log)
+                install_service(ssh, settings["remote_dir"], settings["app_port"], settings["admin_password"], self.log)
                 after = snapshot(ssh)
                 self.log("Other sites after restart:")
                 self.log(format_snapshot(*after))

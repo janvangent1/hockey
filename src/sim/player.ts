@@ -148,4 +148,15 @@ export function clampGoalkeeper(p: Player, team0AttacksPositive: boolean): void 
   const maxX = Math.max(goalX - 0.3, inner)
   p.x = clamp(p.x, minX, maxX)
   p.z = clamp(p.z, -PITCH.halfW + 0.45, PITCH.halfW - 0.45)
+  // The circle is every point within circleR of the goal mouth; the keeper's area is that shape
+  // `reach` wide, so it follows the arc out to the sides as well, not just straight ahead.
+  const mouthZ = clamp(p.z, -PITCH.post, PITCH.post)
+  const dx = p.x - goalX
+  const dz = p.z - mouthZ
+  const d = hypot(dx, dz)
+  if (d > reach) {
+    p.x = goalX + (dx / d) * reach
+    p.z = mouthZ + (dz / d) * reach
+    p.x = clamp(p.x, minX, maxX)
+  }
 }

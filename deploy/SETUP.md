@@ -17,6 +17,7 @@ The deployer writes two things:
 
 - the built site in `/home/pi/hockey/site`
 - `serve.py` and the systemd unit `/etc/systemd/system/hockey.service`
+- the admin password in `/etc/hockey.env` (readable by root only), when one is filled in
 
 It leaves nginx, cloudflared, regenboog, trackwise, misio, automation, and change control as it found them. The Pi does not need Node.js. Each build gives the JavaScript and CSS a new file name, and `index.html` is sent with `Cache-Control: no-cache`, so a new upload is what the browser and Cloudflare fetch.
 
@@ -27,8 +28,8 @@ It leaves nginx, cloudflared, regenboog, trackwise, misio, automation, and chang
 - **`/ws`** is a WebSocket for the online lobby: names, rooms of two, chat, and passing messages between the two players of a room. The player who made the room runs the match in their browser and sends the state about 20 times a second. That is a few tens of kB/s per match through the Pi. Cloudflare tunnels pass WebSockets through without extra settings.
 - **Voice** goes directly between the two browsers (WebRTC). The Pi only passes the set-up messages. Connections go through Google's public STUN server. There is no TURN server, so on some strict networks (some company or school Wi-Fi) voice may not connect, while the match and chat still work.
 - **`/api/event`** counts what is played: matches, training, multiplayer, goals, field or hall, difficulty, opponent.
-- **Visits** to `/` are counted per day. Unique visitors are counted with a salted hash that changes every day. No IP addresses are stored.
-- **`/admin`** shows these statistics. The password is `100`. After 5 wrong tries in 10 minutes, that address is blocked for a while. A login stays valid for 12 hours.
+- **Visits** to `/` are counted per day. Unique visitors are counted with a salted hash that changes every day. For each unique visitor, the rough device type, browser and operating system are counted from the User-Agent and kept for 90 days. Bots are counted separately. No IP addresses are stored.
+- **`/admin`** shows these statistics. Its password comes from the `HOCKEY_ADMIN_PASSWORD` environment variable. There is no default: without it, `/admin` is switched off. After 5 wrong tries in 10 minutes, that address is blocked for a while. A login stays valid for 12 hours.
 
 The statistics are in `/home/pi/hockey/data/stats.json`. The deployer replaces only `site/` and `serve.py`, so the statistics survive an update.
 
@@ -36,6 +37,7 @@ To try multiplayer on this PC while developing, run the local server next to the
 
 ```powershell
 npx vite build
+$env:HOCKEY_ADMIN_PASSWORD = "choose-a-password"   # only needed to open /admin
 python deploy/serve.py --port 8766 --site dist --data deploy/data-local
 ```
 
@@ -65,11 +67,11 @@ py -3 -m venv .venv
 .venv/Scripts/python deploy/deploy_hockey.py
 ```
 
-The window opens with the same Pi as Misio (`192.168.1.11`, user `pi`). Enter the SSH password, or choose a key. **Deploy and start** builds the site, uploads it, and installs the service.
+The window opens with the same Pi as Misio (`192.168.1.11`, user `pi`). Enter the SSH password, or choose a key. Fill in **Admin password** (at least 8 characters, no spaces, quotes, `\`, `$` or `` ` ``) to turn on `/admin`. **Deploy and start** builds the site, uploads it, and installs the service.
 
-Later updates are the same button. It rebuilds, uploads again, and restarts only `hockey`.
+Later updates are the same button. It rebuilds, uploads again, and restarts only `hockey`. If **Admin password** is empty, the password already on the Pi is kept; if there is none, the log says that `/admin` is off.
 
-The window remembers the last settings in `deploy/deploy_config.json`, including the SSH password. That file is gitignored.
+The window remembers the last settings in `deploy/deploy_config.json`, including the SSH and admin passwords. That file is gitignored.
 
 ## What gets uploaded
 

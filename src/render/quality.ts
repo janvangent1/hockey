@@ -23,8 +23,8 @@
  * keeps up with that rhythm counts as smooth even when it is slower than 60 per second.
  *
  * A better level that turned out too slow is tried again after a while (20 s, then 1 min). If it
- * is fine then, it stays; after two failures it is not tried again during this visit, so the game
- * doesn't keep stuttering on a level the device can't hold.
+ * is fine then, it stays; when both retries fail it is not tried again during this visit, so the
+ * game doesn't keep stuttering on a level the device can't hold. Ultra gets two tries in all.
  *
  * Every step down is checked. The screen shows frames in fixed steps (60, 30, 20 per second), so
  * one step down does not always help visibly; then the next level is tried, and the next. If even
@@ -57,8 +57,13 @@ const MAX_SCREEN_MS = 23.5
 const MUST_IMPROVE = 0.88
 const FIRST_RETRY_MS = 20_000
 const RETRY_GROWTH = 3
-/** A level that turned out too slow this often is not tried again during this visit. */
-const MAX_FAILS = 2
+/**
+ * A level that turned out too slow this often is not tried again during this visit: the first time
+ * it was too slow, then the retries after 20 s and after 1 min.
+ */
+const MAX_FAILS = 3
+/** Ultra is not needed to play: after two tries that were too slow it is left alone. */
+const MAX_ULTRA_FAILS = 2
 /** A better level tried below the screen's full rate is kept unless frames get this much slower (10%). */
 const TRIAL_SLOWER = 1.1
 
@@ -229,7 +234,7 @@ export class AutoQuality {
     // Ultra costs extra drawing for a nicer picture: only when frames come at the screen's full rate.
     if (better === ULTRA_LEVEL && !fast) return
     if (now < (this.blockedUntil.get(better) ?? 0)) return
-    if ((this.fails.get(better) ?? 0) >= MAX_FAILS) return
+    if ((this.fails.get(better) ?? 0) >= (better === ULTRA_LEVEL ? MAX_ULTRA_FAILS : MAX_FAILS)) return
     this.fastWindows = 0
     this.trial = { from: this.level, avg }
     this.set(better, now, false)
@@ -237,7 +242,7 @@ export class AutoQuality {
     console.info(`Quality ${fast ? 'raised' : 'trying'} level ${this.level}`)
   }
 
-  /** Level `level` turned out too slow: retry it later (20 s, then 1 min), not after two failures. */
+  /** Level `level` turned out too slow: retry it after 20 s, then after 1 min, then not again. */
   private failed(level: number, now: number): void {
     const wait = this.retryWait.get(level) ?? FIRST_RETRY_MS
     this.blockedUntil.set(level, now + wait)

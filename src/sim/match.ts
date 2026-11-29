@@ -58,6 +58,8 @@ interface Restrict {
   traveled: number
   attackPositive: boolean
   team: TeamId
+  /** The player who took the free hit (-1 until someone plays it). A touch by anyone else lifts the restriction. */
+  by: number
 }
 
 /** Things that happened this step, for animation and effects. The renderer drains the list. */
@@ -296,8 +298,8 @@ export class Match {
     if (this.phase === 'break') return this.message
     if (this.phase === 'set') return this.message
     if (this.restrict) {
-      const left = Math.max(0, 5 - this.restrict.traveled)
-      return `De bal moet eerst 5 m rollen vóór hij de cirkel in mag (nog ${left.toFixed(1)} m)`
+      const left = Math.max(0, PITCH.freeDist - this.restrict.traveled)
+      return `De bal moet eerst ${PITCH.freeDist} m rollen vóór hij de cirkel in mag (nog ${left.toFixed(1)} m)`
     }
     return ''
   }
@@ -1485,6 +1487,11 @@ export class Match {
     this.lastTouchBy[p.team] = p.index
     void hit
     this.deliberateOut = false
+    // Free hit in the opponents' half (U10): the restriction ends once another player touches the ball.
+    if (this.restrict) {
+      if (this.restrict.by < 0) this.restrict.by = p.index
+      else if (p.index !== this.restrict.by) this.restrict = null
+    }
     // After a corner injection a goal only counts once the ball has been outside the circle.
     if (attacksPositive(p.team, this.team0AttacksPositive)) {
       this.eligiblePos = this.cornerExit !== 1 && inCircle(this.ball.x, this.ball.z, true)
@@ -1529,6 +1536,7 @@ export class Match {
           traveled: 0,
           attackPositive: attacksPositive(restart.team, this.team0AttacksPositive),
           team: restart.team,
+          by: -1,
         }
       : null
     this.taker = this.pickTaker(restart)

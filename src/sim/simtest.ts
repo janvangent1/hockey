@@ -3,6 +3,7 @@ import { Match, SUB_INTERVAL } from './match'
 import { DIFFICULTIES } from './difficulty'
 import { inCircle, MODE, PITCH, setGameMode } from './pitch'
 import { centerRestart, evaluateBallOut, freeHit, penaltyCorner, restartForFoul } from './rules'
+import { clampGoalkeeper } from './player'
 import { BASIS_EAST, emptyActions, type InputActions } from './types'
 
 function check(name: string, ok: boolean, failures: string[], detail = ''): void {
@@ -84,12 +85,39 @@ function runChecks(): string[] {
   const early = new Match()
   early.debugForcePlay()
   const hit = freeHit(0, 30, 0, true)
-  check('free hit in the opponents half is restricted (U10)', hit.restrictCircle && freeHit(0, 3, 0, true).restrictCircle && !freeHit(0, -3, 0, true).restrictCircle, failures)
+  // Outdoor: only a free hit within the attacking 23 m zone must roll 5 m before the circle.
+  const zone23 = PITCH.halfL - PITCH.area23
+  check('free hit in the attacking 23 m zone is restricted', hit.restrictCircle && freeHit(0, zone23 + 1, 0, true).restrictCircle, failures)
+  check('free hit outside the 23 m zone is not restricted', !freeHit(0, zone23 - 1, 0, true).restrictCircle && !freeHit(0, 3, 0, true).restrictCircle && !freeHit(0, -30, 0, true).restrictCircle, failures)
   early.applyRestart(hit)
   early.strike(early.players[early.controlled], 1, 0, 1, true)
   step(early, 40)
   check('early circle entry does not score', early.score[0] === 0, failures)
   check('early circle entry turns the hit over', early.hudStatus() === 'TE VROEG IN DE CIRKEL' || early.phase === 'set', failures)
+
+  // "Bal eerst 5 m rollen of door een ander geraakt": a short pass to a team-mate lifts the restriction.
+  const restricted = (m: Match) => m.hudStatus().startsWith('De bal moet eerst')
+  const mateHit = new Match()
+  mateHit.debugForcePlay()
+  for (const q of mateHit.players) if (q.team === 1 && q.role !== 'GK') q.z = -25
+  mateHit.applyRestart(freeHit(0, zone23 + 1.5, 0, true))
+  const mhTaker = mateHit.players[mateHit.controlled]
+  const mhMate = mateHit.players.find((q) => q.team === 0 && q !== mhTaker && q.role !== 'GK')!
+  mhMate.x = mateHit.ball.x + 4.5
+  mhMate.z = mateHit.ball.z
+  mhMate.facing = Math.PI
+  mhTaker.facing = 0
+  mateHit.strike(mhTaker, 1, 0, 0.25, false)
+  mateHit.step(1 / 60, emptyActions(), BASIS_EAST)
+  const mhBefore = restricted(mateHit)
+  let mhReceived = false
+  for (let i = 0; i < 90 && !mhReceived; i++) {
+    mhMate.x = mateHit.ball.x + 0.6
+    step(mateHit, 1)
+    mhReceived = mateHit.ball.carrier === mhMate.index
+  }
+  check('free hit: restricted until someone else touches it', mhBefore, failures)
+  check('free hit: a team-mate touching it lifts the restriction', mhReceived && !restricted(mateHit), failures, `received=${mhReceived}`)
 
   // Back-line: defenders last → long corner on the 23 m line for the attackers; attackers last → 15 m hit.
   const byDefender = evaluateBallOut({ prevX: 45, prevY: 0.2, prevZ: 10, x: 46.2, y: 0.2, z: 10 }, 1, false, false, false, true)
@@ -476,6 +504,25 @@ function runChecks(): string[] {
   const fh2Near = fh2.players.filter((q) => q.index !== fh2.controlled && Math.hypot(q.x - 20, q.z) < 4.99)
   check('free hit in the opponents half: everyone else 5 m away', fh2Near.length === 0, failures)
 
+  // Keeper (U10 outdoor): "mag tot 5 m buiten de cirkel", also out to the sides.
+  const gkm = new Match()
+  const gk1 = gkm.playerByRole(1, 'GK')
+  const gkGoal = gkm.team0AttacksPositive ? PITCH.halfL : -PITCH.halfL
+  const gkIn = Math.sign(-gkGoal)
+  const gkReach = PITCH.circleR + PITCH.five
+  const distToMouth = () => Math.hypot(gk1.x - gkGoal, gk1.z - Math.max(-PITCH.post, Math.min(PITCH.post, gk1.z)))
+  gk1.x = gkGoal + gkIn * 2
+  gk1.z = PITCH.halfW - 1
+  clampGoalkeeper(gk1, gkm.team0AttacksPositive)
+  check('keeper: not out by the side-line', distToMouth() <= gkReach + 0.01 && Math.abs(gk1.z) < PITCH.halfW - 5, failures, `z=${gk1.z.toFixed(1)}`)
+  gk1.x = gkGoal + gkIn * 18
+  gk1.z = 0
+  clampGoalkeeper(gk1, gkm.team0AttacksPositive)
+  check('keeper: may come 5 m out of the circle in front of goal', Math.abs(gk1.x - (gkGoal + gkIn * 18)) < 0.01 && gk1.z === 0, failures)
+  gk1.x = gkGoal + gkIn * 30
+  clampGoalkeeper(gk1, gkm.team0AttacksPositive)
+  check('keeper: not further than 5 m out of the circle', Math.abs(distToMouth() - gkReach) < 0.01, failures)
+
   // A lifted pass that comes down near a player is dangerous play.
   const dg = new Match()
   dg.debugForcePlay()
@@ -550,6 +597,37 @@ function runChecks(): string[] {
   ind.applyRestart(freeHit(0, 5, PITCH.halfW - 1, true))
   const indD = Math.hypot(indOpp.x - ind.ball.x, indOpp.z - ind.ball.z)
   check('indoor: free hit distance 3 m, inside the hall', indD >= 2.99 && indD < 4 && Math.abs(indOpp.z) <= PITCH.halfW, failures, indD.toFixed(2))
+  // Indoor: on the whole attacking half the ball must first roll 3 m before the circle.
+  check('indoor: free hit anywhere in the attacking half is restricted', freeHit(0, 1, 0, true).restrictCircle && freeHit(0, PITCH.halfL - PITCH.circleR - 1, 5, true).restrictCircle, failures)
+  check('indoor: free hit in the own half is not restricted', !freeHit(0, -1, 0, true).restrictCircle, failures)
+  check('indoor: the ball must roll 3 m', PITCH.freeDist === 3, failures)
+  // Indoor: a free push may go into the circle off the side-board, once it has rolled 3 m in total
+  // (the path along the board counts; the board itself is not a touch).
+  const viaBoard = new Match()
+  viaBoard.debugForcePlay()
+  for (const q of viaBoard.players) if (q.role !== 'GK') { q.x = -20; q.z = 0 }
+  viaBoard.applyRestart(freeHit(0, 14, PITCH.halfW, true))
+  const vbTaker = viaBoard.players[viaBoard.controlled]
+  viaBoard.strike(vbTaker, 1, 0.6, 0.5, false)
+  let vbBounced = false
+  let vbRestrictedAfterBounce = false
+  let vbInCircle = false
+  let vbEarly = false
+  for (let i = 0; i < 240 && !vbInCircle && !vbEarly; i++) {
+    const keeper = viaBoard.playerByRole(1, 'GK')
+    keeper.x = PITCH.halfL - 0.3
+    keeper.z = -PITCH.halfW + 3
+    const vzBefore = viaBoard.ball.vz
+    viaBoard.step(1 / 60, emptyActions(), BASIS_EAST)
+    if (!vbBounced && vzBefore > 0 && viaBoard.ball.vz < 0) {
+      vbBounced = true
+      vbRestrictedAfterBounce = viaBoard.hudStatus().startsWith('De bal moet eerst')
+    }
+    vbEarly = viaBoard.hudStatus() === 'TE VROEG IN DE CIRKEL'
+    vbInCircle = inCircle(viaBoard.ball.x, viaBoard.ball.z, true)
+  }
+  check('indoor: the board is not a touch (still 3 m to go after the rebound)', vbBounced && vbRestrictedAfterBounce, failures)
+  check('indoor: off the board into the circle after 3 m is allowed', vbInCircle && !vbEarly, failures)
   setGameMode('outdoor')
 
   // Opponents tire and are substituted as well.

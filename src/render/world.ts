@@ -176,8 +176,8 @@ function pitchTexture(v: Venue): THREE.CanvasTexture {
   ctx.strokeRect(inset, inset, width - inset * 2, height - inset * 2)
   line(0, -PITCH.halfW, 0, PITCH.halfW)
   if (!MODE.indoor) {
-    line(PITCH.halfL - 23, -PITCH.halfW, PITCH.halfL - 23, PITCH.halfW)
-    line(-PITCH.halfL + 23, -PITCH.halfW, -PITCH.halfL + 23, PITCH.halfW)
+    line(PITCH.halfL - PITCH.area23, -PITCH.halfW, PITCH.halfL - PITCH.area23, PITCH.halfW)
+    line(-PITCH.halfL + PITCH.area23, -PITCH.halfW, -PITCH.halfL + PITCH.area23, PITCH.halfW)
   }
 
   // Shooting circle (solid) and the broken line 5 m outside it.

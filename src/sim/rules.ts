@@ -21,12 +21,12 @@ function attacksPos(team: TeamId, team0AttacksPositive: boolean): boolean {
 }
 
 /**
- * Where an attacking free hit may not go straight into the circle: U10 outdoor (KBHB) in the
- * opponents' half, the ball must first roll 5 m or be touched by another player. Indoor the
- * zone in front of the circle (the hall has no 23 m line).
+ * Where an attacking free hit may not go straight into the circle: the ball must first roll
+ * `PITCH.freeDist` or be touched by another player. Outdoor (5 m) within the attacking 23 m
+ * zone; indoor (3 m) on the whole attacking half.
  */
 export function circleRestricted(x: number, z: number, attackGoal: boolean): boolean {
-  return MODE.indoor ? inDefensive23(x, z, attackGoal) : inAttackingHalf(x, attackGoal)
+  return MODE.indoor ? inAttackingHalf(x, attackGoal) : inDefensive23(x, z, attackGoal)
 }
 
 export function centerRestart(team: TeamId): Restart {

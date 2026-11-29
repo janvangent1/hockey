@@ -247,13 +247,14 @@ function startMatch(): void {
   reportEvent({ type: 'match_start', mode: gameMode, difficulty: selected, opponent: opponentId })
 }
 
-const BEST_LAP_KEY = 'fieldhockey.bestLap'
+/** Best training lap per course: the hall's course is much shorter than the field's. */
+const bestLapKey = (): string => (gameMode === 'indoor' ? 'fieldhockey.bestLap.indoor' : 'fieldhockey.bestLap')
 
 function startTraining(): void {
   match.difficulty = DIFFICULTIES[selected]
   match.startTraining()
   replay.reset()
-  const best = Number(localStorage.getItem(BEST_LAP_KEY))
+  const best = Number(localStorage.getItem(bestLapKey()))
   match.bestLap = best > 0 ? best : null
   closeMenu()
   fullscreen.again()
@@ -802,8 +803,8 @@ function frame(now: number): void {
   if (menuMode === null && zoom !== 0) camera.zoomBy(zoom)
   // Draw players and ball between the last two simulation steps (smooth on fast screens).
   // Keep the best training lap between sessions.
-  if (match.training && match.bestLap !== null && String(match.bestLap) !== localStorage.getItem(BEST_LAP_KEY)) {
-    localStorage.setItem(BEST_LAP_KEY, String(match.bestLap))
+  if (match.training && match.bestLap !== null && String(match.bestLap) !== localStorage.getItem(bestLapKey())) {
+    localStorage.setItem(bestLapKey(), String(match.bestLap))
   }
   // During a replay the recorded copy of the match is drawn instead of the live one.
   const shown = replay.playing ? replay.view : match

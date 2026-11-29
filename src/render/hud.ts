@@ -1,5 +1,5 @@
 import { SHOT_FROM, type Match } from '../sim/match'
-import { PITCH } from '../sim/pitch'
+import { MODE, PITCH } from '../sim/pitch'
 import type { Device } from '../sim/types'
 import { DIFFICULTIES, DIFFICULTY_ORDER, type DifficultyId } from '../sim/difficulty'
 import { css, OPPONENTS, OPPONENT_ORDER, type OpponentId } from '../sim/teams'
@@ -8,9 +8,29 @@ import type { GameMode } from '../sim/pitch'
 /**
  * Key labels by physical key (event.code). The game is played mostly in Belgium, so the
  * default labels are AZERTY; where the browser can read the real layout (Chrome/Edge),
- * the labels follow the keyboard that is actually connected.
+ * the labels follow the keyboard that is actually connected. Other browsers (Firefox,
+ * Safari) learn it from the letters typed: see `learnKeyLabel`.
  */
 const KEY_LABEL: Record<string, string> = { KeyW: 'Z', KeyA: 'Q', KeyS: 'S', KeyD: 'D', KeyQ: 'A', KeyK: 'K', KeyJ: 'J', KeyL: 'L', KeyC: 'C', KeyT: 'T', KeyF: 'F' }
+/** The keys whose letter differs between AZERTY and QWERTY. */
+const LAYOUT_KEYS = ['KeyW', 'KeyA', 'KeyQ']
+
+/**
+ * A key press shows which letter sits on that physical key. On QWERTY the key at KeyQ types
+ * "q" (AZERTY: "a"); one such press tells the layout of all three keys that differ, so a
+ * player who tries Q or A sees the right letters for walking and switching from then on.
+ * Returns true when a label changed.
+ */
+function learnKeyLabel(code: string, key: string): boolean {
+  if (!(code in KEY_LABEL) || !/^[a-z]$/i.test(key)) return false
+  const letter = key.toUpperCase()
+  if (KEY_LABEL[code] === letter) return false
+  KEY_LABEL[code] = letter
+  if (LAYOUT_KEYS.includes(code) && code === `Key${letter}`) {
+    for (const c of LAYOUT_KEYS) KEY_LABEL[c] = c.slice(3)
+  }
+  return true
+}
 
 function keyboardHints(): string[] {
   const k = KEY_LABEL
@@ -189,6 +209,9 @@ export class Hud {
         this.applyKeyLabels()
       })
       .catch(() => {})
+    window.addEventListener('keydown', (e) => {
+      if (learnKeyLabel(e.code, e.key)) this.applyKeyLabels()
+    })
     const q = (s: string) => parent.querySelector(s) as HTMLElement
     this.clock = q('[data-clock]')
     this.quarter = q('[data-q]')
@@ -484,7 +507,9 @@ export class Hud {
     ctx.lineWidth = 1
     ctx.strokeRect(xOf(-PITCH.halfL), yOf(PITCH.halfW), xOf(PITCH.halfL) - xOf(-PITCH.halfL), yOf(-PITCH.halfW) - yOf(PITCH.halfW))
     ctx.beginPath()
-    for (const x of [0, PITCH.halfL - 23, -PITCH.halfL + 23]) {
+    // The indoor hall has only a centre line, no 23 m lines.
+    const lines = MODE.indoor ? [0] : [0, PITCH.halfL - PITCH.area23, -PITCH.halfL + PITCH.area23]
+    for (const x of lines) {
       ctx.moveTo(xOf(x), yOf(-PITCH.halfW))
       ctx.lineTo(xOf(x), yOf(PITCH.halfW))
     }
