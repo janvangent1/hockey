@@ -121,6 +121,27 @@ export class MatchCamera {
     this.camera.lookAt(this.target)
   }
 
+  /**
+   * Start menu: a fixed view from high over the east end, as on the aerial photos: the pitch,
+   * the clubhouse with the stand, the padel courts, the sports halls and the road by the water.
+   * Starting a match flies the camera down to the match view; after it, it flies back up.
+   */
+  overview(dt: number): void {
+    if (PITCH.width < 40) {
+      // Indoors: over a corner of the hall.
+      this.desired.set(38, 24, 30)
+      this.lookAt.set(0, 0, -2)
+    } else {
+      this.desired.set(110, 40, 60)
+      this.lookAt.set(40, 0, -40)
+    }
+    const k = dt === 0 ? 1 : 1 - Math.exp(-2.5 * dt)
+    this.camera.position.lerp(this.desired, k)
+    this.target.lerp(this.lookAt, k)
+    this.camera.lookAt(this.target)
+    this.extract()
+  }
+
   /** Which side-line the camera stands on (+1 / -1): the one from where the player's team attacks to the right. */
   private sideOf(match: Match): number {
     const team = match.players[match.controlled]?.team ?? 0

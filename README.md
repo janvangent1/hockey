@@ -10,6 +10,13 @@ Online te spelen op **https://hockey.jbouquet.be**.
 
 - **Wedstrijd** tegen een computerploeg, in 3 moeilijkheden (makkelijk, normaal, moeilijk). Je eigen computerploegmaats spelen altijd op volle sterkte; de keeper speelt de bal na een redding zelf weg.
 - **Veldhockey** in het Gantoise-stadion, of **zaalhockey** in een blaashal met boarding en een snellere bal.
+- **Reclameborden** rond het veld met de hoofdpartner (Degroof Petercam) en de platinum partners van Gantoise (ACG, CMB.TECH, Delirium, Exmar, Marsh), afgewisseld met clubteksten. De borden schuiven, en elke kant toont een ander stuk. De logo's komen van de partnerpagina van gantoise.be en staan in `public/sponsors/`.
+- **Clubomgeving** zoals op de luchtfoto's:
+  - aan de tribunekant het clubhuis met de tribune, en ernaast drie padelvelden, naast elkaar langs de zijlijn;
+  - daarachter twee gesloten sporthallen met zonnepanelen op het dak, en de parking;
+  - aan de oostkant een fietspad, de Noorderlaan met een paar auto's (die rijden op de stand ultra), en langs het water een tweede fietspad en de finse piste, met daarachter de Watersportbaan;
+  - aan de overkant lage zittreden, paviljoenen met een groen dak en gravel-tennisvelden;
+  - aan de westkant de straat Halfweg met geparkeerde auto's, en het park.
 - **Training:** dribbel door 5 poortjes en scoor zo snel mogelijk. Gemist poortje = +2 s, je beste tijd wordt onthouden (apart voor veld en zaal).
 - **Multiplayer** met z'n tweeën via internet: een lobby met chat, kamers, en spraak met een microfoonknop.
   - *Tegen elkaar:* de maker van de kamer speelt in de kleuren van Gantoise, de tweede speler in die van de Rode Leeuwen. Elke ploeg heet naar zijn speler (bv. "Team Lotte").

@@ -833,6 +833,9 @@ function frame(now: number): void {
     const p = match.players[match.controlled]
     camera.camera.position.set(p.x + x, y, p.z + z)
     camera.camera.lookAt(p.x + tx, ty, p.z + tz)
+  } else if (menuMode === 'start' && !online) {
+    // Start menu: an aerial view of the whole ground behind the menu.
+    camera.overview(dt)
   } else camera.update(match, dt, actors.umpireFocus())
   actors.setCamera(camera.camera.position)
   world.update(dt, shown, camera.camera)
@@ -846,5 +849,6 @@ function frame(now: number): void {
   requestAnimationFrame(frame)
 }
 
-camera.update(match, 0)
+// The page opens on the start menu: begin straight in the aerial view.
+camera.overview(0)
 requestAnimationFrame(frame)

@@ -330,7 +330,9 @@ function endGroup(root: THREE.Group, side: number): THREE.Group {
 }
 
 interface Updatable {
-  update(dt: number, match: Match): void
+  update(dt: number, match: Match, camera: THREE.Camera): void
+  /** Follows the automatic quality level (see `World.setDetail`). */
+  setDetail?(level: number): void
 }
 
 export function buildWorld(scene: THREE.Scene, opponent: OpponentTeam): World {
@@ -366,9 +368,11 @@ export function buildWorld(scene: THREE.Scene, opponent: OpponentTeam): World {
   fill.position.set(40, 30, -30)
   root.add(fill)
 
-  const ground = new THREE.Mesh(new THREE.PlaneGeometry(700, 700), std(v.surround, 1))
+  // Outdoors the land ends at the quay of the Watersportbaan, east of the pitch; the water starts there.
+  const landEast = MODE.indoor ? 350 : waterX()
+  const ground = new THREE.Mesh(new THREE.PlaneGeometry(350 + landEast, 700), std(v.surround, 1))
   ground.rotation.x = -Math.PI / 2
-  ground.position.y = -0.05
+  ground.position.set((landEast - 350) / 2, -0.05, 0)
   ground.receiveShadow = true
   root.add(ground)
 
@@ -401,7 +405,7 @@ export function buildWorld(scene: THREE.Scene, opponent: OpponentTeam): World {
     buildHall(root, fans)
   } else {
     parts.push(addBoards(root, v))
-    buildGantoise(root, fans)
+    parts.push(...buildGantoise(root, fans))
   }
   // Only the goals cast real shadows; stands, buildings, trees and fences don't need the
   // shadow pass (it was a large share of the drawing work).
@@ -416,10 +420,14 @@ export function buildWorld(scene: THREE.Scene, opponent: OpponentTeam): World {
   mergeStatic(root)
   const ends = root.children.filter((c) => c.userData.occluder) as THREE.Group[]
   for (const g of ends) mergeStatic(g)
+  root.traverse((o) => {
+    if (o.userData.separate) mergeStatic(o as THREE.Group)
+  })
 
   let simple = false
   return {
     setDetail(level) {
+      for (const p of parts) p.setDetail?.(level)
       // Sharper shadows at ultra; the shadow map is made again at the new size.
       const shadowSize = level < 0 ? 4096 : 2048
       if (sun.shadow.mapSize.x !== shadowSize) {
@@ -459,7 +467,7 @@ export function buildWorld(scene: THREE.Scene, opponent: OpponentTeam): World {
       })
     },
     update(dt, match, camera) {
-      for (const p of parts) p.update(dt, match)
+      for (const p of parts) p.update(dt, match, camera)
       fitShadow(camera)
       // Hide whatever stands between a camera behind the goal and the pitch.
       for (const g of ends) g.visible = camera.position.x * g.userData.occluder < PITCH.halfL + 3
@@ -628,51 +636,149 @@ function addCornerFlags(root: THREE.Group): void {
   }
 }
 
-function boardTexture(messages: { text: string; bg: string; fg: string }[]): THREE.CanvasTexture {
+interface BoardMessage {
+  text: string
+  bg: string
+  fg: string
+  /** Canvas font; default the boards' bold italic. */
+  font?: string
+  /** Text in several colours, drawn side by side (`text` is then ignored). */
+  parts?: { text: string; fg: string }[]
+  /** The partner's logo (file in public/sponsors); the text shows until it has loaded. */
+  logo?: string
+  /** Also write the name beside the logo (for logos that are too small to read from afar). */
+  withName?: boolean
+}
+
+const BOARD_FONT = 'italic 800 40px "Bahnschrift", "Arial Narrow", "Segoe UI", sans-serif'
+const SERIF_FONT = '500 40px Georgia, "Times New Roman", serif'
+const SANS_FONT = '800 40px "Bahnschrift", "Segoe UI", Arial, sans-serif'
+
+/**
+ * Gantoise's head partner and platinum partners, with the logos from the club's partners page
+ * (gantoise.be). The head partner shows twice.
+ */
+const SPONSORS: BoardMessage[] = [
+  { text: 'Degroof Petercam', bg: '#ffffff', fg: '#111111', font: SERIF_FONT, logo: 'degroof-petercam.png' },
+  { text: 'ACG', bg: '#ffffff', fg: '#24306e', font: SANS_FONT, logo: 'acg.png' },
+  { text: '', bg: '#ffffff', fg: '#253671', font: SANS_FONT, parts: [{ text: 'CMB', fg: '#253671' }, { text: '.TECH', fg: '#ec1c24' }], logo: 'cmb-tech.png' },
+  { text: 'DELIRIUM', bg: '#ffffff', fg: '#111111', font: SANS_FONT, logo: 'delirium.png', withName: true },
+  { text: 'EXMAR', bg: '#ffffff', fg: '#e3271e', font: '700 42px "Times New Roman", Georgia, serif', logo: 'exmar.png', withName: true },
+  { text: 'MARSH', bg: '#ffffff', fg: '#00104a', font: SANS_FONT, logo: 'marsh.png' },
+]
+
+/** Logo images, loaded once and shared by every board built later (a new opponent rebuilds the stadium). */
+const logoImages = new Map<string, HTMLImageElement>()
+function logoImage(file: string): HTMLImageElement {
+  let img = logoImages.get(file)
+  if (!img) {
+    img = new Image()
+    img.src = `${import.meta.env.BASE_URL}sponsors/${file}`
+    logoImages.set(file, img)
+  }
+  return img
+}
+
+function boardTexture(messages: BoardMessage[]): THREE.CanvasTexture {
   const segW = 512
-  const [canvas, ctx] = canvas2d(segW * messages.length, 64)
-  messages.forEach((m, i) => {
-    ctx.fillStyle = m.bg
-    ctx.fillRect(i * segW, 0, segW, 64)
-    ctx.fillStyle = m.fg
-    ctx.font = 'italic 800 40px "Bahnschrift", "Arial Narrow", "Segoe UI", sans-serif'
-    ctx.textAlign = 'center'
+  const segH = 64
+  const [canvas, ctx] = canvas2d(segW * messages.length, segH)
+  /** Width of a line of text, in the message's font (set by the caller). */
+  const textWidth = (parts: { text: string }[]) => parts.reduce((w, p) => w + ctx.measureText(p.text).width, 0)
+  const drawText = (parts: { text: string; fg: string }[], x: number) => {
+    ctx.textAlign = 'left'
     ctx.textBaseline = 'middle'
-    ctx.fillText(m.text, i * segW + segW / 2, 34)
-  })
+    for (const p of parts) {
+      ctx.fillStyle = p.fg
+      ctx.fillText(p.text, x, segH / 2 + 2)
+      x += ctx.measureText(p.text).width
+    }
+  }
+  const draw = (m: BoardMessage, i: number, logo: HTMLImageElement | null) => {
+    const x0 = i * segW
+    ctx.fillStyle = m.bg
+    ctx.fillRect(x0, 0, segW, segH)
+    // A thin seam between messages, so two white boards don't run into each other.
+    ctx.fillStyle = 'rgba(20, 30, 50, 0.35)'
+    ctx.fillRect(x0, 0, 3, segH)
+    ctx.font = m.font ?? BOARD_FONT
+    const parts = m.parts ?? [{ text: m.text, fg: m.fg }]
+    if (!logo) {
+      // Centre the whole line, whatever colours it is made of.
+      drawText(parts, x0 + (segW - textWidth(parts)) / 2)
+      return
+    }
+    const h = segH - 8
+    const w = (logo.naturalWidth / logo.naturalHeight) * h
+    if (m.withName) {
+      // Small logo: the logo with the name written large beside it.
+      const total = w + 18 + textWidth(parts)
+      const x = x0 + (segW - total) / 2
+      ctx.drawImage(logo, x, 4, w, h)
+      drawText(parts, x + w + 18)
+      return
+    }
+    // A short logo shows twice across the board, a long one once.
+    const count = w < 170 ? 2 : 1
+    for (let k = 0; k < count; k++) ctx.drawImage(logo, x0 + (segW * (k + 0.5)) / count - w / 2, 4, w, h)
+  }
   const tex = new THREE.CanvasTexture(canvas)
+  messages.forEach((m, i) => {
+    const img = m.logo ? logoImage(m.logo) : null
+    if (img?.complete && img.naturalWidth > 0) return draw(m, i, img)
+    draw(m, i, null)
+    img?.addEventListener('load', () => {
+      draw(m, i, img)
+      tex.needsUpdate = true
+    })
+  })
   tex.colorSpace = THREE.SRGBColorSpace
   tex.wrapS = THREE.RepeatWrapping
   tex.anisotropy = 8
   return tex
 }
 
-/** Pitch-side boards that scroll, and flash GOAL after a goal. */
+/**
+ * Pitch-side boards that scroll, and flash GOAL after a goal. The club's own messages alternate
+ * with its partners; each board starts at another point of the strip, so they don't all show the
+ * same message at once.
+ */
 function addBoards(root: THREE.Group, v: Venue): Updatable {
-  const normalTex = boardTexture([
+  const [head, ...platinum] = SPONSORS
+  const messages: BoardMessage[] = [
     { text: 'GANTOISE HOCKEY', bg: v.boardBg, fg: v.boardFg },
-    { text: 'GANTOISE', bg: '#6cc0f0', fg: '#ffffff' },
+    head,
+    platinum[0],
+    platinum[1],
     { text: 'HUP GANTOISE!', bg: v.boardBg, fg: v.boardAccent },
+    platinum[2],
     { text: OPP_TEXT, bg: css(HARBOUR), fg: OPP_FG },
-    { text: 'FAIR PLAY', bg: v.boardBg, fg: v.boardFg },
-  ])
+    head,
+    platinum[3],
+    platinum[4],
+    { text: 'GANTOISE', bg: '#6cc0f0', fg: '#ffffff' },
+  ]
+  const normalTex = boardTexture(messages)
+  // Each message takes 7.2 m of board, as before; the whole strip is longer now.
+  const stripM = 7.2 * messages.length
   const goalTex = boardTexture([
     { text: 'GOAL!', bg: '#ffffff', fg: '#0b1a33' },
     { text: 'GOAL!', bg: '#e63946', fg: '#ffffff' },
   ])
-  goalTex.repeat.x = 36 / 14.4
+  // GOAL! every 7.2 m, whatever the length of the sponsor strip.
+  goalTex.repeat.x = stripM / 14.4
   const h = 0.9
   const mat = new THREE.MeshBasicMaterial({ map: normalTex, toneMapped: false })
   const goalMat = new THREE.MeshBasicMaterial({ map: goalTex, toneMapped: false })
   const backMat = std(0x111827, 0.8)
   const meshes: THREE.Mesh[] = []
-  const place = (length: number, x: number, z: number, rotY: number) => {
+  const place = (length: number, x: number, z: number, rotY: number, start: number) => {
     const g = new THREE.Group()
     const face = new THREE.Mesh(new THREE.PlaneGeometry(length, h), mat)
     face.userData.dynamic = true // swaps to the GOAL texture
     face.position.y = h / 2 + 0.05
     const uv = face.geometry.attributes.uv as THREE.BufferAttribute
-    for (let i = 0; i < uv.count; i++) uv.setX(i, uv.getX(i) * (length / ((36 * h) / 0.9)))
+    for (let i = 0; i < uv.count; i++) uv.setX(i, start + uv.getX(i) * (length / stripM))
     meshes.push(face)
     g.add(face)
     const back = new THREE.Mesh(new THREE.BoxGeometry(length, h + 0.1, 0.12), backMat)
@@ -685,17 +791,20 @@ function addBoards(root: THREE.Group, v: Venue): Updatable {
   }
   const sideZ = PITCH.halfW + 4.4
   const endX = PITCH.halfL + 4.8
-  place(PITCH.length + 8, 0, sideZ, Math.PI)
-  place(PITCH.length + 8, 0, -sideZ, 0)
-  place(PITCH.width + 8, endX, 0, -Math.PI / 2)
-  place(PITCH.width + 8, -endX, 0, Math.PI / 2)
+  place(PITCH.length + 8, 0, sideZ, Math.PI, 0)
+  place(PITCH.length + 8, 0, -sideZ, 0, 0.5)
+  place(PITCH.width + 8, endX, 0, -Math.PI / 2, 0.25)
+  place(PITCH.width + 8, -endX, 0, Math.PI / 2, 0.75)
 
   let t = 0
   return {
-    update(dt, match) {
-      t += dt
+    update(dt, match, camera) {
+      // Seen from far away (the start menu's aerial view) the small scrolling text only
+      // flickers: the boards stand still then.
+      if (camera.position.lengthSq() < 90 * 90) t += dt
       const goal = match.phase === 'goal'
-      normalTex.offset.x = (t * 0.035) % 1
+      // About 1.3 m per second, whatever the length of the strip.
+      normalTex.offset.x = ((t * 1.26) / stripM) % 1
       goalTex.offset.x = (t * 0.25) % 1
       for (const m of meshes) m.material = goal ? goalMat : mat
     },
@@ -822,7 +931,8 @@ function mergeStatic(root: THREE.Group): void {
   const done: THREE.Mesh[] = []
   const visit = (o: THREE.Object3D) => {
     // End groups are merged on their own so they can still be hidden.
-    if (o !== root && o.userData.occluder) return
+    // End groups and separate groups are merged on their own so they can still be hidden.
+    if (o !== root && (o.userData.occluder || o.userData.separate)) return
     for (const c of o.children) visit(c)
     const m = o as THREE.Mesh
     if (!m.isMesh || (m as THREE.InstancedMesh).isInstancedMesh || m.userData.dynamic) return
@@ -959,7 +1069,238 @@ function woodTexture(): THREE.CanvasTexture {
   return tex
 }
 
-function buildGantoise(root: THREE.Group, fans: Fan[]): void {
+/** Rows of dark solar panels with light frames, for the sports halls' roofs. */
+function solarTexture(): THREE.CanvasTexture {
+  const [c, g] = canvas2d(64, 64)
+  g.fillStyle = '#c9ccd0'
+  g.fillRect(0, 0, 64, 64)
+  g.fillStyle = '#1f2a3d'
+  g.fillRect(2, 2, 60, 60)
+  g.strokeStyle = 'rgba(120,140,170,0.35)'
+  g.lineWidth = 1
+  for (let k = 12; k < 62; k += 12) {
+    g.beginPath()
+    g.moveTo(k, 2)
+    g.lineTo(k, 62)
+    g.stroke()
+  }
+  const tex = new THREE.CanvasTexture(c)
+  tex.colorSpace = THREE.SRGBColorSpace
+  tex.wrapS = THREE.RepeatWrapping
+  tex.wrapT = THREE.RepeatWrapping
+  return tex
+}
+
+/** Where the land ends and the Watersportbaan begins, east of the pitch (x, metres). */
+function waterX(): number {
+  return PITCH.halfL + 41
+}
+
+type BoxFn = (w: number, h: number, d: number, x: number, y: number, z: number, m: THREE.Material, parent?: THREE.Object3D) => THREE.Mesh
+
+/** A simple car: body, cabin with dark windows, dark underside. */
+function car(paint: THREE.Material, glass: THREE.Material, under: THREE.Material): THREE.Group {
+  const g = new THREE.Group()
+  const part = (w: number, h: number, d: number, y: number, m: THREE.Material, x = 0) => {
+    const mesh = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), m)
+    mesh.position.set(x, y, 0)
+    g.add(mesh)
+  }
+  part(4.3, 0.75, 1.8, 0.62, paint)
+  part(2.3, 0.62, 1.62, 1.3, glass, -0.25)
+  part(2.1, 0.08, 1.5, 1.64, paint, -0.25)
+  part(4.0, 0.3, 1.7, 0.2, under)
+  return g
+}
+
+/**
+ * Around the Gantoise ground as on the aerial photos:
+ * - east, beyond the end of the pitch: a grass verge, the red cycle path, the Noorderlaan
+ *   (one lane each way), along the water a cycle path and a Finnish running track (wood
+ *   chips), a strip of grass, the quay, and the water of the Watersportbaan;
+ * - opposite the stand: low terraces behind the fence, pavilions with green roofs, a small
+ *   white box on the halfway line, and clay tennis courts;
+ * - west: the street Halfweg with parked cars, and the park's trees;
+ * - behind the sports halls: the car park.
+ */
+function addSurroundings(
+  root: THREE.Group,
+  rand: () => number,
+  m: { box: BoxFn; concrete: THREE.Material; concreteDark: THREE.Material; black: THREE.Material; glass: THREE.Material; woodMat: (w: number, h: number) => THREE.Material },
+  at: { far: number; hallBack: number; houseLeft: number },
+): Updatable {
+  const { box, concrete, concreteDark, black } = m
+  /** A flat strip on the ground, drawn just above it. */
+  const flat = (x0: number, x1: number, z0: number, z1: number, mat: THREE.Material, y = 0.005) => {
+    const p = new THREE.Mesh(new THREE.PlaneGeometry(x1 - x0, z1 - z0), mat)
+    p.rotation.x = -Math.PI / 2
+    p.position.set((x0 + x1) / 2, y, (z0 + z1) / 2)
+    p.receiveShadow = true
+    root.add(p)
+    return p
+  }
+  const ground = (color: number, roughness = 0.95) => {
+    const mat = std(color, roughness)
+    // Laid on top of the big ground plane: keep it from flickering through.
+    mat.polygonOffset = true
+    mat.polygonOffsetFactor = -2
+    mat.polygonOffsetUnits = -2
+    return mat
+  }
+  const asphalt = ground(0x4b4e54, 0.9)
+  const cycle = ground(0x9c4a3f, 0.9)
+  const verge = ground(0x6f9a4a)
+  const paint = ground(0xf2f2ee, 0.6)
+  const under = std(0x1c1d20, 0.9)
+  const carGlass = std(0x1d2733, 0.2, 0.3)
+  const paints = [0xe9e9e6, 0x22252b, 0x8d939a, 0x2c4f86, 0xa8322d, 0x5b6168].map((c) => std(c, 0.35, 0.4))
+  const pick = () => paints[Math.floor(rand() * paints.length)]
+
+  // --- East: verge, cycle path, Noorderlaan, cycle path and Finnish track along the water, quay, water.
+  const e0 = PITCH.halfL + 7
+  const wx = waterX()
+  const z0 = -340
+  const z1 = 340
+  flat(e0, e0 + 5, z0, z1, verge)
+  flat(e0 + 5, e0 + 8, z0, z1, cycle)
+  const lanesA = e0 + 9.5
+  flat(lanesA, lanesA + 7.5, z0, z1, asphalt)
+  // Lane markings: edge lines and a dashed line down the middle.
+  for (const ex of [lanesA + 0.3, lanesA + 7.2]) flat(ex - 0.08, ex + 0.08, z0, z1, paint, 0.01)
+  for (let z = z0; z < z1; z += 12) flat(lanesA + 3.67, lanesA + 3.83, z, z + 5, paint, 0.01)
+  // Along the water: a cycle path and, beside it, the Finnish running track of wood chips.
+  // Strips side by side, never on top of each other (from afar overlapping flats flicker).
+  const bike = lanesA + 10
+  flat(lanesA + 7.5, bike, z0, z1, verge)
+  flat(bike, bike + 3.5, z0, z1, ground(0x5d6066, 0.9))
+  flat(bike + 3.5, bike + 5, z0, z1, verge)
+  flat(bike + 5, bike + 7.5, z0, z1, ground(0x8a6646, 1))
+  flat(bike + 7.5, wx, z0, z1, verge)
+  // Quay edge, and the water out to the horizon.
+  box(0.8, 0.5, z1 - z0, wx, 0.05, 0, concrete)
+  const water = new THREE.Mesh(
+    new THREE.PlaneGeometry(350 - wx + 40, 700),
+    new THREE.MeshStandardMaterial({ color: 0x2f5c63, roughness: 0.1, metalness: 0.15, envMapIntensity: 1.6 }),
+  )
+  water.rotation.x = -Math.PI / 2
+  water.position.set((wx + 390) / 2, -0.25, 0)
+  root.add(water)
+  // Street lights along the road.
+  for (let z = -150; z <= 150; z += 30) {
+    box(0.16, 8, 0.16, lanesA + 8.2, 4, z, black)
+    box(1.6, 0.12, 0.3, lanesA + 7.5, 7.95, z, black)
+  }
+  // Cars on the road. Normally they stand still and are merged with the rest of the scenery
+  // (almost free to draw). At the ultra quality level, when the computer has room to spare, a
+  // second set drives up and down instead.
+  const parked = new THREE.Group()
+  parked.userData.separate = true
+  root.add(parked)
+  const traffic = new THREE.Group()
+  traffic.visible = false
+  root.add(traffic)
+  const cars: { obj: THREE.Group; speed: number }[] = []
+  for (const [x, dir] of [[lanesA + 1.9, 1], [lanesA + 5.6, -1]] as const) {
+    for (let k = 0; k < 4; k++) {
+      const z = -150 + k * 85 + rand() * 30
+      const paintMat = pick()
+      for (const moving of [false, true]) {
+        const c = car(paintMat, carGlass, under)
+        // Nose (+x of the model) in the direction of travel.
+        c.rotation.y = dir > 0 ? -Math.PI / 2 : Math.PI / 2
+        c.position.set(x, 0, z)
+        if (moving) {
+          c.traverse((o) => (o.userData.dynamic = true))
+          traffic.add(c)
+          cars.push({ obj: c, speed: dir * (11 + rand() * 4) })
+        } else parked.add(c)
+      }
+    }
+  }
+
+  // --- Opposite the stand: three low terraces behind the fence, pavilions with green roofs.
+  const far = at.far
+  for (let s = 0; s < 3; s++) {
+    const h = 0.35 * (s + 1)
+    box(84, h, 1, 0, h / 2, far + 0.6 + s, s % 2 ? concrete : concreteDark)
+  }
+  const turfRoof = std(0x5c9d45, 0.95)
+  const back = far + 3.6
+  for (const px of [-32, -11, 11, 32]) {
+    box(13, 3.2, 6, px, 1.6, back + 3, m.woodMat(13, 3.2))
+    box(13.4, 0.3, 6.4, px, 3.35, back + 3, turfRoof)
+  }
+  // Grass banks between the pavilions, and a small white box on the halfway line.
+  for (const gx of [-21.5, 21.5]) box(8, 2.2, 6, gx, 1.1, back + 3, turfRoof)
+  box(8, 1.2, 6, 0, 0.6, back + 3, turfRoof)
+  box(2.6, 2.4, 2.4, 0, 2.4, far + 1.8, std(0xf3f3f0, 0.6))
+  box(2.2, 0.9, 0.06, 0, 2.6, far + 0.58, m.glass)
+
+  // Clay tennis courts behind the pavilions, between two floodlight masts, with a dark green fence.
+  const clay = ground(0xb5562f, 0.95)
+  const fence = std(0x24412f, 0.8)
+  for (let i = 0; i < 2; i++) {
+    const cx = -29 + i * 18
+    const cz = far + 30
+    flat(cx - 9, cx + 9, cz - 18, cz + 18, clay)
+    for (const lx of [-5.5, 5.5]) flat(cx + lx - 0.05, cx + lx + 0.05, cz - 11.9, cz + 11.9, paint, 0.01)
+    for (const lz of [-11.9, 11.9, 0]) flat(cx - 5.5, cx + 5.5, cz + lz - 0.05, cz + lz + 0.05, paint, 0.01)
+    box(11, 1, 0.05, cx, 0.5, cz, std(0xf2f2ee, 0.7))
+  }
+  for (const [fx, fz, w, d] of [[-20, far + 12, 36, 0.06], [-20, far + 48, 36, 0.06], [-38, far + 30, 0.06, 36], [-2, far + 30, 0.06, 36]] as const) {
+    box(w, 3, d, fx, 1.5, fz, new THREE.MeshStandardMaterial({ color: 0x24412f, transparent: true, opacity: 0.35 }))
+  }
+  for (let fx = -38; fx <= -2; fx += 4) for (const fz of [far + 12, far + 48]) box(0.08, 3.1, 0.08, fx, 1.55, fz, fence)
+
+  // --- West: the street Halfweg with parked cars along it, and the park's trees beyond.
+  const w0 = -PITCH.halfL - 16
+  flat(w0 - 6, w0, -140, 60, asphalt)
+  flat(w0, w0 + 2.4, -140, 60, ground(0x9d9d98, 0.9))
+  for (let z = -80; z <= 10; z += 5.2) {
+    if (rand() < 0.25) continue
+    const c = car(pick(), carGlass, under)
+    c.rotation.y = Math.PI / 2
+    c.position.set(w0 + 1.2, 0, z)
+    root.add(c)
+  }
+  for (let i = 0; i < 26; i++) {
+    const t = rand() < 0.5 ? autumnTree(rand, 0.9 + rand() * 0.5) : pineTree(rand, 0.9 + rand() * 0.6)
+    t.position.set(w0 - 10 - rand() * 40, 0, -110 + rand() * 150)
+    root.add(t)
+  }
+
+  // --- Behind the sports halls: the car park, two long rows.
+  const pz = at.hallBack - 6
+  flat(at.houseLeft, PITCH.halfL + 4, pz - 22, pz + 4, asphalt)
+  for (const row of [0, 1]) {
+    for (let x = at.houseLeft + 3; x < PITCH.halfL + 2; x += 2.7) {
+      if (rand() < 0.2) continue
+      const c = car(pick(), carGlass, under)
+      // Parked side by side, nose in: across the row, some facing each way.
+      c.rotation.y = rand() < 0.5 ? Math.PI / 2 : -Math.PI / 2
+      c.position.set(x, 0, pz - 4 - row * 11)
+      root.add(c)
+    }
+  }
+
+
+  return {
+    update(dt) {
+      if (!traffic.visible) return
+      for (const c of cars) {
+        c.obj.position.z += c.speed * dt
+        if (c.obj.position.z > z1) c.obj.position.z = z0
+        else if (c.obj.position.z < z0) c.obj.position.z = z1
+      }
+    },
+    setDetail(level) {
+      traffic.visible = level < 0
+      parked.visible = level >= 0
+    },
+  }
+}
+
+function buildGantoise(root: THREE.Group, fans: Fan[]): Updatable[] {
   const rand = mulberry32(21)
   const concrete = std(0xd8d5cf, 0.9)
   const concreteDark = std(0xbdb9b2, 0.9)
@@ -974,7 +1315,9 @@ function buildGantoise(root: THREE.Group, fans: Fan[]): void {
     t.needsUpdate = true
     return new THREE.MeshStandardMaterial({ map: t, roughness: 0.85 })
   }
-  const box = (w: number, h: number, d: number, x: number, y: number, z: number, m: THREE.Material, parent: THREE.Object3D = root) => {
+  /** Where `box` puts things unless told otherwise. */
+  let into: THREE.Object3D = root
+  const box = (w: number, h: number, d: number, x: number, y: number, z: number, m: THREE.Material, parent: THREE.Object3D = into) => {
     const mesh = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), m)
     mesh.position.set(x, y, z)
     mesh.castShadow = true
@@ -983,20 +1326,29 @@ function buildGantoise(root: THREE.Group, fans: Fan[]): void {
     return mesh
   }
 
-  // --- Main side (z < 0): concrete terraces and the clubhouse on top.
+  // --- Main side (z < 0): concrete terraces and the clubhouse on top. As on the aerial photos they
+  // sit left of the middle; the padel courts take the rest of that side, up to the corner.
+  // Coordinates below are relative to MAIN_X; the terraces are centred on TC.
+  const MAIN_X = -23
+  const TC = 11.5
+  const main = new THREE.Group()
+  main.position.x = MAIN_X
+  root.add(main)
+  into = main
   const rows = 8
   const rise = 0.42
   const depth = 0.85
   const front = -(PITCH.halfW + 5.4)
-  const len = 62
+  const len = 49
   for (let r = 0; r < rows; r++) {
     const h = rise * (r + 1)
-    box(len, h, depth, 0, h / 2, front - r * depth - depth / 2, r % 2 ? concrete : concreteDark)
+    box(len, h, depth, TC, h / 2, front - r * depth - depth / 2, r % 2 ? concrete : concreteDark)
   }
   const top = rise * rows
   const back = front - rows * depth
   // Two staircases through the terraces (half-height steps, slightly darker).
-  for (const sx of [-16, 18]) {
+  const stairs = [-1, 25]
+  for (const sx of stairs) {
     for (let r = 0; r < rows * 2; r++) {
       const h = (rise / 2) * (r + 1)
       box(1.6, 0.04, depth / 2, sx, h + 0.02, front - r * (depth / 2) - depth / 4, concreteDark)
@@ -1007,14 +1359,14 @@ function buildGantoise(root: THREE.Group, fans: Fan[]): void {
     box(x1 - x0, 0.05, 0.05, (x0 + x1) / 2, y + 1.05, z, black)
     for (let x = x0; x <= x1 + 0.01; x += 2) box(0.04, 1.05, 0.04, x, y + 0.52, z, black)
   }
-  rail(-len / 2, len / 2, front + 0.15, 0)
-  rail(-len / 2, -9, back + 0.3, top)
+  rail(TC - len / 2, TC + len / 2, front + 0.15, 0)
+  rail(TC - len / 2, -9, back + 0.3, top)
   // Terrace (top level) and the plinth under the clubhouse.
   const houseX0 = -8
   const houseX1 = 26
   const houseFront = back - 1.2
   const houseDepth = 12.5
-  box(len, top, 9, 0, top / 2, back - 4.5, concrete)
+  box(len, top, 9, TC, top / 2, back - 4.5, concrete)
   box(houseX1 - houseX0 + 6, top, houseDepth + 4, (houseX0 + houseX1) / 2, top / 2, houseFront - houseDepth / 2, concrete)
   const hx = (houseX0 + houseX1) / 2
   const hw = houseX1 - houseX0
@@ -1035,9 +1387,12 @@ function buildGantoise(root: THREE.Group, fans: Fan[]): void {
   box(hw - 2, 3.3, 0.15, hx + 1, f0 + 1.65, floorFront, glass)
   for (let x = houseX0 + 2; x <= houseX1; x += 1.7) box(0.08, 3.3, 0.2, x, f0 + 1.65, floorFront + 0.05, black)
   box(hw - 2, 3.3, houseDepth - 1.4, hx + 1, f0 + 1.65, floorFront - (houseDepth - 1.4) / 2 - 0.1, woodMat(hw, 3.3))
-  // Tall timber block at the left end (stairwell), with a glass corner.
+  // Timber block at the left end (as on the photo from the pitch): closed timber on the first
+  // floor, and on the ground floor a glass front with black mullions, one storey high.
   box(6, f1 - g0 + 0.6, houseDepth + 1, houseX0 - 3, g0 + (f1 - g0 + 0.6) / 2, houseFront - houseDepth / 2 + 0.5, woodMat(6, f1 - g0))
-  box(4.5, f1 - g0 - 1, 0.12, houseX0 - 3, g0 + (f1 - g0 - 1) / 2, houseFront + 1.05, glass)
+  box(5.4, 3.2, 0.12, houseX0 - 3, g0 + 1.7, houseFront + 1.05, glass)
+  for (const mx of [-2.7, -0.9, 0.9, 2.7]) box(0.1, 3.2, 0.16, houseX0 - 3 + mx, g0 + 1.7, houseFront + 1.08, black)
+  box(5.6, 0.14, 0.18, houseX0 - 3, g0 + 3.33, houseFront + 1.08, black)
   // Roof: thin dark slab with a timber fascia and a deep overhang; solar panels on top.
   const roofFront = houseFront + 0.8
   box(hw + 9, 0.5, houseDepth + 2, hx - 1.5, f1 + 0.25, roofFront - (houseDepth + 2) / 2, std(0x2b2d31, 0.8))
@@ -1060,17 +1415,19 @@ function buildGantoise(root: THREE.Group, fans: Fan[]): void {
   // Spectators on the terraces and a few on the terrace above.
   const v = new THREE.Vector3()
   for (let r = 0; r < rows; r++) {
-    for (let i = 0; i < 95; i++) {
+    const seats = Math.round(len * 1.5)
+    for (let i = 0; i < seats; i++) {
       if (rand() < 0.62) continue
-      const x = -len / 2 + 0.4 + i * (len / 95)
-      if (Math.abs(x + 16) < 1 || Math.abs(x - 18) < 1) continue
+      const x = TC - len / 2 + 0.4 + i * (len / seats)
+      if (stairs.some((sx) => Math.abs(x - sx) < 1)) continue
       v.set(x, rise * (r + 1), front - r * depth - depth / 2 + 0.1)
-      fans.push({ x: v.x, y: v.y, z: v.z, rot: Math.PI, phase: rand() * 6, team: rand() < 0.75 ? 0 : 1, standing: false })
+      fans.push({ x: v.x + MAIN_X, y: v.y, z: v.z, rot: Math.PI, phase: rand() * 6, team: rand() < 0.75 ? 0 : 1, standing: false })
     }
   }
   for (let i = 0; i < 26; i++) {
-    fans.push({ x: houseX0 + rand() * (hw - 2), y: top, z: back - 0.8 - rand() * 2, rot: Math.PI, phase: rand() * 6, team: 0, standing: true })
+    fans.push({ x: houseX0 + MAIN_X + rand() * (hw - 2), y: top, z: back - 0.8 - rand() * 2, rot: Math.PI, phase: rand() * 6, team: 0, standing: true })
   }
+  into = root
 
   // --- Opposite side (z > 0): black fence, dugouts, trees and houses.
   const far = PITCH.halfW + 5.2
@@ -1084,20 +1441,21 @@ function buildGantoise(root: THREE.Group, fans: Fan[]): void {
     g.position.set(dx, 0, far - 1.6)
     root.add(g)
   }
-  for (let i = 0; i < 34; i++) {
-    const x = -70 + i * 4.3 + (rand() - 0.5) * 2
+  // Trees behind the pavilions (the tennis courts and the road keep their space).
+  for (let i = 0; i < 22; i++) {
+    const x = 4 + i * 2 + (rand() - 0.5) * 2
     const t = rand() < 0.6 ? autumnTree(rand, 0.9 + rand() * 0.4) : pineTree(rand, 0.9 + rand() * 0.6)
-    t.position.set(x, 0, far + 7 + rand() * 6)
+    t.position.set(x, 0, far + 17 + rand() * 7)
     root.add(t)
   }
-  // The red-brick house with white trim, and neighbours.
+  // The red-brick house with white trim, and neighbours, further back.
   const brick = house(9, 8, 7.5, 0xa4523a, 0x3b2f2c)
-  brick.position.set(-30, 0, far + 22)
+  brick.position.set(-72, 0, far + 26)
   brick.rotation.y = Math.PI
   root.add(brick)
   for (let i = 0; i < 4; i++) {
     const h = house(8, 7, 6 + rand() * 2, [0xe9e3d6, 0xd7e3ea, 0xb35a42][i % 3], 0x2f3640)
-    h.position.set(-5 + i * 16, 0, far + 26 + rand() * 4)
+    h.position.set(8 + i * 12, 0, far + 38 + rand() * 4)
     h.rotation.y = Math.PI
     root.add(h)
   }
@@ -1120,22 +1478,63 @@ function buildGantoise(root: THREE.Group, fans: Fan[]): void {
     for (let i = 0; i <= 10; i++) box(0.1, 6.2, 0.1, sx * (PITCH.halfL + 5.6), 3.1, -w / 2 + (i * w) / 10, black, end)
   }
 
-  // --- Padel courts beside the clubhouse: blue courts, glass walls, black frames.
+  // --- Three padel courts beside the clubhouse, side by side along the side-line. Each runs
+  // 20 m away from the pitch: blue floor, net across the middle, glass ends and black frames.
   const padelFloor = std(0x2456a8, 0.9)
   const padelGlass = new THREE.MeshStandardMaterial({ color: 0xd6ecf5, transparent: true, opacity: 0.22, roughness: 0.05 })
-  for (let i = 0; i < 2; i++) {
+  const padelLine = std(0xffffff, 0.6)
+  const padelNet = std(0x111111, 0.7)
+  const padelFront = -(PITCH.halfW + 8)
+  // Centre of the first court: the three run from just right of the terraces to the corner.
+  const PADEL_X = MAIN_X + TC + len / 2 + 6
+  for (let i = 0; i < 3; i++) {
     const g = new THREE.Group()
+    // Built along x (20 m) and turned a quarter so the length points away from the pitch.
     box(20, 0.05, 10, 0, 0.03, 0, padelFloor, g)
-    box(0.04, 0.02, 9.6, 0, 0.07, 0, std(0xffffff, 0.6), g)
-    box(0.05, 0.9, 10, 0, 0.45, 0, std(0x111111, 0.7), g)
+    for (const sx of [-6.95, 6.95]) box(0.05, 0.02, 9.6, sx, 0.07, 0, padelLine, g)
+    box(13.9, 0.02, 0.05, 0, 0.07, 0, padelLine, g)
+    box(0.05, 0.9, 10, 0, 0.45, 0, padelNet, g)
     for (const ex of [-10, 10]) box(0.06, 3, 10, ex, 1.5, 0, padelGlass, g)
-    for (const ez of [-5, 5]) box(20, 3, 0.06, 0, 1.5, ez, padelGlass, g)
-    for (let p = -10; p <= 10; p += 4) for (const ez of [-5, 5]) box(0.08, 4, 0.08, p, 2, ez, black, g)
-    g.position.set(PITCH.halfL + 22 + i * 22.5, 0, -(PITCH.halfW + 18))
+    // Side walls: glass for the first 4 m from each end, open (mesh) in between.
+    for (const ez of [-5, 5]) for (const sx of [-8, 8]) box(4, 3, 0.06, sx, 1.5, ez, padelGlass, g)
+    for (let p = -10; p <= 10; p += 2) for (const ez of [-5, 5]) box(0.08, 4, 0.08, p, 2, ez, black, g)
+    for (const ez of [-5, 5]) box(20, 0.08, 0.08, 0, 4, ez, black, g)
+    g.rotation.y = Math.PI / 2
+    g.position.set(PADEL_X + i * 10.2, 0, padelFront - 10)
     root.add(g)
   }
-  // The big dark sports hall behind.
-  box(60, 7, 28, 30, 3.5, back - houseDepth - 26, std(0x5a5e64, 0.9))
+
+  // --- Two closed sports halls side by side behind the clubhouse and the padel courts: light
+  // concrete walls, a strip of high windows, and dark roofs covered in solar panels with a few
+  // skylights (as on the aerial photo).
+  const hallFront = padelFront - 21.5
+  const hallDepth = 34
+  const solarRoof = (w: number, d: number) => {
+    const tex = solarTexture()
+    tex.repeat.set(w / 2.2, d / 1.4)
+    tex.needsUpdate = true
+    return new THREE.MeshStandardMaterial({ map: tex, roughness: 0.35, metalness: 0.3 })
+  }
+  const hallWall = std(0xb7bbbf, 0.9)
+  const skylight = std(0xe8edf0, 0.4)
+  const halls: [number, number, number][] = [
+    // [left x, right x, height]: behind the clubhouse, and behind the padel courts.
+    [MAIN_X - 10, PADEL_X - 6, 10.5],
+    [PADEL_X - 5.5, PADEL_X + 26, 9.5],
+  ]
+  for (const [x0, x1, h] of halls) {
+    const w = x1 - x0
+    const x = (x0 + x1) / 2
+    const z = hallFront - hallDepth / 2
+    box(w, h, hallDepth, x, h / 2, z, hallWall)
+    box(w - 4, 1.2, 0.1, x, h - 1.8, hallFront + 0.01, glass)
+    for (let wx = x0 + 2; wx <= x1 - 2; wx += 3) box(0.1, 1.2, 0.14, wx, h - 1.8, hallFront + 0.03, black)
+    // Roof with a low parapet; two skylights.
+    box(w, 0.35, hallDepth, x, h + 0.18, z, solarRoof(w, hallDepth))
+    box(w + 0.3, 0.6, 0.3, x, h + 0.3, hallFront, hallWall)
+    box(w + 0.3, 0.6, 0.3, x, h + 0.3, hallFront - hallDepth, hallWall)
+    for (const f of [-0.15, 0.25]) box(2.4, 0.7, 2.4, x + f * w, h + 0.7, z - 3, skylight)
+  }
 
   // --- Slim floodlight masts along both sides.
   const lampMat = new THREE.MeshBasicMaterial({ color: new THREE.Color(0xfff6dc).multiplyScalar(3), toneMapped: false })
@@ -1156,6 +1555,12 @@ function buildGantoise(root: THREE.Group, fans: Fan[]): void {
     }
   }
 
+  const roadCars = addSurroundings(root, rand, { box, concrete, concreteDark, black, glass, woodMat }, {
+    far,
+    hallBack: hallFront - hallDepth,
+    houseLeft: MAIN_X - 14,
+  })
+
   // --- Big white clouds in the sky (as in the photos).
   const cloudMat = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 1, emissive: 0x8a99aa, fog: false })
   const blob = new THREE.IcosahedronGeometry(1, 1)
@@ -1172,6 +1577,7 @@ function buildGantoise(root: THREE.Group, fans: Fan[]): void {
       root.add(m)
     }
   }
+  return [roadCars]
 }
 
 /* ---------------------------------------------------------------- indoor hall (blaashal) */

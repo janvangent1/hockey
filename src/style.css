@@ -389,7 +389,8 @@ body,
   align-items: center;
   justify-content: center;
   pointer-events: auto;
-  background: radial-gradient(ellipse at center, rgba(4, 10, 18, 0.35), rgba(4, 10, 18, 0.75));
+  /* Light, so the aerial view of the ground shows around the menu. */
+  background: radial-gradient(ellipse at center, rgba(4, 10, 18, 0.25), rgba(4, 10, 18, 0.4));
   color: white;
 }
 
