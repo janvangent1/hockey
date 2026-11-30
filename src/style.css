@@ -395,6 +395,8 @@ body,
 
 #menu .card {
   width: min(680px, 92vw);
+  max-height: 96vh;
+  overflow-y: auto;
   background: linear-gradient(160deg, rgba(19, 40, 77, 0.97), rgba(11, 26, 51, 0.97));
   padding: 30px 36px 24px;
   border-radius: 16px;
@@ -546,6 +548,87 @@ body,
 #menu .link:hover {
   color: var(--accent);
   background: rgba(255, 255, 255, 0.06);
+}
+
+/* Notice: the browser uses a weaker graphics chip than the computer has. */
+#menu .gpunote {
+  margin: 14px auto 0;
+  max-width: 560px;
+  padding: 8px 10px;
+  border-radius: 8px;
+  background: rgba(255, 224, 138, 0.1);
+  border: 1px solid rgba(255, 224, 138, 0.35);
+  font-size: 13px;
+  color: rgba(255, 255, 255, 0.85);
+  text-align: left;
+}
+
+#menu .gpunote [hidden],
+#menu .gpunote[hidden] {
+  display: none;
+}
+
+#menu .gcmd p {
+  margin: 8px 0 6px;
+  line-height: 1.5;
+}
+
+#menu .gcode {
+  display: flex;
+  gap: 8px;
+  align-items: flex-start;
+}
+
+#menu .gcode code {
+  flex: 1;
+  max-height: 64px;
+  overflow: auto;
+  padding: 6px 8px;
+  border-radius: 6px;
+  background: rgba(0, 0, 0, 0.35);
+  font: 11px/1.4 Consolas, "Cascadia Mono", monospace;
+  color: #cfe3ff;
+  word-break: break-all;
+  user-select: all;
+}
+
+#menu .gtop {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+#menu .gtop span {
+  flex: 1;
+}
+
+#menu .gpunote .link {
+  font-size: 12px;
+  padding: 4px 8px;
+  white-space: nowrap;
+  color: var(--accent);
+}
+
+#menu .gclose {
+  background: none;
+  color: rgba(255, 255, 255, 0.5);
+  font-size: 18px;
+  line-height: 1;
+  padding: 2px 4px;
+}
+
+#menu .gclose:hover {
+  color: white;
+}
+
+#menu .gpunote ol {
+  margin: 8px 0 2px;
+  padding-left: 20px;
+  line-height: 1.5;
+}
+
+#menu .gpunote b {
+  color: var(--accent);
 }
 
 /* Controls and rules, folded away until asked for. */

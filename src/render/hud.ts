@@ -4,6 +4,7 @@ import type { Device } from '../sim/types'
 import { DIFFICULTIES, DIFFICULTY_ORDER, type DifficultyId } from '../sim/difficulty'
 import { css, OPPONENTS, OPPONENT_ORDER, type OpponentId } from '../sim/teams'
 import type { GameMode } from '../sim/pitch'
+import type { GpuAdvice } from './gpu'
 
 /**
  * Key labels by physical key (event.code). The game is played mostly in Belgium, so the
@@ -37,7 +38,7 @@ function keyboardHints(): string[] {
   return [
     `${k.KeyW} ${k.KeyA} ${k.KeyS} ${k.KeyD} of pijltjes: lopen`,
     'Shift sprinten (beperkt!)',
-    `${k.KeyK} over de grond — tik = pass, inhouden = schot`,
+    `Spatie (of ${k.KeyK}) over de grond — tik = pass, inhouden = schot`,
     `${k.KeyJ} door de lucht — tik = chip, inhouden = hoog (hoge bal bij een speler = fout, enkel op doel)`,
     `${k.KeyL} tackelen`,
     `${k.KeyQ} / Tab andere speler`,
@@ -185,11 +186,21 @@ export class Hud {
             <button class="link" data-mp>Multiplayer</button>
             <button class="link" data-mpleave>Multiplayer verlaten</button>
           </div>
+          <div class="gpunote" data-gpunote hidden>
+            <div class="gtop"><span data-gputitle></span><button class="link" data-gpuhow>Zo los je het op</button><button class="gclose" data-gpuclose title="Niet meer tonen">×</button></div>
+            <div class="gfix" data-gpufix hidden>
+              <ol data-gpusteps></ol>
+              <div class="gcmd" data-gpucmd hidden>
+                <p>Of sneller: open <b>PowerShell</b> (Start → typ <i>PowerShell</i>), plak dit commando, druk op Enter en herstart de browser. Het zet dezelfde Windows-instelling, alleen voor <span data-gpubrowser>deze browser</span>; beheerdersrechten zijn niet nodig.</p>
+                <div class="gcode"><code data-gpucode></code><button class="link" data-gpucopy>Kopieer</button></div>
+              </div>
+            </div>
+          </div>
           <details class="howto">
             <summary>Besturing &amp; regels</summary>
             <p class="help">← → of 1 / 2 / 3 moeilijkheid · <span data-key="KeyT">T</span> tegenstander · Enter om te starten · Controller: stick + A</p>
             <p class="help">Lopen: <b><span data-key="KeyW">Z</span> <span data-key="KeyA">Q</span> <span data-key="KeyS">S</span> <span data-key="KeyD">D</span></b> of de <b>pijltjestoetsen</b>, sprinten met <b>Shift</b>.</p>
-            <p class="help"><b><span data-key="KeyK">K</span></b> / <b>A</b> speelt de bal <b>over de grond</b>, <b><span data-key="KeyJ">J</span></b> / <b>B</b> <b>door de lucht</b>. Tik voor een zachte pass, houd langer in voor een harde pass; helemaal opladen (voorbij het streepje) is een <b>schot</b>. Tackelen: <b><span data-key="KeyL">L</span></b> / <b>X</b>.</p>
+            <p class="help"><b>Spatie</b> (of <b><span data-key="KeyK">K</span></b>) / <b>A</b> speelt de bal <b>over de grond</b>, <b><span data-key="KeyJ">J</span></b> / <b>B</b> <b>door de lucht</b>. Tik voor een zachte pass, houd langer in voor een harde pass; helemaal opladen (voorbij het streepje) is een <b>schot</b>. Tackelen: <b><span data-key="KeyL">L</span></b> / <b>X</b>.</p>
             <p class="help">Andere speler: <b><span data-key="KeyQ">A</span></b> / <b>Tab</b> / <b>LB</b> — nog eens drukken voor de volgende ploegmaat.</p>
             <p class="help">Wissels gebeuren vanzelf bij een onderbreking (na een goal, bal uit, …).</p>
             <p class="help">U10-regels (KBHB): vrije slag op 5 m (zaal 3 m), hoge bal enkel op doel, strafcorner met 3 verdedigers + keeper.</p>
@@ -401,6 +412,35 @@ export class Hud {
     this.startBtn.className = mode === 'pause' ? 'secondary' : 'primary'
     this.startBtn.style.display = this.multiplayer ? 'none' : ''
     this.select(selected)
+  }
+
+  /** A notice in the menu: the browser draws with a weaker graphics chip than the computer has. */
+  showGpuAdvice(advice: GpuAdvice, onDismiss: () => void): void {
+    const q = (s: string) => this.root.querySelector(s) as HTMLElement
+    const note = q('[data-gpunote]')
+    const fix = q('[data-gpufix]')
+    q('[data-gputitle]').textContent = advice.title
+    q('[data-gpusteps]').innerHTML = advice.steps.map((s) => `<li>${s}</li>`).join('')
+    q('[data-gpuhow]').onclick = () => (fix.hidden = !fix.hidden)
+    const cmd = q('[data-gpucmd]')
+    cmd.hidden = advice.command === null
+    if (advice.command) {
+      const command = advice.command
+      q('[data-gpucode]').textContent = command
+      q('[data-gpubrowser]').textContent = advice.browser ?? 'deze browser'
+      const copy = q('[data-gpucopy]')
+      copy.onclick = () => {
+        void navigator.clipboard?.writeText(command).then(() => {
+          copy.textContent = 'Gekopieerd'
+          window.setTimeout(() => (copy.textContent = 'Kopieer'), 2000)
+        })
+      }
+    }
+    ;(this.root.querySelector('[data-gpuclose]') as HTMLElement).onclick = () => {
+      note.hidden = true
+      onDismiss()
+    }
+    note.hidden = false
   }
 
   hideMenu(): void {

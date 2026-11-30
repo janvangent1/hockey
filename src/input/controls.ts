@@ -230,8 +230,9 @@ export class Controls {
       // No separate aiming on the keyboard: the ball goes where the player faces.
       actions.aimActive = false
       actions.sprint = this.keys.has('ShiftLeft') || this.keys.has('ShiftRight')
-      actions.pass = this.keyEdge.has('KeyK') || (this.mousePass && !this.prevMousePass)
-      const passDown = this.keys.has('KeyK') || this.mousePass
+      // Ground pass (tap) or shot (hold): the space bar, or K.
+      actions.pass = this.keyEdge.has('Space') || this.keyEdge.has('KeyK') || (this.mousePass && !this.prevMousePass)
+      const passDown = this.passKeyDown() || this.mousePass
       actions.passHeld = passDown
       actions.passReleased = this.keyWasPass && !passDown
       const shootDown = this.keys.has('KeyJ') || this.mouseShoot
@@ -245,7 +246,7 @@ export class Controls {
     }
 
     this.keyWasShoot = this.keys.has('KeyJ') || this.mouseShoot
-    this.keyWasPass = this.keys.has('KeyK') || this.mousePass
+    this.keyWasPass = this.passKeyDown() || this.mousePass
     this.prevMousePass = this.mousePass
     this.prevMouseShoot = this.mouseShoot
     this.keyEdge.clear()
@@ -254,6 +255,19 @@ export class Controls {
 
   private keyWasShoot = false
   private keyWasPass = false
+
+  private passKeyDown(): boolean {
+    return this.keys.has('Space') || this.keys.has('KeyK')
+  }
+
+  /**
+   * Forget a key that is down: the menu used it (space starts the match), so the match should
+   * not see it as a pass. It counts again from the next press.
+   */
+  swallow(code: string): void {
+    this.keys.delete(code)
+    this.keyEdge.delete(code)
+  }
 
   private keyboardActive(): boolean {
     for (const code of this.keys) {

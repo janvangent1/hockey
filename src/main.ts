@@ -13,6 +13,7 @@ import { runSimTests } from './sim/simtest'
 import { DIFFICULTIES, DIFFICULTY_ORDER, VERSUS, type DifficultyId } from './sim/difficulty'
 import { OPPONENTS, OPPONENT_ORDER, type OpponentId, type OpponentTeam } from './sim/teams'
 import { AutoQuality } from './render/quality'
+import { adviseGpu, rendererName } from './render/gpu'
 import { Post } from './render/post'
 import { setGameMode, type GameMode } from './sim/pitch'
 import { loadBodyTemplate } from './render/body'
@@ -286,6 +287,8 @@ window.addEventListener('keydown', (event) => {
     // Only resuming: the match settings belong to the room.
     if (event.code === 'Enter' || event.code === 'Space') {
       event.preventDefault()
+      // Space is also the pass key: this press only closes the menu.
+      controls.swallow(event.code)
       resume()
     }
     return
@@ -298,6 +301,8 @@ window.addEventListener('keydown', (event) => {
   else if (event.code === 'KeyT') cycleOpponent()
   else if (event.code === 'Enter' || event.code === 'Space') {
     event.preventDefault()
+    // Space is also the pass key: this press only starts or resumes.
+    controls.swallow(event.code)
     if (menuMode === 'pause') resume()
     else if (!hud.loading) startMatch()
   } else if (event.code === 'KeyR' && menuMode === 'pause') startMatch()
@@ -355,11 +360,7 @@ window.addEventListener('keydown', (event) => {
 /** The graphics card as the browser reports it (some browsers hide it). */
 let gpu: string | null = null
 function gpuName(): string {
-  if (gpu === null) {
-    const gl = renderer.getContext()
-    const ext = gl.getExtension('WEBGL_debug_renderer_info')
-    gpu = String(ext ? gl.getParameter(ext.UNMASKED_RENDERER_WEBGL) : gl.getParameter(gl.RENDERER))
-  }
+  gpu ??= rendererName(renderer.getContext())
   return gpu
 }
 
@@ -426,6 +427,17 @@ const quality = new AutoQuality({
   },
 }, !isTouchDevice())
 quality.start()
+
+// Drawing with the processor's built-in chip while a separate card sits unused (or without any
+// graphics hardware): explain in the menu how to switch, until the player closes the notice.
+const GPU_HINT_KEY = 'fieldhockey.gpuHintHidden'
+if (!isTouchDevice()) {
+  void adviseGpu(renderer.getContext()).then((advice) => {
+    if (advice && localStorage.getItem(GPU_HINT_KEY) !== advice.renderer) {
+      hud.showGpuAdvice(advice, () => localStorage.setItem(GPU_HINT_KEY, advice.renderer))
+    }
+  })
+}
 
 /*
  * Multiplayer. The player who made the room (host) runs the match; 20 times a second it sends
