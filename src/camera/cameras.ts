@@ -10,6 +10,9 @@ const LOOK_AHEAD = 12
 /** At full zoom the overview cameras come this much closer (0.6 = 40% of the distance left). */
 const ZOOM_IN = 0.6
 const ZOOM_KEY = 'fieldhockey.zoom'
+/** Width : height the start menu's aerial view is framed for; wider screens get a closer camera. */
+const OVERVIEW_ASPECT = 1.9
+const _v = new THREE.Vector3()
 
 /** Phones and small tablets: the same breakpoint as the compact layout in style.css. */
 export function isSmallScreen(): boolean {
@@ -134,6 +137,22 @@ export class MatchCamera {
     } else {
       this.desired.set(110, 40, 60)
       this.lookAt.set(40, 0, -40)
+    }
+    // Wider than a usual screen: slide the view to the left by the extra width, so the right edge
+    // stays where it was (otherwise it fills up with water) and the extra shows land on the left.
+    const extra = Math.max(0, this.camera.aspect - OVERVIEW_ASPECT)
+    if (extra > 0) {
+      const fwd = _v.subVectors(this.lookAt, this.desired)
+      const halfH = fwd.length() * Math.tan(THREE.MathUtils.degToRad(this.camera.fov / 2))
+      // Screen-left on the ground: perpendicular to the view's direction.
+      const fl = Math.hypot(fwd.x, fwd.z) || 1
+      const lx = fwd.z / fl
+      const lz = -fwd.x / fl
+      const s = halfH * extra
+      this.desired.x += lx * s
+      this.desired.z += lz * s
+      this.lookAt.x += lx * s
+      this.lookAt.z += lz * s
     }
     const k = dt === 0 ? 1 : 1 - Math.exp(-2.5 * dt)
     this.camera.position.lerp(this.desired, k)

@@ -71,6 +71,9 @@ export class TouchControls {
       this.state.moveY = 0
       this.knob.style.transform = 'translate(-50%, -50%)'
       this.base.classList.remove('on')
+      // Back to its resting place in the bottom-left corner (see style.css).
+      this.base.style.left = ''
+      this.base.style.top = ''
     }
     zone.addEventListener('pointerup', release)
     zone.addEventListener('pointercancel', release)

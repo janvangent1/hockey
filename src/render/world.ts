@@ -1091,6 +1091,50 @@ function solarTexture(): THREE.CanvasTexture {
   return tex
 }
 
+/** Width of the Watersportbaan (metres). */
+const WATER_WIDTH = 65
+
+/**
+ * The second, smaller blue hockey pitch: `len` along x, `wid` across. White border, centre line
+ * and a shooting circle at each end (two quarter circles joined by a straight line).
+ */
+function secondPitchTexture(len: number, wid: number, circleR: number): THREE.CanvasTexture {
+  const s = 8
+  const [c, g] = canvas2d(len * s, wid * s)
+  g.fillStyle = '#2458c4'
+  g.fillRect(0, 0, c.width, c.height)
+  g.strokeStyle = '#ffffff'
+  g.lineWidth = 0.1 * s
+  const m = 0.5
+  g.strokeRect(m * s, m * s, (len - 2 * m) * s, (wid - 2 * m) * s)
+  g.beginPath()
+  g.moveTo((len / 2) * s, m * s)
+  g.lineTo((len / 2) * s, (wid - m) * s)
+  g.stroke()
+  const cy = wid / 2
+  for (const [x, dir] of [[m, 1], [len - m, -1]] as const) {
+    // A quarter circle round each post (1.83 m either side of the middle), joined by a straight
+    // line: drawn point by point, bulging into the pitch.
+    g.beginPath()
+    for (let k = 0; k <= 16; k++) {
+      const a = (k / 16) * (Math.PI / 2)
+      const px = x + dir * circleR * Math.sin(a)
+      const py = cy - 1.83 - circleR * Math.cos(a)
+      if (k === 0) g.moveTo(px * s, py * s)
+      else g.lineTo(px * s, py * s)
+    }
+    for (let k = 0; k <= 16; k++) {
+      const a = (k / 16) * (Math.PI / 2)
+      g.lineTo((x + dir * circleR * Math.cos(a)) * s, (cy + 1.83 + circleR * Math.sin(a)) * s)
+    }
+    g.stroke()
+  }
+  const tex = new THREE.CanvasTexture(c)
+  tex.colorSpace = THREE.SRGBColorSpace
+  tex.anisotropy = 8
+  return tex
+}
+
 /** Where the land ends and the Watersportbaan begins, east of the pitch (x, metres). */
 function waterX(): number {
   return PITCH.halfL + 41
@@ -1176,15 +1220,47 @@ function addSurroundings(
   flat(bike + 3.5, bike + 5, z0, z1, verge)
   flat(bike + 5, bike + 7.5, z0, z1, ground(0x8a6646, 1))
   flat(bike + 7.5, wx, z0, z1, verge)
-  // Quay edge, and the water out to the horizon.
+  // Quay edges, and the Watersportbaan between them: a long, straight rowing canal.
+  const bank = wx + WATER_WIDTH
   box(0.8, 0.5, z1 - z0, wx, 0.05, 0, concrete)
+  box(0.8, 0.5, z1 - z0, bank, 0.05, 0, concrete)
   const water = new THREE.Mesh(
-    new THREE.PlaneGeometry(350 - wx + 40, 700),
+    new THREE.PlaneGeometry(WATER_WIDTH, 700),
     new THREE.MeshStandardMaterial({ color: 0x2f5c63, roughness: 0.1, metalness: 0.15, envMapIntensity: 1.6 }),
   )
   water.rotation.x = -Math.PI / 2
-  water.position.set((wx + 390) / 2, -0.25, 0)
+  water.position.set(wx + WATER_WIDTH / 2, -0.25, 0)
   root.add(water)
+  // The far bank: grass, the Zuiderlaan with cars parked along it, a row of trees, and offices.
+  const farLand = new THREE.Mesh(new THREE.PlaneGeometry(420 - bank, 700), std(0x5b8a4a, 1))
+  farLand.rotation.x = -Math.PI / 2
+  farLand.position.set((bank + 420) / 2, -0.05, 0)
+  farLand.receiveShadow = true
+  root.add(farLand)
+  const zuid = bank + 9
+  flat(zuid, zuid + 7, z0, z1, asphalt)
+  for (let z = z0; z < z1; z += 12) flat(zuid + 3.42, zuid + 3.58, z, z + 5, paint, 0.01)
+  flat(zuid + 7, zuid + 9.5, z0, z1, ground(0x9d9d98, 0.9))
+  for (let z = -180; z <= 180; z += 5.4) {
+    if (rand() < 0.3) continue
+    const c = car(pick(), carGlass, under)
+    c.rotation.y = rand() < 0.5 ? Math.PI / 2 : -Math.PI / 2
+    c.position.set(zuid + 8.2, 0, z)
+    root.add(c)
+  }
+  for (let z = -200; z <= 200; z += 11 + rand() * 4) {
+    const t = autumnTree(rand, 0.9 + rand() * 0.4)
+    t.position.set(bank + 4 + rand() * 2, 0, z)
+    root.add(t)
+  }
+  const offices = [0xe4e4e0, 0xcfd6dc, 0xb9b2a6, 0xdcd6cc]
+  for (let z = -170; z <= 170; z += 30 + rand() * 20) {
+    const h = 9 + rand() * 14
+    const w = 16 + rand() * 12
+    const ox = zuid + 30 + rand() * 6
+    box(18, h, w, ox, h / 2, z, std(offices[Math.floor(rand() * offices.length)], 0.85))
+    for (let f = 2.5; f < h - 1; f += 3.2) box(18.1, 1.1, w - 2, ox, f, z, m.glass)
+  }
   // Street lights along the road.
   for (let z = -150; z <= 150; z += 30) {
     box(0.16, 8, 0.16, lanesA + 8.2, 4, z, black)
@@ -1236,26 +1312,76 @@ function addSurroundings(
   box(2.6, 2.4, 2.4, 0, 2.4, far + 1.8, std(0xf3f3f0, 0.6))
   box(2.2, 0.9, 0.06, 0, 2.6, far + 0.58, m.glass)
 
-  // Clay tennis courts behind the pavilions, between two floodlight masts, with a dark green fence.
+  // Behind the pavilions, as on the aerial photo: a smaller second hockey pitch on the east,
+  // clay tennis courts to the west of it and in a row below it. Everything runs the same way
+  // as the main pitch.
   const clay = ground(0xb5562f, 0.95)
+  const clayLine = ground(0xf2efe8, 0.6)
+  clayLine.polygonOffsetFactor = -4
+  clayLine.polygonOffsetUnits = -4
+  const fenceGlass = new THREE.MeshStandardMaterial({ color: 0x24412f, transparent: true, opacity: 0.35 })
   const fence = std(0x24412f, 0.8)
-  for (let i = 0; i < 2; i++) {
-    const cx = -29 + i * 18
-    const cz = far + 30
-    flat(cx - 9, cx + 9, cz - 18, cz + 18, clay)
-    for (const lx of [-5.5, 5.5]) flat(cx + lx - 0.05, cx + lx + 0.05, cz - 11.9, cz + 11.9, paint, 0.01)
-    for (const lz of [-11.9, 11.9, 0]) flat(cx - 5.5, cx + 5.5, cz + lz - 0.05, cz + lz + 0.05, paint, 0.01)
-    box(11, 1, 0.05, cx, 0.5, cz, std(0xf2f2ee, 0.7))
+  const netMat = std(0xf2f2ee, 0.7)
+  /** A clay court (36 x 18 m with its run-off) centred on (cx, cz), length along x. */
+  const court = (cx: number, cz: number) => {
+    flat(cx - 18, cx + 18, cz - 9, cz + 9, clay)
+    const line = (x0: number, x1: number, z0: number, z1: number) => flat(x0, x1, z0, z1, clayLine, 0.01)
+    for (const lz of [-5.49, -4.11, 4.11, 5.49]) line(cx - 11.89, cx + 11.89, cz + lz - 0.05, cz + lz + 0.05)
+    for (const lx of [-11.89, 11.89]) line(cx + lx - 0.05, cx + lx + 0.05, cz - 5.49, cz + 5.49)
+    for (const lx of [-6.4, 6.4]) line(cx + lx - 0.05, cx + lx + 0.05, cz - 4.11, cz + 4.11)
+    line(cx - 6.4, cx + 6.4, cz - 0.05, cz + 0.05)
+    box(0.05, 1, 11, cx, 0.5, cz, netMat)
   }
-  for (const [fx, fz, w, d] of [[-20, far + 12, 36, 0.06], [-20, far + 48, 36, 0.06], [-38, far + 30, 0.06, 36], [-2, far + 30, 0.06, 36]] as const) {
-    box(w, 3, d, fx, 1.5, fz, new THREE.MeshStandardMaterial({ color: 0x24412f, transparent: true, opacity: 0.35 }))
+  /** A fenced block of courts: x0..x1, z0..z1. */
+  const block = (x0: number, x1: number, z0: number, z1: number) => {
+    for (const [fx, fz, w, d] of [[(x0 + x1) / 2, z0, x1 - x0, 0.06], [(x0 + x1) / 2, z1, x1 - x0, 0.06], [x0, (z0 + z1) / 2, 0.06, z1 - z0], [x1, (z0 + z1) / 2, 0.06, z1 - z0]] as const) {
+      box(w, 3, d, fx, 1.5, fz, fenceGlass)
+    }
+    for (let fx = x0; fx <= x1 + 0.01; fx += 4) for (const fz of [z0, z1]) box(0.08, 3.1, 0.08, fx, 1.55, fz, fence)
   }
-  for (let fx = -38; fx <= -2; fx += 4) for (const fz of [far + 12, far + 48]) box(0.08, 3.1, 0.08, fx, 1.55, fz, fence)
+  const t0 = far + 12
+  // West of the second pitch: two blocks of two courts side by side, the outer one by the car park.
+  court(-66, t0 + 10)
+  court(-66, t0 + 28)
+  block(-84, -48, t0 + 1, t0 + 37)
+  court(-26, t0 + 13)
+  court(-26, t0 + 31)
+  block(-44, -8, t0 + 4, t0 + 40)
+  // The second pitch.
+  const p2len = 56
+  const p2wid = 46
+  const p2x = 22
+  const p2z = t0 + 2 + p2wid / 2 + 2
+  flat(p2x - p2len / 2 - 2, p2x + p2len / 2 + 2, p2z - p2wid / 2 - 2, p2z + p2wid / 2 + 2, ground(0x1f3f86, 0.9))
+  const p2Mat = new THREE.MeshStandardMaterial({ map: secondPitchTexture(p2len, p2wid, 12), roughness: 0.66 })
+  // Pulled forward more than the surround under it, so the lines always win.
+  p2Mat.polygonOffset = true
+  p2Mat.polygonOffsetFactor = -4
+  p2Mat.polygonOffsetUnits = -4
+  const p2 = new THREE.Mesh(new THREE.PlaneGeometry(p2len, p2wid), p2Mat)
+  p2.rotation.x = -Math.PI / 2
+  p2.position.set(p2x, 0.03, p2z)
+  p2.receiveShadow = true
+  root.add(p2)
+  const white = std(0xf4f4f4, 0.5)
+  for (const sx of [-1, 1]) {
+    const goal = new THREE.Group()
+    box(0.06, 0.06, 3.66, 0, 2.14, 0, white, goal)
+    for (const gz of [-1.83, 1.83]) box(0.06, 2.14, 0.06, 0, 1.07, gz, white, goal)
+    goal.position.set(p2x + sx * (p2len / 2 - 0.5), 0, p2z)
+    root.add(goal)
+  }
+  for (let fx = p2x - p2len / 2 - 2; fx <= p2x + p2len / 2 + 2.01; fx += 4) box(0.06, 3, 0.06, fx, 1.5, p2z + p2wid / 2 + 2, black)
+  // Below it, a row of two more courts.
+  const rowZ = p2z + p2wid / 2 + 13
+  court(p2x - 18, rowZ)
+  court(p2x + 18, rowZ)
+  block(p2x - 36, p2x + 36, rowZ - 9, rowZ + 9)
 
   // --- West: the street Halfweg with parked cars along it, and the park's trees beyond.
   const w0 = -PITCH.halfL - 16
-  flat(w0 - 6, w0, -140, 60, asphalt)
-  flat(w0, w0 + 2.4, -140, 60, ground(0x9d9d98, 0.9))
+  flat(w0 - 6, w0, -140, 36, asphalt)
+  flat(w0, w0 + 2.4, -140, 36, ground(0x9d9d98, 0.9))
   for (let z = -80; z <= 10; z += 5.2) {
     if (rand() < 0.25) continue
     const c = car(pick(), carGlass, under)
@@ -1443,19 +1569,19 @@ function buildGantoise(root: THREE.Group, fans: Fan[]): Updatable[] {
   }
   // Trees behind the pavilions (the tennis courts and the road keep their space).
   for (let i = 0; i < 22; i++) {
-    const x = 4 + i * 2 + (rand() - 0.5) * 2
+    const x = -90 + i * 6.5 + (rand() - 0.5) * 3
     const t = rand() < 0.6 ? autumnTree(rand, 0.9 + rand() * 0.4) : pineTree(rand, 0.9 + rand() * 0.6)
-    t.position.set(x, 0, far + 17 + rand() * 7)
+    t.position.set(x, 0, (x < -10 ? far + 58 : far + 100) + rand() * 10)
     root.add(t)
   }
   // The red-brick house with white trim, and neighbours, further back.
   const brick = house(9, 8, 7.5, 0xa4523a, 0x3b2f2c)
-  brick.position.set(-72, 0, far + 26)
+  brick.position.set(-100, 0, far + 30)
   brick.rotation.y = Math.PI
   root.add(brick)
   for (let i = 0; i < 4; i++) {
     const h = house(8, 7, 6 + rand() * 2, [0xe9e3d6, 0xd7e3ea, 0xb35a42][i % 3], 0x2f3640)
-    h.position.set(8 + i * 12, 0, far + 38 + rand() * 4)
+    h.position.set(-75 + i * 13, 0, far + 75 + rand() * 4)
     h.rotation.y = Math.PI
     root.add(h)
   }
@@ -1529,16 +1655,35 @@ function buildGantoise(root: THREE.Group, fans: Fan[]): Updatable[] {
     box(w, h, hallDepth, x, h / 2, z, hallWall)
     box(w - 4, 1.2, 0.1, x, h - 1.8, hallFront + 0.01, glass)
     for (let wx = x0 + 2; wx <= x1 - 2; wx += 3) box(0.1, 1.2, 0.14, wx, h - 1.8, hallFront + 0.03, black)
-    // Roof with a low parapet; two skylights.
-    box(w, 0.35, hallDepth, x, h + 0.18, z, solarRoof(w, hallDepth))
-    box(w + 0.3, 0.6, 0.3, x, h + 0.3, hallFront, hallWall)
-    box(w + 0.3, 0.6, 0.3, x, h + 0.3, hallFront - hallDepth, hallWall)
-    for (const f of [-0.15, 0.25]) box(2.4, 0.7, 2.4, x + f * w, h + 0.7, z - 3, skylight)
+    // A low-pitched roof with its ridge along the hall, both slopes covered in solar panels, and
+    // a skylight on each slope (as on the aerial photo). The gable ends are closed in concrete.
+    const rise = 2.2
+    const half = hallDepth / 2
+    const gable = new THREE.Shape()
+    gable.moveTo(-half, 0)
+    gable.lineTo(half, 0)
+    gable.lineTo(0, rise)
+    gable.closePath()
+    const gableGeo = new THREE.ExtrudeGeometry(gable, { depth: w, bevelEnabled: false })
+    gableGeo.rotateY(Math.PI / 2)
+    gableGeo.translate(x0, h, z)
+    const attic = new THREE.Mesh(gableGeo, hallWall)
+    root.add(attic)
+    const slope = Math.atan2(rise, half)
+    const slopeLen = Math.hypot(rise, half) + 0.4
+    for (const side of [1, -1]) {
+      const panel = box(w + 0.4, 0.25, slopeLen, x, h + rise / 2 + 0.12, z + (side * half) / 2, solarRoof(w, slopeLen))
+      panel.rotation.x = side * slope
+      for (const f of [-0.2, 0.25]) {
+        const sky = box(2.4, 0.6, 2.4, x + f * w, h + rise / 2 + 0.4, z + (side * half) / 2, skylight)
+        sky.rotation.x = side * slope
+      }
+    }
   }
 
   // --- Slim floodlight masts along both sides.
   const lampMat = new THREE.MeshBasicMaterial({ color: new THREE.Color(0xfff6dc).multiplyScalar(3), toneMapped: false })
-  for (const mx of [-40, 0, 40]) {
+  for (const [i, mx] of [-40, 0, 40].entries()) {
     for (const sz of [1, -1]) {
       const g = new THREE.Group()
       box(0.25, 22, 0.25, 0, 11, 0, std(0x9aa3ad, 0.5, 0.6), g)
@@ -1550,7 +1695,8 @@ function buildGantoise(root: THREE.Group, fans: Fan[]): Updatable[] {
         g.add(l)
       }
       // On the far side the masts stand well back, behind the side-line camera.
-      g.position.set(mx, 0, sz > 0 ? PITCH.halfW + 34 : -(PITCH.halfW + 6.8))
+      // On the far side they stand between the tennis courts and the second pitch, and at its edges.
+      g.position.set(sz > 0 ? [-46, -7, 51][i] : mx, 0, sz > 0 ? PITCH.halfW + 70 : -(PITCH.halfW + 6.8))
       root.add(g)
     }
   }

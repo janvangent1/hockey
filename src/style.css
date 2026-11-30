@@ -875,10 +875,13 @@ body,
   pointer-events: auto;
 }
 
+/* Resting in the bottom-left corner, a thumb's reach from the edges, whatever the screen's width
+   (a percentage put it towards the middle on wide tablets). Touching the zone moves it under
+   the thumb; letting go brings it back here. */
 #touch .t-base {
   position: fixed;
-  left: 16%;
-  top: 72%;
+  left: calc(env(safe-area-inset-left, 0px) + 105px);
+  top: calc(100% - env(safe-area-inset-bottom, 0px) - 105px);
   width: 130px;
   height: 130px;
   margin: -65px 0 0 -65px;
@@ -1104,6 +1107,8 @@ body.training .status {
   }
 
   #touch .t-base {
+    left: calc(env(safe-area-inset-left, 0px) + 80px);
+    top: calc(100% - env(safe-area-inset-bottom, 0px) - 80px);
     width: 104px;
     height: 104px;
     margin: -52px 0 0 -52px;

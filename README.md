@@ -13,9 +13,9 @@ Online te spelen op **https://hockey.jbouquet.be**.
 - **Reclameborden** rond het veld met de hoofdpartner (Degroof Petercam) en de platinum partners van Gantoise (ACG, CMB.TECH, Delirium, Exmar, Marsh), afgewisseld met clubteksten. De borden schuiven, en elke kant toont een ander stuk. De logo's komen van de partnerpagina van gantoise.be en staan in `public/sponsors/`.
 - **Clubomgeving** zoals op de luchtfoto's:
   - aan de tribunekant het clubhuis met de tribune, en ernaast drie padelvelden, naast elkaar langs de zijlijn;
-  - daarachter twee gesloten sporthallen met zonnepanelen op het dak, en de parking;
-  - aan de oostkant een fietspad, de Noorderlaan met een paar auto's (die rijden op de stand ultra), en langs het water een tweede fietspad en de finse piste, met daarachter de Watersportbaan;
-  - aan de overkant lage zittreden, paviljoenen met een groen dak en gravel-tennisvelden;
+  - daarachter twee gesloten sporthallen met een licht hellend zadeldak vol zonnepanelen, en de parking;
+  - aan de oostkant een fietspad, de Noorderlaan met een paar auto's (die rijden op de stand ultra), en langs het water een tweede fietspad en de finse piste, met daarachter de Watersportbaan en aan de overkant de Zuiderlaan;
+  - aan de overkant lage zittreden en paviljoenen met een groen dak, daarachter een tweede, kleiner hockeyveld en gravel-tennisvelden;
   - aan de westkant de straat Halfweg met geparkeerde auto's, en het park.
 - **Training:** dribbel door 5 poortjes en scoor zo snel mogelijk. Gemist poortje = +2 s, je beste tijd wordt onthouden (apart voor veld en zaal).
 - **Multiplayer** met z'n tweeën via internet: een lobby met chat, kamers, en spraak met een microfoonknop.
