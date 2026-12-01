@@ -1,6 +1,6 @@
 # Gantoise Hockey
 
-Een 3D-hockeyspel voor in de browser, oorspronkelijk gemaakt voor de U10-B4 van Hockey club Gantoise. Je speelt altijd met Gantoise, 8 tegen 8 op het veld of 6 tegen 6 in de zaal, met de Belgische jeugdregels van je leeftijdscategorie: kies **U10** of **U12** in het menu. In U10 speel je met de spelers van de U10-B4.
+Een 3D-hockeyspel voor in de browser, oorspronkelijk gemaakt voor de U10-B4 van Hockey club Gantoise. Je speelt altijd met Gantoise: **U10** of **U12** (8 tegen 8 op het veld, 6 tegen 6 in de zaal, Belgische jeugdregels) of **Senioren** (11 tegen 11, FIH-regels). In U10 speel je met de spelers van de U10-B4.
 
 Online te spelen op **https://hockey.jbouquet.be**.
 
@@ -26,7 +26,7 @@ Online te spelen op **https://hockey.jbouquet.be**.
   - *Samen tegen de computer (2 tot en met 4):* iedereen bij Gantoise, tegen een computerploeg naar keuze. Starten kan vanaf twee spelers.
   - Valt iemand weg tijdens een wedstrijd met drie of vier, dan neemt de computer die speler over en spelen de anderen verder.
   - Een tackle telt zoals je hem op je eigen scherm ziet: is hij daar raak, dan krijg je de bal, ook al loopt je scherm als gast een fractie achter.
-- **Spelersnamen en wissels:** de ploeg van 10 wordt elke wedstrijd door elkaar gezet (ook de keeper), en de bank wisselt vanzelf bij een onderbreking. De tegenstander heeft ook conditie en wissels.
+- **Spelersnamen en wissels:** bij U10 en U12 is de ploeg 10 spelers (8 starten op het veld), bij senioren 16 (11 starten). Elke wedstrijd wordt de ploeg door elkaar gezet (ook de keeper), en de bank wisselt vanzelf bij een onderbreking. De tegenstander heeft ook conditie en wissels.
 - **Conditiebalk:** sprinten is beperkt; wie uitgeput is, loopt even trager.
 - **Scheidsrechters** fluiten met de echte FIH-gebaren (vrije slag, voetfout, gevaarlijk spel, strafcorner, strafbal, goal, …). De camera zoomt kort op de scheids.
 - **Camera wisselt mee van kant:** in de tweede helft gaat de zijcamera naar de andere zijlijn, zodat je ploeg altijd naar rechts aanvalt.
@@ -95,6 +95,10 @@ Het spel volgt de jeugdregels van de KBHB/ARBH. De tabel hieronder is U10. **U12
 Twee bewuste afwijkingen:
 - Het spel gebruikt het **volledige veld**. Echte U10-wedstrijden spelen dwars op een half veld. Daarom ligt de lange corner op de 23 m-lijn en niet op de middellijn.
 - **Backstick** bestaat niet in het spel: spelers spelen altijd met de platte kant.
+
+## Regels (senioren)
+
+**Senioren** volgen de FIH-regels, op het veld en in de zaal. Op het veld is dat 11 tegen 11 in 4 kwarten. Bij een strafcorner staan 4 verdedigers + keeper in de goal; de andere verdedigers wachten voorbij de middellijn. Een hoge bal mag, behalve als die gevaarlijk is bij een tegenstander. De keeper mag verder uit de cirkel dan de 5 m van de jeugd. In de zaal blijft het 6 tegen 6, zonder slaan, en een opzettelijke fout in de cirkel is een strafbal. De speeltijd is ingekort zoals bij de jeugd (ongeveer 12 minuten spelen).
 
 ## Zelf draaien
 

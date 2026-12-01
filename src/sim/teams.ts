@@ -19,7 +19,10 @@ export interface OpponentTeam {
   number: string
   /** Goalkeeper shirt colour. */
   gk: number
-  /** Squad of 10: 8 start (shuffled each match), 2 start on the bench. */
+  /**
+   * Squad of 16. Youth categories use the first 10 (8 start, 2 on the bench); senioren use all 16
+   * (11 start outdoors). Shuffled each match.
+   */
   names: string[]
 }
 
@@ -34,7 +37,7 @@ export const OPPONENTS: Record<OpponentId, OpponentTeam> = {
     socks: 0xd62839,
     number: '#ffffff',
     gk: 0x14a56a,
-    names: ['Wout', 'Seppe', 'Bram', 'Jasper', 'Milan', 'Tuur', 'Senne', 'Lowie', 'Jarne', 'Arne'],
+    names: ['Wout', 'Seppe', 'Bram', 'Jasper', 'Milan', 'Tuur', 'Senne', 'Lowie', 'Jarne', 'Arne', 'Dries', 'Niels', 'Hannes', 'Quinten', 'Simon', 'Bas'],
   },
   draken: {
     id: 'draken',
@@ -46,7 +49,7 @@ export const OPPONENTS: Record<OpponentId, OpponentTeam> = {
     socks: 0x1f8a4c,
     number: '#ffffff',
     gk: 0xf0a202,
-    names: ['Warre', 'Mathis', 'Ferre', 'Rune', 'Stan', 'Jens', 'Cyriel', 'Lander', 'Gilles', 'Joren'],
+    names: ['Warre', 'Mathis', 'Ferre', 'Rune', 'Stan', 'Jens', 'Cyriel', 'Lander', 'Gilles', 'Joren', 'Pieter', 'Koen', 'Maarten', 'Ruben', 'Stijn', 'Wouter'],
   },
   panters: {
     id: 'panters',
@@ -58,7 +61,7 @@ export const OPPONENTS: Record<OpponentId, OpponentTeam> = {
     socks: 0xf5c400,
     number: '#f5c400',
     gk: 0xd23b4a,
-    names: ['Wannes', 'Jef', 'Robbe', 'Sander', 'Thibo', 'Vic', 'Nand', 'Kobe', 'Daan', 'Toon'],
+    names: ['Wannes', 'Jef', 'Robbe', 'Sander', 'Thibo', 'Vic', 'Nand', 'Kobe', 'Daan', 'Toon', 'Jonas', 'Thomas', 'Brecht', 'Dieter', 'Gert', 'Yves'],
   },
   zeemeeuwen: {
     id: 'zeemeeuwen',
@@ -70,7 +73,7 @@ export const OPPONENTS: Record<OpponentId, OpponentTeam> = {
     socks: 0x14213d,
     number: '#14213d',
     gk: 0x14a56a,
-    names: ['Briek', 'Pim', 'Odin', 'Mauro', 'Lars', 'Mats', 'Ward', 'Tibo', 'Siebe', 'Lukas'],
+    names: ['Briek', 'Pim', 'Odin', 'Mauro', 'Lars', 'Mats', 'Ward', 'Tibo', 'Siebe', 'Lukas', 'Jelle', 'Sam', 'Klaas', 'Raf', 'Wim', 'Joost'],
   },
 }
 

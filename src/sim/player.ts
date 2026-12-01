@@ -24,10 +24,10 @@ interface Slot {
 }
 
 /**
- * 8-a-side (U10 / U12 hockey): a goalkeeper, 3 defenders, 3 midfielders and 1 striker.
+ * 8-a-side (U10 / U12): a goalkeeper, 3 defenders, 3 midfielders and 1 striker.
  * Lanes are wider than in 11-a-side so 7 outfield players still cover the width.
  */
-const SHAPE: Slot[] = [
+const SHAPE_8: Slot[] = [
   { role: 'GK', label: 'K', depth: 0.045, lane: 0, number: 1 },
   { role: 'LB', label: 'LV', depth: 0.22, lane: -0.72, number: 2 },
   { role: 'LCB', label: 'CV', depth: 0.18, lane: 0, number: 3 },
@@ -38,13 +38,35 @@ const SHAPE: Slot[] = [
   { role: 'ST', label: 'SP', depth: 0.72, lane: 0, number: 8 },
 ]
 
-/** Players per team. */
-export const TEAM_SIZE = SHAPE.length
+/** 11-a-side (senioren): a back four, three midfielders and three forwards. */
+const SHAPE_11: Slot[] = [
+  { role: 'GK', label: 'K', depth: 0.04, lane: 0, number: 1 },
+  { role: 'LB', label: 'LV', depth: 0.2, lane: -0.78, number: 2 },
+  { role: 'LCB', label: 'LCV', depth: 0.16, lane: -0.28, number: 3 },
+  { role: 'RCB', label: 'RCV', depth: 0.16, lane: 0.28, number: 4 },
+  { role: 'RB', label: 'RV', depth: 0.2, lane: 0.78, number: 5 },
+  { role: 'LM', label: 'LM', depth: 0.42, lane: -0.72, number: 6 },
+  { role: 'CM', label: 'CM', depth: 0.4, lane: 0, number: 7 },
+  { role: 'RM', label: 'RM', depth: 0.42, lane: 0.72, number: 8 },
+  { role: 'LW', label: 'LS', depth: 0.68, lane: -0.55, number: 9 },
+  { role: 'ST', label: 'SP', depth: 0.74, lane: 0, number: 10 },
+  { role: 'RW', label: 'RS', depth: 0.68, lane: 0.55, number: 11 },
+]
+
+/** The line-up of the category being played (8-a-side for the youth, 11-a-side for senioren). */
+export function teamShape(): Slot[] {
+  return category().outdoor.onField > 8 ? SHAPE_11 : SHAPE_8
+}
+
+/** Players per team, including those who sit out indoors. */
+export function teamSize(): number {
+  return teamShape().length
+}
 
 /**
- * The user's team (team 0) is always Gantoise: a squad of 10, named per age category (see
- * category.ts). Each match the line-up is shuffled: a random keeper, and two random players start
- * on the bench. Shirt numbers follow the squad's order (1..10).
+ * The user's team (team 0) is always Gantoise, named per category (see category.ts). Each match
+ * the line-up is shuffled: a random keeper, and the rest of the squad starts on the bench.
+ * Shirt numbers follow the squad's order.
  */
 export function gantoiseSquad(): string[] {
   return category().squad
@@ -89,13 +111,15 @@ function makePlayer(index: number, team: TeamId, slot: Slot, name: string): Play
 }
 
 export function createRoster(): Player[] {
+  const shape = teamShape()
+  const size = shape.length
   const players: Player[] = []
-  SHAPE.forEach((slot, i) => {
+  shape.forEach((slot, i) => {
     const p = makePlayer(i, 0, slot, gantoiseSquad()[i])
     Object.assign(p, squadIdentity(i))
     players.push(p)
   })
-  SHAPE.forEach((slot, i) => players.push(makePlayer(TEAM_SIZE + i, 1, slot, OPPONENTS.leeuwen.names[i])))
+  shape.forEach((slot, i) => players.push(makePlayer(size + i, 1, slot, OPPONENTS.leeuwen.names[i])))
   return players
 }
 

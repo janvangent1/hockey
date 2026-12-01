@@ -92,6 +92,7 @@ export class Replay {
     this.show = this.frames.filter((f) => f.t >= plan.at - plan.before && f.t <= plan.at + plan.after)
     if (this.show.length < 30) return false
     this.view.opponent = match.opponent
+    this.view.syncShape()
     this.spot = plan.spot
     this.planAt = plan.at
     this.apply(0)

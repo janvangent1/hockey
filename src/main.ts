@@ -251,7 +251,7 @@ function selectCategory(id: CategoryId): void {
   localStorage.setItem(CATEGORY_KEY, id)
   setCategory(id)
   match.startMatch()
-  match.players.forEach((_, i) => actors.rebuild(i, match))
+  actors.fit(match)
 }
 
 function cycleOpponent(): void {
@@ -865,6 +865,7 @@ function beginMultiplayer(room: RoomView, role: 'host' | 'guest', seat: number):
   // The other humans. The host steers them by seat; a guest learns them from the snapshots.
   match.others = role === 'host' ? room.members.slice(1).map((m) => ({ controlled: 0, team: m.team, charging: false, shotPower: 0, passCharging: false, passPower: 0, lift: 0 })) : []
   match.startMatch()
+  actors.fit(match)
   remotes.clear()
   peerPings.clear()
   snapGaps.length = 0
@@ -906,8 +907,8 @@ function endMultiplayer(): void {
   hud.selectOpponent(opponentId)
   rebuildWorld(OPPONENTS[opponentId])
   match.startMatch()
-  // New line-ups: rebuild every model.
-  match.players.forEach((_, i) => actors.rebuild(i, match))
+  // New line-ups, and a different number of players when the age category changed.
+  actors.fit(match)
   menuMode = 'start'
   hud.showMenu('start', selected)
 }

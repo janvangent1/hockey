@@ -58,9 +58,17 @@ export type GameMode = 'outdoor' | 'indoor'
 /** Indoor: side-boards keep the ball in, and the ball runs faster on the smooth floor. */
 export const MODE = { indoor: false }
 
+/** Category.ts fills this in, so a mode switch also applies that category's player count and periods. */
+let afterMode: () => void = () => {}
+
+export function onModeSet(fn: () => void): void {
+  afterMode = fn
+}
+
 export function setGameMode(mode: GameMode): void {
   MODE.indoor = mode === 'indoor'
   Object.assign(PITCH, MODE.indoor ? INDOOR : OUTDOOR)
+  afterMode()
 }
 
 export function inCircle(x: number, z: number, goalPositive: boolean): boolean {

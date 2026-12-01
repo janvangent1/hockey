@@ -1565,6 +1565,20 @@ export class Actors {
     match.events.length = 0
   }
 
+  /** Rebuild every model so the rig count matches the roster (8-a-side or 11-a-side). */
+  fit(match: Match): void {
+    while (this.rigs.length > match.players.length) {
+      const rig = this.rigs.pop()
+      if (rig) this.scene.remove(rig.root)
+    }
+    for (let i = 0; i < match.players.length; i++) {
+      if (this.rigs[i]) this.scene.remove(this.rigs[i].root)
+      const rig = this.makeRig(match.players[i])
+      if (i < this.rigs.length) this.rigs[i] = rig
+      else this.rigs.push(rig)
+    }
+  }
+
   /** Rebuild one player's model (multiplayer: the host put a different player in this spot). */
   rebuild(index: number, match: Match): void {
     this.scene.remove(this.rigs[index].root)

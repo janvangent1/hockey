@@ -18,12 +18,13 @@ import {
   type Identity,
   JOG,
   HOME_NAME,
-  TEAM_SIZE,
+  teamShape,
+  teamSize,
   SPRINT,
   stickPoint,
   turnToward,
 } from './player'
-import { goalXOf, inAttackingHalf, inCircle, inPitch, intoField, MODE, PITCH } from './pitch'
+import { goalXOf, inAttackingHalf, inCircle, inDefensive23, inPitch, intoField, MODE, PITCH } from './pitch'
 import { rules } from './category'
 import {
   centerRestart,
@@ -37,8 +38,9 @@ import { otherTeam } from './types'
 
 /** Length of a period in game seconds (outdoor U10: 2 halves; indoor: 4 quarters). */
 export const QUARTER_SECONDS = 180
-/** Indoor (6 against 6): these positions sit out, 2 per team. */
-const INDOOR_PARKED: Role[] = ['LCB', 'CM']
+/** Indoor: these positions sit out so 6 play. Youth parks 2; senioren park 5 of the 11. */
+const PARKED_YOUTH: Role[] = ['LCB', 'CM']
+const PARKED_SENIOR: Role[] = ['LCB', 'RCB', 'CM', 'LW', 'RW']
 /** A lifted ball above knee height near a player is dangerous (U10: high balls only at goal). */
 const KNEE = 0.55
 /** Seconds of match time between rolling substitutions (made at the next stoppage). */
@@ -187,7 +189,7 @@ const RESTART_LABEL: Record<RestartKind, string> = {
 }
 
 export class Match {
-  readonly players = createRoster()
+  players: Player[] = []
   readonly ball = new Ball()
   readonly score: [number, number] = [0, 0]
   quarter = 1
@@ -321,7 +323,23 @@ export class Match {
     this.startMatch()
   }
 
+  /**
+   * Grow or shrink the roster when the category's shape changed (8-a-side or 11-a-side).
+   * Same-size switches (U10 and U12) keep the players, so a new match only reshuffles names.
+   */
+  syncShape(): void {
+    const shape = teamShape()
+    const size = shape.length
+    const same =
+      this.players.length === size * 2 && this.players.every((p, i) => p.role === shape[i % size].role)
+    if (same) return
+    this.players = createRoster()
+    this.controlled = this.players.find((p) => p.team === this.userTeam && p.role !== 'GK')?.index ?? 0
+    this.others = this.others.filter((o) => o.controlled < this.players.length)
+  }
+
   startMatch(): void {
+    this.syncShape()
     this.training = false
     this.parked.clear()
     this.score[0] = 0
@@ -726,9 +744,9 @@ export class Match {
     this.resetOpponentSquad()
   }
 
-  /** The opponent's line-up for a new match: shuffled squad of 10, 8 on the field, 2 on the bench. */
+  /** The opponent's line-up for a new match: shuffled, as many names as this category's squad. */
   private resetOpponentSquad(): void {
-    const names = this.opponent.names
+    const names = this.opponent.names.slice(0, gantoiseSquad().length)
     const order = names.map((_, i) => i)
     for (let i = order.length - 1; i > 0; i--) {
       const j = Math.floor(Math.random() * (i + 1))
@@ -1877,15 +1895,20 @@ export class Match {
     const lineZ = [-0.86 * PITCH.post, 0.86 * PITCH.post, side * 0.43 * PITCH.post, -side * 0.43 * PITCH.post]
     this.maskGoalX = goalX
     const onLine = Math.min(rules().cornerDefenders, lineZ.length)
-    // The rest of the defenders: in the other circle (indoor: within 9 m of the far back-line).
+    // The rest of the defenders: youth and indoor wait in the other circle (indoor: within 9 m of
+    // the far back-line). Senioren outdoors wait beyond the centre line.
     const farX = -goalX
     const farInto = -into
+    const halfway = rules().cornerRest === 'halfway'
     let k = 0
     const rest = defenders.length - onLine
     defenders.forEach((p, i) => {
       if (i < onLine) {
         hold(p, goalX - into * 0.05, lineZ[i], r.x, r.z)
         this.masked.add(p.index)
+      } else if (halfway) {
+        hold(p, into * (6 + (k % 2) * 3), (k - (rest - 1) / 2) * 4, goalX, 0)
+        k++
       } else {
         hold(p, farX + farInto * (3.5 + (k % 2) * 2.5), (k - (rest - 1) / 2) * 3, goalX, 0)
         k++
@@ -1954,9 +1977,14 @@ export class Match {
       if (p.index === h.by || this.parked.has(p.index)) continue
       if (p.role === 'GK' && inCircle(p.x, p.z, !attacksPositive(p.team, this.team0AttacksPositive))) continue
       if (hypot(p.x - this.ball.x, p.z - this.ball.z) > 1.8) continue
+      // Youth: any high ball near a player, except a shot at goal. Senioren: only near an opponent.
+      if (!rules().highOnlyAtGoal && p.team === h.team) continue
       this.highBall = null
       const r = freeHit(otherTeam(h.team), h.x, h.z, this.team0AttacksPositive)
-      this.callStop(r, 'GEVAARLIJK SPEL', 'dangerous', `Hoge bal bij ${p.name} — enkel op doel mag de bal hoog`, 'free')
+      const why = rules().highOnlyAtGoal
+        ? `Hoge bal bij ${p.name} — enkel op doel mag de bal hoog`
+        : `Hoge bal gevaarlijk bij ${p.name}`
+      this.callStop(r, 'GEVAARLIJK SPEL', 'dangerous', why, 'free')
       return true
     }
     return false
@@ -1971,8 +1999,16 @@ export class Match {
     if (this.parked.has(p.index) || p.index === this.taker || this.cornerHold.has(p.index)) return false
     if (r.kind === 'corner' || r.kind === 'stroke') return false
     if (p.team !== r.team) return true
-    const everyone = r.kind === 'free' || r.kind === 'sideline' || r.kind === 'longcorner'
-    return everyone && rules().everyoneAwayInAttackingHalf && inAttackingHalf(r.x, attacksPositive(r.team, this.team0AttacksPositive))
+    return this.teammatesMustStepBack(r)
+  }
+
+  /** Team-mates of the taker keep the distance too: the whole attacking half (youth), or only the 23 m zone (senioren). */
+  private teammatesMustStepBack(r: Restart): boolean {
+    const set = rules()
+    if (!set.everyoneAwayInAttackingHalf) return false
+    if (r.kind !== 'free' && r.kind !== 'sideline' && r.kind !== 'longcorner') return false
+    const attack = attacksPositive(r.team, this.team0AttacksPositive)
+    return set.teammatesAway === 'zone23' ? inDefensive23(r.x, r.z, attack) : inAttackingHalf(r.x, attack)
   }
 
   /** A computer team-mate of the taker at a free hit: not required, but stays out of the circle. */
@@ -2030,7 +2066,7 @@ export class Match {
         takerGuess = p.index
       }
     }
-    const everyone = (r.kind === 'free' || r.kind === 'sideline' || r.kind === 'longcorner') && rules().everyoneAwayInAttackingHalf && inAttackingHalf(r.x, attacksPositive(r.team, this.team0AttacksPositive))
+    const everyone = this.teammatesMustStepBack(r)
     for (const p of this.players) {
       if (this.parked.has(p.index) || p.index === takerGuess || r.kind === 'corner' || r.kind === 'stroke' || r.kind === 'center') continue
       if (p.team === r.team && !everyone) continue
@@ -2162,12 +2198,14 @@ export class Match {
     return this.players.find((q) => q.team === team && q.role !== 'GK' && !this.parked.has(q.index)) ?? this.playerByRole(team, 'GK')
   }
 
-  /** Indoor U10 is 6 against 6: two positions per team sit out. */
+  /** Indoors fewer play than the shape has: the spare positions sit out. */
   private parkForMode(): void {
     this.parked.clear()
-    const out = TEAM_SIZE - PITCH.onField
+    const size = teamSize()
+    const out = size - PITCH.onField
     if (out <= 0) return
-    for (const p of this.players) if (INDOOR_PARKED.slice(0, out).includes(p.role)) this.parked.add(p.index)
+    const roles = (size > 8 ? PARKED_SENIOR : PARKED_YOUTH).slice(0, out)
+    for (const p of this.players) if (roles.includes(p.role)) this.parked.add(p.index)
   }
 
   /**
@@ -2273,7 +2311,7 @@ export class Match {
   private nearestField(team: TeamId, current = -1, exclude: readonly number[] = []): number {
     const defendsPositive = !attacksPositive(team, this.team0AttacksPositive)
     const gkOk = inCircle(this.ball.x, this.ball.z, defendsPositive)
-    let best = current >= 0 ? current : team === 0 ? 0 : TEAM_SIZE
+    let best = current >= 0 ? current : team === 0 ? 0 : teamSize()
     let bestD = Infinity
     for (const p of this.players) {
       // `exclude`: other humans' players, which must not be taken over.

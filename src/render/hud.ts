@@ -18,6 +18,13 @@ const KEY_LABEL: Record<string, string> = { KeyW: 'Z', KeyA: 'Q', KeyS: 'S', Key
 /** The keys whose letter differs between AZERTY and QWERTY. */
 const LAYOUT_KEYS = ['KeyW', 'KeyA', 'KeyQ']
 
+/** One line in the age menu: youth names the penalty corner, senioren the match shape. */
+function categoryOption(id: CategoryId): string {
+  const c = CATEGORIES[id]
+  if (id === 'senior') return `${c.label} · 11 tegen 11, 4 kwarten`
+  return `${c.label} · strafcorner met ${c.outdoor.cornerDefenders} verdedigers`
+}
+
 /**
  * A key press shows which letter sits on that physical key. On QWERTY the key at KeyQ types
  * "q" (AZERTY: "a"); one such press tells the layout of all three keys that differ, so a
@@ -207,7 +214,7 @@ export class Hud {
             </div>
             <div class="mset">
               <label class="mrow"><span class="pick">Leeftijd</span>
-                <select data-catsel>${CATEGORY_ORDER.map((id) => `<option value="${id}">${CATEGORIES[id].label} · strafcorner met ${CATEGORIES[id].outdoor.cornerDefenders} verdedigers</option>`).join('')}</select>
+                <select data-catsel>${CATEGORY_ORDER.map((id) => `<option value="${id}">${categoryOption(id)}</option>`).join('')}</select>
               </label>
               <div class="mrow"><span class="pick">Spelvorm</span>
                 <div class="mopts">
@@ -482,8 +489,10 @@ export class Hud {
 
   /** The line under the crests ("U10 · 8 tegen 8 op het veld · Normaal"). */
   private summarise(): void {
+    const set = this.chosen.mode === 'indoor' ? CATEGORIES[this.chosen.cat]?.indoor : CATEGORIES[this.chosen.cat]?.outdoor
+    const n = set?.onField ?? (this.chosen.mode === 'indoor' ? 6 : 8)
+    const venue = this.chosen.mode === 'indoor' ? `${n} tegen ${n} in de zaal` : `${n} tegen ${n} op het veld`
     const cat = CATEGORIES[this.chosen.cat]?.label ?? ''
-    const venue = this.chosen.mode === 'indoor' ? '6 tegen 6 in de zaal' : '8 tegen 8 op het veld'
     const chips = [cat, venue, this.chosen.level].filter(Boolean)
     ;(this.root.querySelector('[data-chips]') as HTMLElement).innerHTML = chips.map((c) => `<span>${c}</span>`).join('')
   }
@@ -495,7 +504,10 @@ export class Hud {
     this.summarise()
     const c = CATEGORIES[id]
     const help = this.root.querySelector('[data-rulehelp]') as HTMLElement
-    help.textContent = `${c.label}-regels (KBHB): vrije slag op 5 m (zaal 3 m), hoge bal enkel op doel, strafcorner met ${c.outdoor.cornerDefenders} verdedigers + keeper.`
+    help.textContent =
+      id === 'senior'
+        ? `Senioren (FIH): ${c.outdoor.onField} tegen ${c.outdoor.onField}, ${c.outdoor.periods} kwarten. Strafcorner met ${c.outdoor.cornerDefenders} verdedigers + keeper, de rest voorbij de middellijn. Hoge bal mag, behalve gevaarlijk bij een tegenstander. Zaal: ${c.indoor.onField} tegen ${c.indoor.onField}, geen slaan, wel een strafbal.`
+        : `${c.label}-regels (KBHB): vrije slag op 5 m (zaal 3 m), hoge bal enkel op doel, strafcorner met ${c.outdoor.cornerDefenders} verdedigers + keeper.`
   }
 
   /** Shown instead of the difficulty (multiplayer against each other: "TEGEN ELKAAR"). */

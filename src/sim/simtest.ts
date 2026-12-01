@@ -4,7 +4,7 @@ import { DIFFICULTIES } from './difficulty'
 import { inCircle, MODE, PITCH, setGameMode } from './pitch'
 import { centerRestart, evaluateBallOut, freeHit, penaltyCorner, restartForFoul } from './rules'
 import { clampGoalkeeper } from './player'
-import { CATEGORIES, category, setCategory } from './category'
+import { CATEGORIES, category, keeperReach, rules, setCategory } from './category'
 import { chooseStrike, desireFor, pressersOf } from './ai'
 import { skillsOf, specialityOf } from './skills'
 import { levelOf } from './difficulty'
@@ -775,6 +775,80 @@ function runChecks(): string[] {
     skDone = sk.score[0] === 1 || (sk.stopped && sk.hudStatus() === 'STRAFBAL GEMIST')
   }
   check('stroke: ends in a goal or a free hit for the defence', skDone, failures)
+
+  // Senioren (FIH): 11 against 11, four quarters, and a penalty corner with the rest past halfway.
+  setCategory('senior')
+  const sen = new Match()
+  const senOn = (t: 0 | 1) => sen.players.filter((q) => q.team === t && !sen.isParked(q.index)).length
+  check('senior: 11 against 11', senOn(0) === 11 && senOn(1) === 11, failures)
+  check('senior: five on the bench', sen.bench.length === 5 && sen.benchOpp.length === 5, failures)
+  check('senior: 4 quarters of 3 minutes', PITCH.periods === 4 && PITCH.periodSeconds === 180, failures)
+  check('senior: the keeper may come further than 5 m out', keeperReach() > PITCH.circleR + 5, failures)
+  sen.debugForcePlay()
+  sen.clock = 0.02
+  step(sen, 3)
+  check('senior: first break is the next quarter', sen.phase === 'break' && sen.message === 'Kwart 2', failures)
+
+  const senPc = new Match()
+  senPc.applyRestart(penaltyCorner(0, true, 1))
+  const senGoal = PITCH.halfL
+  const senLine = senPc.players.filter((q) => q.team === 1 && q.role !== 'GK' && Math.abs(q.x - senGoal) < 1)
+  const senRest = senPc.players.filter((q) => q.team === 1 && q.role !== 'GK' && Math.abs(q.x - senGoal) >= 1)
+  check('senior corner: 4 defenders on the goal line', senLine.length === 4, failures, String(senLine.length))
+  check(
+    'senior corner: the other defenders wait beyond the centre line',
+    senRest.length > 0 && senRest.every((q) => q.x < -1 && !inCircle(q.x, q.z, false)),
+    failures,
+  )
+
+  const hi = new Match()
+  hi.debugForcePlay()
+  const hiP = hi.playerByRole(0, 'CM')
+  hiP.x = -10
+  hiP.z = 0
+  hiP.facing = 0
+  for (const q of hi.players) if (q !== hiP) q.z = 26
+  const hiMate = hi.playerByRole(0, 'ST')
+  hiMate.x = -2
+  hiMate.z = 0
+  hi.strike(hiP, 1, 0, 0.3, false, 0.8)
+  let hiMateFoul = false
+  for (let i = 0; i < 90 && !hiMateFoul; i++) {
+    hiMate.x = -2
+    hiMate.z = 0
+    step(hi, 1)
+    hiMateFoul = hi.stopped && hi.hudStatus() === 'GEVAARLIJK SPEL'
+  }
+  check('senior: high ball near a team-mate is allowed', !hiMateFoul, failures)
+
+  const hi2 = new Match()
+  hi2.debugForcePlay()
+  const hi2P = hi2.playerByRole(0, 'CM')
+  hi2P.x = -10
+  hi2P.z = 0
+  hi2P.facing = 0
+  for (const q of hi2.players) if (q !== hi2P) q.z = 26
+  const hiOpp = hi2.playerByRole(1, 'CM')
+  hiOpp.x = -2
+  hiOpp.z = 0
+  hi2.strike(hi2P, 1, 0, 0.3, false, 0.8)
+  let hiOppFoul = false
+  for (let i = 0; i < 90 && !hiOppFoul; i++) {
+    hiOpp.x = -2
+    hiOpp.z = 0
+    step(hi2, 1)
+    hiOppFoul = hi2.stopped && hi2.hudStatus() === 'GEVAARLIJK SPEL'
+  }
+  check('senior: high ball near an opponent is dangerous', hiOppFoul, failures)
+
+  setGameMode('indoor')
+  const seni = new Match()
+  const seniOn = (t: 0 | 1) => seni.players.filter((q) => q.team === t && !seni.isParked(q.index)).length
+  check('senior indoor: 6 against 6', seniOn(0) === 6 && seniOn(1) === 6, failures)
+  check('senior indoor: no hitting, but a penalty stroke', !rules().hitting && rules().penaltyStroke, failures)
+
+  setCategory('u10')
+  setGameMode('outdoor')
 
   // Two halves outdoors (U10).
   const halves = new Match()
