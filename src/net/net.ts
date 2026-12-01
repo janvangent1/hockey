@@ -6,6 +6,7 @@
 export type NetMessage = { t: string; [key: string]: any }
 
 import type { CategoryId } from '../sim/category'
+import type { WeatherId } from '../sim/weather'
 
 /**
  * Against each other (1 against 1), together against the computer (2 to 4 players), or teams of
@@ -18,6 +19,8 @@ export interface RoomMember {
   name: string
   /** 0 = Gantoise (the host's team), 1 = the other team. */
   team: 0 | 1
+  /** Lost the connection; the place is kept for a moment (see Net.resume). */
+  away?: boolean
 }
 
 export interface RoomView {
@@ -29,6 +32,8 @@ export interface RoomView {
   opponent: 'leeuwen' | 'draken' | 'panters' | 'zeemeeuwen'
   /** Age category (its rules and squad), chosen by the maker of the room. */
   category: CategoryId
+  /** Weather on the field (older servers don't send it: sunny). */
+  weather?: WeatherId
   started: boolean
   /** How many players the room holds: 2 for 1 against 1, 4 for teams or together. */
   size: number
@@ -63,6 +68,11 @@ export class Net {
   private readonly handlers = new Map<string, ((m: NetMessage) => void)[]>()
   connected = false
   id = ''
+  /**
+   * Given by the server on connecting: with it, a new connection takes back this browser's place
+   * in a match after the connection was lost (same id, room and seat).
+   */
+  token = ''
   /** Round trips to the game server in ms (the last ten), measured every two seconds. */
   readonly serverPings: number[] = []
   /** The Cloudflare data centre this browser reaches the server through, e.g. "BRU" ('' = not known). */
@@ -75,9 +85,13 @@ export class Net {
     this.handlers.set(type, list)
   }
 
-  connect(name: string): Promise<void> {
+  /**
+   * `resume`: the token of a lost connection; the server puts this browser back in its match
+   * ('resumed') or says it is too late ('resume_failed').
+   */
+  connect(name: string, resume = ''): Promise<void> {
     if (this.ws && this.connected) {
-      this.send({ t: 'hello', name })
+      this.send(resume ? { t: 'resume', token: resume, name } : { t: 'hello', name })
       return Promise.resolve()
     }
     return new Promise((resolve, reject) => {
@@ -85,10 +99,11 @@ export class Net {
       const ws = new WebSocket(url)
       this.ws = ws
       let opened = false
+      let fresh = { id: '', token: '' }
       ws.onopen = () => {
         opened = true
         this.connected = true
-        this.send({ t: 'hello', name })
+        this.send(resume ? { t: 'resume', token: resume, name } : { t: 'hello', name })
         window.clearInterval(this.pingTimer)
         this.pingTimer = window.setInterval(() => this.send({ t: 'ping', n: performance.now() }), 2000)
         this.send({ t: 'ping', n: performance.now() })
@@ -106,7 +121,14 @@ export class Net {
         } catch {
           return
         }
-        if (msg.t === 'welcome') this.id = msg.id
+        if (msg.t === 'welcome') {
+          fresh = { id: String(msg.id ?? ''), token: String(msg.token ?? '') }
+          // While taking a place back, the id comes with 'resumed' instead (the token stays).
+          if (!resume) ({ id: this.id, token: this.token } = fresh)
+        }
+        if (msg.t === 'resumed' && typeof msg.id === 'string') this.id = msg.id
+        // Too late to take the place back: this is a new connection like any other.
+        if (msg.t === 'resume_failed') ({ id: this.id, token: this.token } = fresh)
         if (msg.t === 'pong' && typeof msg.n === 'number') {
           this.serverPings.push(performance.now() - msg.n)
           if (this.serverPings.length > 10) this.serverPings.shift()

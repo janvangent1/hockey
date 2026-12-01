@@ -19,12 +19,24 @@ Online te spelen op **https://hockey.jbouquet.be**.
   - aan de oostkant een fietspad, de Noorderlaan met een paar auto's (die rijden op de stand ultra), en langs het water een tweede fietspad en de finse piste, met daarachter de Watersportbaan en aan de overkant de Zuiderlaan;
   - aan de overkant lage zittreden en paviljoenen met een groen dak, daarachter een tweede, kleiner hockeyveld en gravel-tennisvelden;
   - aan de westkant de straat Halfweg met geparkeerde auto's, en het park.
-- **Training:** dribbel door 5 poortjes en scoor zo snel mogelijk. Gemist poortje = +2 s, je beste tijd wordt onthouden (apart voor veld en zaal).
+- **Tactiek:** kies voor Gantoise een **opstelling** (bij 8 tegen 8: 3-3-1, aanvallend 2-3-2 of verdedigend 4-2-1; bij senioren 4-3-3, 3-4-3 of 5-3-2) en een **speelstijl**: evenwichtig, hoog druk zetten (twee spelers tegelijk op de bal), verdedigend, of op de counter (laag verdedigen, de spitsen blijven vooraan). Ook de computerploegen spelen elk anders: de Groene Draken zetten druk, de Zwarte Panters staan verdedigend, de Oranje Zeemeeuwen spelen op de counter.
+- **Weer:** zonnig, regen, avond (met de lichtmasten aan) of avond met regen. In de regen is het veld nat: de bal rolt verder, het kunstgras glanst, het regent voor de camera en je hoort de regen. In de zaal is het altijd droog. Online kiest de maker van de kamer het weer.
+- **Statistieken na de wedstrijd:** balbezit, schoten (en op doel), passes die aankomen, balwinst, strafcorners en reddingen voor beide ploegen, wie scoorde, en de **speler van de wedstrijd** (met waarom: goals, assists, reddingen, balwinst). Online ziet iedereen dezelfde cijfers.
+- **Shoot-out:** zet in het menu *Gelijkspel: shoot-out* aan, dan beslist een shoot-out een gelijkspel. Zoals bij de FIH: vanaf de 23 m-lijn, 8 seconden om te scoren tegen de keeper, vijf pogingen per ploeg, daarna om beurt tot iemand mist. Als de tegenstander aanvalt, ben jij de keeper.
+- **Toernooi:** Gantoise en drie andere ploegen in één groep; iedereen speelt één keer tegen iedereen (de andere wedstrijd van elke speeldag wordt geloot). De twee besten spelen de finale, en daar beslist bij gelijkspel een shoot-out. Het toernooi wordt op het toestel bewaard, dus je kunt het een andere dag afmaken.
+- **Training**, vijf oefeningen. Je beste score wordt per oefening, veld of zaal en leeftijd onthouden:
+  - *Poortjes:* dribbel door 5 poortjes en scoor zo snel mogelijk. Gemist poortje = +2 s.
+  - *Strafcorner:* de bal wordt ingespeeld; stop hem buiten de cirkel en scoor voor de verdedigers (die na een korte reactietijd uitlopen) er zijn. 10 corners.
+  - *Passen:* 60 seconden passen naar de ploegmaat met de gele ring; die loopt heen en weer, en een verdediger leest de passes.
+  - *Keeper:* jij staat in doel tegen 10 aanvallers.
+  - *Shoot-out:* een volledige shoot-out tegen de gekozen ploeg.
+- **Ranglijst:** met een naam kom je op de online ranglijst van elke training (per veld of zaal en leeftijd, top 10). Alleen de naam en de score gaan naar de server.
 - **Multiplayer** met 2 tot en met 4 spelers via internet: een lobby met chat, kamers, en spraak met een microfoonknop. De andere spelers van elke ploeg speelt de computer.
   - *Tegen elkaar (1 tegen 1):* de maker van de kamer speelt in de kleuren van Gantoise, de tweede speler in die van de Rode Leeuwen. Elke ploeg heet naar zijn speler (bv. "Team Lotte").
   - *Ploegen (2 tegen 1 of 2 tegen 2):* met drie of vier, twee per ploeg. In de kamer kies je je ploeg met *Wissel van ploeg* (de maker blijft bij de Gantoise-kleuren). Starten kan zodra er in elke ploeg iemand zit.
   - *Samen tegen de computer (2 tot en met 4):* iedereen bij Gantoise, tegen een computerploeg naar keuze. Starten kan vanaf twee spelers.
-  - Valt iemand weg tijdens een wedstrijd met drie of vier, dan neemt de computer die speler over en spelen de anderen verder.
+  - Valt de verbinding weg (wifi, of de pagina herladen), dan wacht de wedstrijd tot 30 seconden: het spel verbindt vanzelf opnieuw en je speelt verder met dezelfde speler. Lukt dat niet, dan neemt de computer die speler over (met drie of vier) of eindigt de wedstrijd (1 tegen 1).
+  - Verlaat iemand de kamer tijdens een wedstrijd met drie of vier, dan neemt de computer die speler over en spelen de anderen verder.
   - Een tackle telt zoals je hem op je eigen scherm ziet: is hij daar raak, dan krijg je de bal, ook al loopt je scherm als gast een fractie achter.
 - **Spelersnamen en wissels:** bij U10 en U12 is de ploeg 10 spelers (8 starten op het veld), bij senioren 16 (11 starten). Elke wedstrijd wordt de ploeg door elkaar gezet (ook de keeper), en de bank wisselt vanzelf bij een onderbreking. De tegenstander heeft ook conditie en wissels.
 - **Conditiebalk:** sprinten is beperkt; wie uitgeput is, loopt even trager.
@@ -56,6 +68,8 @@ Gantoise is ook een tennis- en padelclub. Bovenaan in het menu kies je daarom de
 
 ## Besturing
 
+De toetsen zijn aan te passen in het menu: **?** → *Toetsen aanpassen* (klik op een actie en druk op de nieuwe toets), met ook een linkshandige indeling (lopen met de pijltjes, de bal spelen met de letters links). Hieronder de standaard.
+
 | Actie | Toetsenbord (AZERTY) | Controller |
 |---|---|---|
 | Lopen | `Z` `Q` `S` `D` of pijltjes | linkerstick |
@@ -71,6 +85,8 @@ Gantoise is ook een tennis- en padelclub. Bovenaan in het menu kies je daarom de
 | Chatten (multiplayer) | `Enter` | |
 
 Richten met de muis: zolang je een pass of schot oplaadt, draait je speler naar de muis en gaat de bal naar de plek die je aanwijst (hou de linkermuisknop op een ploegmaat en laat los). Lopen blijft op de toetsen. Raak je de muis niet aan, dan gaat de bal zoals vroeger in de richting waarin je speler kijkt, met een beetje hulp richting ploegmaat of goal.
+
+**Touchpad op een laptop:** veel laptops zetten het touchpad uit zolang er een toets ingedrukt is (tegen per ongeluk aanraken met de handpalm tijdens het typen). Omdat je bijna altijd een looptoets ingedrukt houdt, komt de beweging dan niet aan en werkt mikken niet. Het spel merkt dat en geeft één keer een tip: zet in Windows bij *Instellingen → Bluetooth en apparaten → Touchpad → Tikken* de touchpadgevoeligheid op *Meest gevoelig*, of gebruik een gewone muis. Onder **F** staat een regel *invoer* die toont of er muisbewegingen binnenkomen tijdens het lopen.
 
 In het menu: `←` `→` of `1` `2` `3` kiest de moeilijkheid, `T` de tegenstander, `Enter` of spatie start. In het pauzemenu begint `R` de wedstrijd opnieuw.
 
@@ -124,7 +140,32 @@ npm run dev
 
 Open daarna http://localhost:5173. In de ontwikkelmodus draaien bij het laden automatisch de spelregeltests. Het resultaat staat in de console en in `document.body.dataset.sim`.
 
+De tests draaien ook zonder browser:
+
+```bash
+npm test                                             # spelregels, tennis/padel, toernooi, statistieken, tactiek, trainingen
+python -m unittest discover -s deploy -p "test_*.py" # server: ranglijst en opnieuw verbinden
+```
+
+Op GitHub draaien bij elke push de typecontrole, deze tests en een build (`.github/workflows/ci.yml`).
+
 Op Windows kan je ook `launcher.py` starten: een klein venster dat de server start, de browser opent en het log toont.
+
+### Testen in een onzichtbare browser
+
+`tools/headless.mjs` opent het spel in Edge of Chrome zonder venster (headless) en voert de stappen uit die je meegeeft. Daarna sluit het de browser en al zijn hulpprocessen, en ruimt het de tijdelijke profielmap op. Zonder `--url` dient het zelf de gebouwde versie uit `dist/` op (eerst `npm run build`). Het script heeft Node.js 22 of nieuwer nodig.
+
+```bash
+node tools/headless.mjs --click "[data-start]" --wait 3 --measure 8 --shot wedstrijd.png
+node tools/headless.mjs --url http://localhost:5173/ --eval "document.body.dataset.sim"
+node tools/headless.mjs --help
+```
+
+- **Licht voor de computer:** standaard komt `?kwaliteit=5&fps=30` achter het adres (laagste kwaliteit, hoogstens 30 beelden per seconde). Met `--full` speelt het spel op volle kwaliteit. Tijdens een wedstrijd verbruikt de browser dan ongeveer 0,5 in plaats van 1,4 processorkern.
+- **Op de grafische kaart:** de browser tekent met de grafische kaart. Het script start de browser nooit met `--disable-gpu`: dan tekent de processor alles, wat ongeveer de hele CPU kost bij een vierde van de beelden per seconde. Tekent de browser toch in software, dan stopt het script met een melding.
+- **Stappen:** `--wait S`, `--click SELECTOR`, `--key TOETS`, `--eval JS`, `--shot BESTAND.png` en `--measure S` lopen in de volgorde waarin je ze geeft. `--measure` toont de getekende beelden per seconde, hoe bezet de hoofdthread is en hoeveel processorkernen de browser gebruikt. Fouten en waarschuwingen uit de console van de pagina verschijnen meteen.
+
+Met `?fps=30` achter het adres (20 tot 240) tekent het spel hoogstens zoveel beelden per seconde, ook in een gewone browser. De kwaliteit past zich dan niet meer automatisch aan, net als bij `?kwaliteit=`.
 
 ### Multiplayer, statistieken en beheer lokaal
 
@@ -161,13 +202,21 @@ src/
     ai.ts       de computerspelers
     pitch.ts    afmetingen veld en zaal
     category.ts leeftijdscategorieën: regels per categorie (veld en zaal) en de spelersnamen
+    tactics.ts  opstellingen en speelstijlen
+    stats.ts    statistieken en speler van de wedstrijd
+    drills.ts   shoot-out en de trainingen met pogingen
+    weather.ts  regen en avond
     simtest.ts  spelregeltests
   render/     Three.js-weergave: stadion, spelers, scheidsrechters, HUD, geluid, kwaliteit
   camera/     camerastandpunten
   input/      toetsenbord, controller, aanraakscherm
   net/        multiplayer: verbinding, lobby, spraak (WebRTC)
   racket/     tennis en padel: telling, bal, slagen en computerspelers (sim.ts), weergave (view.ts), scorebord (hud.ts), tests (racktest.ts)
-deploy/       serve.py (server, lobby, statistieken, beheer) en het deployvenster
+  game/       de spelvormen rond de wedstrijd: online spelen (online.ts), tennis en padel (racket-mode.ts),
+              trainingen en ranglijst (training.ts), toernooi (tournament.ts, cup.ts), menukeuzes (settings.ts)
+  ui/         schermen: einde wedstrijd, training, toernooi, toetsen
+scripts/      test.mjs: de tests in Node
+deploy/       serve.py (server, lobby, ranglijst, statistieken, beheer), test_serve.py en het deployvenster
 public/       spelermodel en favicon
 ```
 

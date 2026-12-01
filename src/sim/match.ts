@@ -33,6 +33,10 @@ import {
   pointToSegment,
   restartForFoul,
 } from './rules'
+import { applyFormation, DEFAULT_TACTIC, type Tactic } from './tactics'
+import { MatchStats, type StatsSummary } from './stats'
+import { turfDrag } from './weather'
+import { createSession, type DrillId, type Session } from './drills'
 import type { Basis, CameraMode, Device, InputActions, PhaseKind, Player, Restart, RestartKind, Role, TeamId } from './types'
 import { otherTeam } from './types'
 
@@ -46,7 +50,6 @@ const KNEE = 0.55
 /** Seconds of match time between rolling substitutions (made at the next stoppage). */
 export const SUB_INTERVAL = 60
 
-const BALL_DRAG = 1.35
 const GRAVITY = 12
 
 /** Pass speed in m/s: a tap gives the minimum, a full hold the maximum. */
@@ -128,6 +131,8 @@ export interface NetSnapshot {
   mk?: number[]
   /** AI shot wind-ups: player index, progress 0..1, ... (so the backswing shows on the other end). */
   w?: number[]
+  /** Full time: the match statistics for the end screen. */
+  sx?: StatsSummary
 }
 
 /** One remote human's input for a simulation step (multiplayer host). */
@@ -249,7 +254,20 @@ export class Match {
     return this.trainingStartX
   }
   /** Players left out of a training session (kept off the field and hidden). */
-  private readonly parked = new Set<number>()
+  readonly parked = new Set<number>()
+  /**
+   * A shoot-out or one of the trainings with attempts (penalty corners, passing, keeper): it runs
+   * the attempts and keeps the score (see drills.ts). Null in a normal match and the gates training.
+   */
+  session: Session | null = null
+  /** Which training is on (when `training`). */
+  drill: DrillId = 'gates'
+  /** A draw at full time goes to a shoot-out (alone against the computer, and the tournament final). */
+  shootoutOnDraw = false
+  /** The shoot-out score after a shoot-out decided the match, or null. */
+  shootoutScore: [number, number] | null = null
+  /** Pressing pass or shoot at full time starts a new match (the tournament handles it itself). */
+  restartOnPress = true
   /** Penalty corner set-up: where each player waits until the ball is injected. */
   private readonly cornerHold = new Map<number, { x: number; z: number; face: number }>()
   /**
@@ -334,12 +352,28 @@ export class Match {
       this.players.length === size * 2 && this.players.every((p, i) => p.role === shape[i % size].role)
     if (same) return
     this.players = createRoster()
+    applyFormation(this.players, 0, this.tactics[0].formation)
+    applyFormation(this.players, 1, this.tactics[1].formation)
     this.controlled = this.players.find((p) => p.team === this.userTeam && p.role !== 'GK')?.index ?? 0
     this.others = this.others.filter((o) => o.controlled < this.players.length)
   }
 
+  /** Possession, shots, passes, ... of the match under way (see stats.ts). */
+  readonly stats = new MatchStats()
+  /** Guest: the statistics the maker sent at full time. */
+  private receivedStats: StatsSummary | null = null
+
+  /** The end-of-match statistics (a guest shows the ones the maker sent). */
+  fullTimeStats(): StatsSummary {
+    return this.receivedStats ?? this.stats.summary(this.score)
+  }
+
   startMatch(): void {
     this.syncShape()
+    this.stats.reset()
+    this.receivedStats = null
+    this.session = null
+    this.shootoutScore = null
     this.training = false
     this.parked.clear()
     this.score[0] = 0
@@ -374,7 +408,8 @@ export class Match {
   }
 
   hudStatus(): string {
-    if (this.phase === 'full') return 'Einde wedstrijd — druk K of A om opnieuw te spelen'
+    if (this.phase === 'full') return this.restartOnPress ? 'Einde wedstrijd — druk K of A om opnieuw te spelen' : 'Einde wedstrijd'
+    if (this.session) return this.session.status(this)
     if (this.stopTime > 0) return this.stopTitle
     if (this.phase === 'goal') return 'Goal!'
     if (this.phase === 'break') return this.message
@@ -387,6 +422,7 @@ export class Match {
   }
 
   banner(): string {
+    if (this.session?.result) return this.session.result.title
     if (this.stopTime > 0) return this.stopTitle
     if (this.phase === 'goal') return `Goal  ·  ${this.teamName(this.goalTeam)}`
     if (this.phase === 'full') return 'Einde wedstrijd'
@@ -448,11 +484,16 @@ export class Match {
       return
     }
     if (this.phase === 'full') {
-      if (actions.pass || actions.shoot) this.startMatch()
+      if (this.restartOnPress && (actions.pass || actions.shoot)) this.startMatch()
+      return
+    }
+    // Between two attempts of a shoot-out or training: everyone waits while the result is shown.
+    if (this.session?.paused) {
+      this.session.tick(this, dt)
       return
     }
 
-    if (!this.training && actions.switchPlayer && (this.phase === 'play' || (this.phase === 'set' && this.taker !== this.controlled))) {
+    if (!this.training && !this.session && actions.switchPlayer && (this.phase === 'play' || (this.phase === 'set' && this.taker !== this.controlled))) {
       this.switchControl()
     }
     // The other humans who are still playing and sent input for this step.
@@ -506,12 +547,16 @@ export class Match {
 
     if (this.phase !== 'play' && this.phase !== 'set') return
 
-    if (this.training) {
+    if (this.training && !this.session) {
       this.trainingStep(prevX, prevY, prevZ)
       return
     }
 
     if (this.cornerExit !== 0 && !inCircle(this.ball.x, this.ball.z, this.cornerExit > 0)) this.cornerExit = 0
+    if (this.session) {
+      this.session.step(this, { x: prevX, y: prevY, z: prevZ })
+      return
+    }
 
     if (this.restrict) {
       this.restrict.traveled += hypot(this.ball.x - prevX, this.ball.z - prevZ)
@@ -570,6 +615,7 @@ export class Match {
       if (this.clock < 0) this.clock = 0
       if (this.clock <= 0) this.endQuarter()
     }
+    if (this.phase === 'play') this.stats.tick(dt, this.ball.carrier !== null ? this.players[this.ball.carrier].team : null)
     this.followPossession()
   }
 
@@ -596,6 +642,7 @@ export class Match {
   startTraining(): void {
     this.startMatch()
     this.training = true
+    this.drill = 'gates'
     this.trainingGoals = 0
     this.lastLap = null
     this.lapStart = null
@@ -626,6 +673,103 @@ export class Match {
     this.trainingStartX = -PITCH.halfL * 0.3
     this.trainingResult = null
     this.trainingReset()
+  }
+
+  /**
+   * Start one of the trainings with attempts (penalty corners, passing, keeper) or a shoot-out
+   * on its own. The gates have their own `startTraining`.
+   */
+  startDrill(id: Exclude<DrillId, 'gates'>): void {
+    this.startMatch()
+    this.training = true
+    this.drill = id
+    this.cones.length = 0
+    this.team0AttacksPositive = true
+    this.session = createSession(id)
+    this.session.start(this)
+  }
+
+  /** A draw at full time: the shoot-out decides (see drills.ts). */
+  private startShootout(): void {
+    this.session = createSession('shootout', true)
+    this.session.start(this)
+  }
+
+  /** Keep only these players on the field; the others wait at the side (drills, shoot-out). */
+  isolate(keep: readonly number[]): void {
+    this.parked.clear()
+    for (const p of this.players) {
+      if (keep.includes(p.index)) continue
+      this.parked.add(p.index)
+      const spot = this.parkSpot(p)
+      p.x = spot.x
+      p.z = spot.z
+      p.vx = 0
+      p.vz = 0
+      p.hasBall = false
+    }
+  }
+
+  /** Put a player on a spot, standing still, facing `facing`. */
+  place(p: Player, x: number, z: number, facing: number): void {
+    p.x = x
+    p.z = z
+    p.vx = 0
+    p.vz = 0
+    p.facing = facing
+    p.think = 0.4
+    p.retrap = 0
+  }
+
+  /** The ball lies still and nobody has it; open play, no restart pending. */
+  deadBall(x: number, z: number): void {
+    this.clearCarrier()
+    this.resetCharge()
+    this.windups.clear()
+    const b = this.ball
+    b.x = x
+    b.z = z
+    b.y = b.radius
+    b.vx = 0
+    b.vy = 0
+    b.vz = 0
+    this.phase = 'play'
+    this.restart = null
+    this.restrict = null
+    this.highBall = null
+    this.cornerExit = 0
+    this.cornerHold.clear()
+    this.masked.clear()
+    this.stopTime = 0
+    this.pendingRestart = null
+  }
+
+  /** The team that touched the ball last. */
+  get lastTouchTeam(): TeamId {
+    return this.lastTouch
+  }
+
+  /**
+   * Did the ball cross a line in this step (goal, or out)? For drills and the shoot-out, which
+   * decide themselves what happens next. Keeps track of whether a goal may still count.
+   */
+  ballOutEvent(prev: { x: number; y: number; z: number }): ReturnType<typeof evaluateBallOut> {
+    const event = evaluateBallOut(
+      { prevX: prev.x, prevY: prev.y, prevZ: prev.z, x: this.ball.x, y: this.ball.y, z: this.ball.z },
+      this.lastTouch,
+      false,
+      this.eligiblePos,
+      this.eligibleNeg,
+      this.team0AttacksPositive,
+    )
+    if (!inCircle(this.ball.x, this.ball.z, true)) this.eligiblePos = false
+    if (!inCircle(this.ball.x, this.ball.z, false)) this.eligibleNeg = false
+    return event
+  }
+
+  /** Let the whistle sound (and the crowd cheer for a goal) without stopping play. */
+  whistle(signal: UmpireSignal, team: TeamId): void {
+    this.emit({ kind: 'whistle', player: -1, power: signal === 'goal' ? 1 : 0, signal, team, x: 0, z: 0 })
   }
 
   /** Half the opening of a training gate (m). */
@@ -738,10 +882,20 @@ export class Match {
     return team === 0 ? this.homeName : this.opponent.name
   }
 
-  /** Switch opponent: their players take the new team's names. */
+  /** Switch opponent: their players take the new team's names, and the team plays its own tactic. */
   setOpponent(team: OpponentTeam): void {
     this.opponent = team
     this.resetOpponentSquad()
+    this.setTactic(1, team.tactic ?? DEFAULT_TACTIC)
+  }
+
+  /** Each team's formation and playing style (team 0: chosen in the menu; team 1: the opponent's). */
+  readonly tactics: [Tactic, Tactic] = [{ ...DEFAULT_TACTIC }, { ...DEFAULT_TACTIC }]
+
+  /** Change a team's tactic; the players move to the formation's places straight away. */
+  setTactic(team: TeamId, tactic: Tactic): void {
+    this.tactics[team] = { ...tactic }
+    applyFormation(this.players, team, tactic.formation)
   }
 
   /** The opponent's line-up for a new match: shuffled, as many names as this category's squad. */
@@ -902,6 +1056,7 @@ export class Match {
   private scoreGoal(team: TeamId): void {
     const by = this.lastTouchBy[team]
     this.scorer = by >= 0 ? this.players[by].name : ''
+    this.stats.onGoal(team, by >= 0 ? this.players[by] : null, this.time)
     this.score[team] += 1
     this.goalTeam = team
     this.emit({ kind: 'whistle', player: -1, power: 1, signal: 'goal', team, x: 0, z: 0 })
@@ -921,6 +1076,10 @@ export class Match {
     this.strokeLive = null
     this.highBall = null
     if (this.quarter >= PITCH.periods) {
+      if (this.shootoutOnDraw && !this.training && !this.session && this.score[0] === this.score[1]) {
+        this.startShootout()
+        return
+      }
       this.phase = 'full'
       this.message = 'Einde wedstrijd'
       this.clearCarrier()
@@ -1089,6 +1248,15 @@ export class Match {
         const striker = this.players.find((q) => q.team === taker.team && q.role === 'ST')
         if (striker) {
           this.strike(taker, striker.x - this.ball.x, striker.z - this.ball.z, 1, false)
+          // An injection is a hard push: fast enough to reach the striker at a pace they can stop
+          // (the hardest pass would roll out a few metres short of the top of the circle).
+          const d = hypot(striker.x - this.ball.x, striker.z - this.ball.z)
+          const speed = hypot(this.ball.vx, this.ball.vz) || 1
+          const want = Math.min(30, 4 + d * turfDrag())
+          if (want > speed) {
+            this.ball.vx *= want / speed
+            this.ball.vz *= want / speed
+          }
           return
         }
       }
@@ -1099,6 +1267,8 @@ export class Match {
     if (this.phase !== 'play' || this.ball.carrier === null) return
     const carrier = this.players[this.ball.carrier]
     if (this.isHuman(carrier.index)) return
+    // A drill plays some balls itself (a team-mate passing back to the user).
+    if (this.session?.ownsStrike?.(this, carrier)) return
     // Penalty corner: first take the ball out of the circle (it dribbles out, see the movement).
     if (this.waitsOutsideCircle(carrier)) return
     const level = levelOf(carrier, this.difficulty)
@@ -1237,7 +1407,7 @@ export class Match {
         }
         if (incoming(p)) faceBall(p)
       } else {
-        const desire = desireFor(p, view, pressing)
+        const desire = this.session?.desire?.(this, p) ?? desireFor(p, view, pressing)
         // After a corner injection the attackers take the ball outside the circle first, as in
         // the real game: nobody runs into the circle to meet it, the carrier dribbles out.
         if (this.waitsOutsideCircle(p)) this.outsideCircle(desire, this.cornerExit > 0)
@@ -1383,7 +1553,7 @@ export class Match {
       if (ball.vy < 0) ball.vy *= -0.28
       if (Math.abs(ball.vy) < 0.45) ball.vy = 0
       // Indoor the ball runs on a smooth floor and slows down much less.
-      const drag = Math.exp(-(MODE.indoor ? 0.55 : BALL_DRAG) * dt)
+      const drag = Math.exp(-turfDrag() * dt)
       ball.vx *= drag
       ball.vz *= drag
     }
@@ -1432,6 +1602,7 @@ export class Match {
           gk.retrap = 0.6
           continue
         }
+        this.stats.onSave(gk, this.time)
         this.giveBall(gk)
         this.emit({ kind: 'save', player: gk.index, power: Math.min(1, speed / 28) })
         return true
@@ -1548,6 +1719,7 @@ export class Match {
   }
 
   private takeBall(p: Player, carrier: Player): void {
+    this.stats.onSteal(p)
     this.emit({ kind: 'steal', player: p.index, power: 1, victim: carrier.index })
     this.giveBall(p)
     p.think = 0.7
@@ -1638,7 +1810,8 @@ export class Match {
   }
 
 
-  private giveBall(p: Player): void {
+  giveBall(p: Player): void {
+    this.stats.onReceive(p, this.time)
     this.clearCarrier()
     this.ball.carrier = p.index
     this.highBall = null
@@ -1677,6 +1850,8 @@ export class Match {
     p.retrap = 0.3
     p.facing = Math.atan2(dz, dx)
     this.emit({ kind: shot ? 'shot' : 'pass', player: p.index, power, lift })
+    if (shot) this.stats.onShot(p, this.time)
+    else this.stats.onPass(p, this.time)
     const attacksPos = attacksPositive(p.team, this.team0AttacksPositive)
     // A lifted ball: remember who played it and from where (dangerous if it reaches a player high).
     this.highBall = this.ball.vy > 2 ? { team: p.team, by: p.index, x: p.x, z: p.z, atGoal: shot && inCircle(p.x, p.z, attacksPos) } : null
@@ -1722,7 +1897,7 @@ export class Match {
     }
   }
 
-  private clearCarrier(): void {
+  clearCarrier(): void {
     this.windups.clear()
     if (this.ball.carrier === null) return
     this.players[this.ball.carrier].hasBall = false
@@ -1767,7 +1942,10 @@ export class Match {
     this.cornerExit = 0
     this.cornerHold.clear()
     this.masked.clear()
-    if (restart.kind === 'corner') this.setupCorner(restart)
+    if (restart.kind === 'corner') {
+      this.setupCorner(restart)
+      this.stats.onCorner(restart.team)
+    }
     if (restart.kind === 'stroke') this.setupStroke(restart)
     this.pinTaker()
     this.pushOpponents()
@@ -2098,7 +2276,7 @@ export class Match {
   }
 
   /** Parked players (indoor 6 against 6) wait off the field, out of sight. */
-  private parkSpot(p: Player): { x: number; z: number } {
+  parkSpot(p: Player): { x: number; z: number } {
     return { x: -PITCH.halfL + 2 + p.index * 1.5, z: PITCH.halfW + 40 }
   }
 
@@ -2367,6 +2545,7 @@ export class Match {
       ev: events,
       mk: [...this.masked],
       w: [...this.windups].flatMap(([i, w]) => [i, r(1 - w.left / w.total)]),
+      ...(this.phase === 'full' ? { sx: this.stats.summary(this.score) } : {}),
     }
   }
 
@@ -2444,6 +2623,7 @@ export class Match {
     const w = s.w ?? []
     for (let k = 0; k + 1 < w.length; k += 2) this.shownWindups.set(w[k], w[k + 1])
     this.time = s.time
+    this.receivedStats = s.sx ?? null
     for (const e of s.ev) this.events.push(e)
     return changed
   }
@@ -2526,6 +2706,7 @@ export class Match {
       possession: this.ball.carrier !== null ? this.players[this.ball.carrier].team : this.lastTouch,
       team0AttacksPositive: this.team0AttacksPositive,
       difficulty: this.difficulty,
+      tactics: this.tactics,
     }
   }
 }

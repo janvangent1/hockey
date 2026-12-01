@@ -4,6 +4,8 @@ import type { Match } from '../sim/match'
 import { MODE, PITCH } from '../sim/pitch'
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js'
 import { css, type OpponentTeam } from '../sim/teams'
+import { WEATHER } from '../sim/weather'
+import { Rain } from './rain'
 
 export type VenueId = 'gantoise' | 'hall'
 
@@ -365,8 +367,32 @@ interface Updatable {
   setDetail?(level: number): void
 }
 
+/**
+ * The ground's colours and light for the weather (see sim/weather.ts). Rain: a grey sky and a soft,
+ * flat light. Evening: a dark sky; the floodlights high above the pitch light the players.
+ */
+function weatherVenue(v: Venue): Venue {
+  if (!WEATHER.night && !WEATHER.rain) return v
+  if (WEATHER.night) {
+    return {
+      ...v,
+      skyTop: 0x040a1c,
+      skyHorizon: WEATHER.rain ? 0x1d2536 : 0x18233d,
+      fog: WEATHER.rain ? 0x161d2b : 0x0f1729,
+      sun: 0xf2f5ff,
+      sunIntensity: WEATHER.rain ? 2.2 : 2.6,
+      // The floodlights stand along both sides; together they light from high above.
+      sunPos: [6, 78, -20],
+      hemi: 0x9db0dc,
+      hemiIntensity: 0.34,
+      surround: 0x2c3d2a,
+    }
+  }
+  return { ...v, skyTop: 0x5d6875, skyHorizon: 0xaab3bc, fog: 0x9fa8b1, sun: 0xe6ecf2, sunIntensity: 1.15, hemi: 0xd0d8e2, hemiIntensity: 0.95 }
+}
+
 export function buildWorld(scene: THREE.Scene, opponent: OpponentTeam): World {
-  const v = MODE.indoor ? VENUES.hall : VENUES.gantoise
+  const v = MODE.indoor ? VENUES.hall : weatherVenue(VENUES.gantoise)
   HARBOUR = opponent.shirt
   OPP_TEXT = opponent.name.toUpperCase()
   OPP_FG = opponent.number
@@ -375,7 +401,8 @@ export function buildWorld(scene: THREE.Scene, opponent: OpponentTeam): World {
   COURT_SPOTS.tennis = []
   COURT_SPOTS.padel = []
   scene.background = new THREE.Color(v.skyHorizon)
-  scene.fog = new THREE.Fog(v.fog, 150, 360)
+  // Rain hangs in the air: the far side of the ground fades sooner.
+  scene.fog = new THREE.Fog(v.fog, !MODE.indoor && WEATHER.rain ? 90 : 150, !MODE.indoor && WEATHER.rain ? 300 : 360)
   root.add(skyDome(v))
 
   // Light bouncing up from the blue turf tints the players' undersides blue, as on a real pitch.
@@ -396,7 +423,7 @@ export function buildWorld(scene: THREE.Scene, opponent: OpponentTeam): World {
   root.add(sun)
   root.add(sun.target)
   const fitShadow = shadowFitter(sun, v.sunPos)
-  const fill = new THREE.DirectionalLight(0xbcd4ff, 0.5)
+  const fill = new THREE.DirectionalLight(0xbcd4ff, !MODE.indoor && WEATHER.night ? 0.22 : 0.5)
   fill.position.set(40, 30, -30)
   root.add(fill)
 
@@ -418,8 +445,8 @@ export function buildWorld(scene: THREE.Scene, opponent: OpponentTeam): World {
     new THREE.PlaneGeometry(PITCH.length, PITCH.width),
     new THREE.MeshStandardMaterial({
       map: pitchTexture(v),
-      // Water-based hockey turf has a soft sheen where the sun catches it.
-      roughness: MODE.indoor ? 0.6 : 0.66,
+      // Water-based hockey turf has a soft sheen where the sun catches it; in the rain it shines.
+      roughness: MODE.indoor ? 0.6 : WEATHER.rain ? 0.3 : 0.66,
       normalMap: turfNormalMap(),
       normalScale: new THREE.Vector2(0.45, 0.45),
     }),
@@ -445,6 +472,12 @@ export function buildWorld(scene: THREE.Scene, opponent: OpponentTeam): World {
     if ((o as THREE.Mesh).isMesh && !o.userData.keepShadow) o.castShadow = false
   })
   parts.push(addCrowd(root, fans.filter((f) => !f.end)))
+  if (!MODE.indoor && WEATHER.rain) {
+    // Lines are left alone by the merging below: the rain stays one object of its own.
+    const rain = new Rain(WEATHER.night)
+    root.add(rain.object)
+    parts.push(rain)
+  }
   for (const side of [1, -1]) {
     const endFans = fans.filter((f) => f.end === side)
     if (endFans.length) parts.push(addCrowd(endGroup(root, side), endFans))
@@ -1770,10 +1803,12 @@ function buildGantoise(root: THREE.Group, fans: Fan[]): Updatable[] {
     houseLeft: MAIN_X - 14,
   })
 
-  // --- Big white clouds in the sky (as in the photos).
-  const cloudMat = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 1, emissive: 0x8a99aa, fog: false })
+  // --- Big white clouds in the sky (as in the photos); grey rain clouds, none in the dark.
+  const cloudMat = WEATHER.rain
+    ? new THREE.MeshStandardMaterial({ color: 0x8d96a0, roughness: 1, emissive: 0x3a424b, fog: false })
+    : new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 1, emissive: 0x8a99aa, fog: false })
   const blob = new THREE.IcosahedronGeometry(1, 1)
-  for (let i = 0; i < 9; i++) {
+  for (let i = 0; i < (WEATHER.night ? 0 : WEATHER.rain ? 14 : 9); i++) {
     const a = rand() * Math.PI * 2
     const cx = Math.cos(a) * (250 + rand() * 50)
     const cz = Math.sin(a) * (240 + rand() * 50)

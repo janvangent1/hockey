@@ -4,6 +4,7 @@ import type { GameMode } from '../sim/pitch'
 import { CATEGORIES, CATEGORY_ORDER } from '../sim/category'
 import { canStart, lineup, type OnlinePlayer, type RoomMember, type RoomMode, type RoomView } from './net'
 import type { CategoryId } from '../sim/category'
+import { WEATHER_LABEL, WEATHER_ORDER, type WeatherId } from '../sim/weather'
 
 export interface LobbyHandlers {
   onConnect(name: string): void
@@ -30,6 +31,8 @@ export interface RoomSettings {
   difficulty: DifficultyId
   opponent: OpponentId
   category: CategoryId
+  /** Weather and time of day on the field (the hall is always dry). */
+  weather: WeatherId
 }
 
 const MODE_LABEL: Record<RoomMode, string> = { versus: 'Tegen elkaar', coop: 'Samen', duo: 'Ploegen' }
@@ -69,8 +72,9 @@ function esc(text: string): string {
 }
 
 /** What a room is: "Tegen elkaar · Veldhockey U10 · Normaal · Rode Leeuwen". */
-export function roomSummary(r: Pick<RoomView, 'mode' | 'game' | 'difficulty' | 'opponent' | 'category'>): string {
-  const field = RACKET_GAMES.includes(r.game) ? GAME_LABEL[r.game] : `${GAME_LABEL[r.game] ?? r.game} ${CATEGORIES[r.category]?.label ?? 'U10'}`
+export function roomSummary(r: Pick<RoomView, 'mode' | 'game' | 'difficulty' | 'opponent' | 'category' | 'weather'>): string {
+  const weather = r.game === 'outdoor' && r.weather && r.weather !== 'sun' ? ` (${WEATHER_LABEL[r.weather]?.toLowerCase() ?? ''})` : ''
+  const field = RACKET_GAMES.includes(r.game) ? GAME_LABEL[r.game] : `${GAME_LABEL[r.game] ?? r.game} ${CATEGORIES[r.category]?.label ?? 'U10'}${weather}`
   // Against each other there is no computer opponent to pick, and no difficulty.
   if (r.mode !== 'coop') return [MODE_LABEL[r.mode], field].join(' · ')
   return [MODE_LABEL[r.mode], field, DIFFICULTIES[r.difficulty]?.label ?? r.difficulty, 'tegen ' + (OPPONENTS[r.opponent]?.name ?? r.opponent)].join(' · ')
@@ -84,7 +88,7 @@ export class Lobby {
   private readonly el: HTMLElement
   private readonly q: (s: string) => HTMLElement
   private youAre: 'host' | 'guest' | null = null
-  private settings: RoomSettings = { mode: 'versus', game: 'outdoor', difficulty: 'normal', opponent: 'leeuwen', category: 'u10' }
+  private settings: RoomSettings = { mode: 'versus', game: 'outdoor', difficulty: 'normal', opponent: 'leeuwen', category: 'u10', weather: 'sun' }
   /** This browser's id on the server, to mark "jij" in the list of who is online. */
   me = ''
   readonly chatBox: HTMLElement
@@ -99,7 +103,7 @@ export class Lobby {
           <h1>GANTOISE HOCKEY</h1>
           <div class="ltabs">
             <button data-ltab="match">Wedstrijd<small>tegen de computer</small></button>
-            <button data-ltab="training">Training<small>poortjes op tijd</small></button>
+            <button data-ltab="training">Training<small>5 oefeningen</small></button>
             <button class="on">Online<small>2 tot en met 4 spelers</small></button>
           </div>
           <button class="lclose" data-lclose title="Terug naar het menu">✕</button>
@@ -124,6 +128,7 @@ export class Lobby {
                 <select data-lgame title="Wat er gespeeld wordt">${options(['outdoor', 'indoor', 'tennis', 'padel'] as RoomGame[], (g) => GAME_LABEL[g])}</select>
                 <select data-ldiff title="Niveau van de computer">${options(DIFFICULTY_ORDER, (d) => DIFFICULTIES[d].label)}</select>
                 <select data-lopp title="Tegenstander">${options(OPPONENT_ORDER, (o) => 'Tegen ' + OPPONENTS[o].name)}</select>
+                <select data-lweather title="Weer">${options(WEATHER_ORDER, (w) => WEATHER_LABEL[w])}</select>
                 <button class="primary" data-lmake>Kamer maken</button>
               </div>
               <p class="help" data-lnewhelp></p>
@@ -170,12 +175,13 @@ export class Lobby {
     for (const btn of Array.from(el.querySelectorAll('[data-lmode]')) as HTMLElement[]) {
       btn.addEventListener('click', () => this.choose({ mode: btn.dataset.lmode as RoomMode }))
     }
-    const pick = (sel: string, key: 'category' | 'game' | 'difficulty' | 'opponent') =>
+    const pick = (sel: string, key: 'category' | 'game' | 'difficulty' | 'opponent' | 'weather') =>
       this.q(sel).addEventListener('change', () => this.choose({ [key]: (this.q(sel) as HTMLSelectElement).value } as Partial<RoomSettings>))
     pick('[data-lcat]', 'category')
     pick('[data-lgame]', 'game')
     pick('[data-ldiff]', 'difficulty')
     pick('[data-lopp]', 'opponent')
+    pick('[data-lweather]', 'weather')
     this.q('[data-lstart]').addEventListener('click', () => h.onStart())
     this.q('[data-lteam]').addEventListener('click', () => h.onTeam())
     this.q('[data-lleave]').addEventListener('click', () => h.onLeave())
@@ -222,6 +228,7 @@ export class Lobby {
     else if (s.game !== 'outdoor' && s.game !== 'indoor') s.game = fromMenu.game
     if (!DIFFICULTIES[s.difficulty]) s.difficulty = fromMenu.difficulty
     if (!OPPONENTS[s.opponent]) s.opponent = fromMenu.opponent
+    if (!WEATHER_ORDER.includes(s.weather)) s.weather = fromMenu.weather
     this.settings = s
     this.showSettings()
   }
@@ -239,6 +246,7 @@ export class Lobby {
     ;(this.q('[data-lgame]') as HTMLSelectElement).value = s.game
     ;(this.q('[data-ldiff]') as HTMLSelectElement).value = s.difficulty
     ;(this.q('[data-lopp]') as HTMLSelectElement).value = s.opponent
+    ;(this.q('[data-lweather]') as HTMLSelectElement).value = s.weather
     const racket = RACKET_GAMES.includes(s.game)
     // Tennis is always one against one; age categories are for hockey.
     if (s.game === 'tennis' && s.mode !== 'versus') {
@@ -247,6 +255,8 @@ export class Lobby {
     }
     for (const btn of Array.from(this.el.querySelectorAll('[data-lmode]')) as HTMLElement[]) btn.style.display = s.game === 'tennis' && btn.dataset.lmode !== 'versus' ? 'none' : ''
     this.q('[data-lcat]').style.display = racket ? 'none' : ''
+    // Weather only plays outside on the field.
+    this.q('[data-lweather]').style.display = s.game === 'outdoor' ? '' : 'none'
     // Level and opponent only matter when playing together against the computer.
     this.q('[data-ldiff]').style.display = s.mode === 'coop' ? '' : 'none'
     this.q('[data-lopp]').style.display = s.mode === 'coop' ? '' : 'none'

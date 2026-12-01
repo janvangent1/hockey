@@ -1353,6 +1353,8 @@ export class Actors {
   /** Multiplayer: a ring under each other human's player (blue when on your team, red when against). */
   private readonly otherRings: THREE.Mesh[] = []
   private readonly marker: THREE.Mesh
+  /** Passing training: a big ring under the team-mate to pass to. */
+  private readonly targetRing: THREE.Mesh
   private readonly five: THREE.Mesh
   private readonly ball: THREE.Mesh
   private readonly blob: THREE.Mesh
@@ -1392,6 +1394,15 @@ export class Actors {
       scene.add(ring)
       this.otherRings.push(ring)
     }
+
+    this.targetRing = new THREE.Mesh(
+      new THREE.RingGeometry(0.85, 1.15, 40),
+      new THREE.MeshBasicMaterial({ color: 0xffd400, side: THREE.DoubleSide, transparent: true, opacity: 0.9, depthWrite: false, toneMapped: false }),
+    )
+    this.targetRing.rotation.x = -Math.PI / 2
+    this.targetRing.renderOrder = 1
+    this.targetRing.visible = false
+    scene.add(this.targetRing)
 
     const cone = new THREE.ConeGeometry(0.17, 0.32, 3)
     cone.rotateX(Math.PI)
@@ -1630,6 +1641,13 @@ export class Actors {
     this.ring.scale.setScalar(pulse)
     this.marker.position.set(me.x, 2.3 + Math.sin(this.t * 4) * 0.07, me.z)
     this.marker.rotation.y += dt * 2
+    const target = match.session?.target ?? -1
+    this.targetRing.visible = target >= 0 && !match.session?.paused
+    if (this.targetRing.visible) {
+      const t = match.players[target]
+      this.targetRing.position.set(t.x, 0.05, t.z)
+      this.targetRing.scale.setScalar(1 + Math.sin(this.t * 7) * 0.1)
+    }
     const others = match.others.filter((h) => h.controlled >= 0)
     this.otherRings.forEach((ring, k) => {
       const other = others[k]

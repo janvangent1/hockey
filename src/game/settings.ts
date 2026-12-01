@@ -1,0 +1,103 @@
+import { DIFFICULTIES, type DifficultyId } from '../sim/difficulty'
+import { OPPONENTS, type OpponentId } from '../sim/teams'
+import type { GameMode } from '../sim/pitch'
+import { CATEGORIES, type CategoryId } from '../sim/category'
+import { cleanTactic, type Tactic } from '../sim/tactics'
+import { WEATHER_ORDER, type WeatherId } from '../sim/weather'
+import { DRILL_ORDER, type DrillId } from '../sim/drills'
+import { cleanBindings, KEYS_STORAGE, type Bindings } from '../input/keymap'
+
+/**
+ * The player's own choices in the menu, kept on this device (localStorage): level, opponent, field
+ * or hall, age, tennis length, tactic, weather, shoot-out on a draw, training, keys and nickname.
+ * Online the room's settings are used for the match; these come back afterwards.
+ */
+const KEY = {
+  difficulty: 'fieldhockey.difficulty',
+  opponent: 'fieldhockey.opponent',
+  mode: 'fieldhockey.mode',
+  category: 'fieldhockey.category',
+  racketGames: 'fieldhockey.racketGames',
+  tactic: 'fieldhockey.tactic',
+  weather: 'fieldhockey.weather',
+  shootout: 'fieldhockey.shootout',
+  drill: 'fieldhockey.drill',
+  name: 'fieldhockey.name',
+} as const
+
+function read(key: string): string | null {
+  try {
+    return localStorage.getItem(key)
+  } catch {
+    return null
+  }
+}
+
+function write(key: string, value: string): void {
+  try {
+    localStorage.setItem(key, value)
+  } catch {
+    // private mode or full: the choice just isn't remembered
+  }
+}
+
+export class Settings {
+  difficulty: DifficultyId
+  opponent: OpponentId
+  mode: GameMode
+  category: CategoryId
+  racketGames: number
+  tactic: Tactic
+  weather: WeatherId
+  shootout: boolean
+  drill: DrillId
+  bindings: Bindings
+
+  constructor() {
+    const d = read(KEY.difficulty)
+    this.difficulty = d && d in DIFFICULTIES ? (d as DifficultyId) : 'normal'
+    const o = read(KEY.opponent)
+    this.opponent = o && o in OPPONENTS ? (o as OpponentId) : 'leeuwen'
+    this.mode = read(KEY.mode) === 'indoor' ? 'indoor' : 'outdoor'
+    const c = read(KEY.category)
+    this.category = c && c in CATEGORIES ? (c as CategoryId) : 'u10'
+    const g = Number(read(KEY.racketGames))
+    this.racketGames = [2, 4, 6].includes(g) ? g : 4
+    let tactic: unknown = null
+    try {
+      tactic = JSON.parse(read(KEY.tactic) ?? 'null')
+    } catch {
+      tactic = null
+    }
+    this.tactic = cleanTactic(tactic)
+    const w = read(KEY.weather) as WeatherId | null
+    this.weather = w && WEATHER_ORDER.includes(w) ? w : 'sun'
+    this.shootout = read(KEY.shootout) === '1'
+    const dr = read(KEY.drill) as DrillId | null
+    this.drill = dr && DRILL_ORDER.includes(dr) ? dr : 'gates'
+    this.bindings = cleanBindings(read(KEYS_STORAGE))
+  }
+
+  /** The nickname used online and on the leaderboard ('' = none yet). */
+  get name(): string {
+    return read(KEY.name) ?? ''
+  }
+
+  set name(value: string) {
+    write(KEY.name, value)
+  }
+
+  /** Remember the current choices. */
+  save(): void {
+    write(KEY.difficulty, this.difficulty)
+    write(KEY.opponent, this.opponent)
+    write(KEY.mode, this.mode)
+    write(KEY.category, this.category)
+    write(KEY.racketGames, String(this.racketGames))
+    write(KEY.tactic, JSON.stringify(this.tactic))
+    write(KEY.weather, this.weather)
+    write(KEY.shootout, this.shootout ? '1' : '0')
+    write(KEY.drill, this.drill)
+    write(KEYS_STORAGE, JSON.stringify(this.bindings))
+  }
+}

@@ -4,6 +4,8 @@ import { attacksPositive, JOG, SPRINT } from './player'
 import type { Player, TeamId } from './types'
 import { otherTeam } from './types'
 import { levelOf, settingsFor, type Difficulty } from './difficulty'
+import { isForward, STYLES, type Tactic } from './tactics'
+import { turfDrag } from './weather'
 
 /**
  * The computer players. Three questions per player per step:
@@ -35,6 +37,8 @@ export interface AiSnapshot {
   possession: TeamId
   /** Who played the ball last (-1 = nobody yet): they don't run after their own pass. */
   struckBy: number
+  /** Each team's formation and playing style (see tactics.ts). */
+  tactics: readonly [Tactic, Tactic]
 }
 
 export interface Desire {
@@ -57,7 +61,7 @@ const computer = (view: AiSnapshot, p: Player): boolean => !view.humans.includes
 
 /** Where a loose ball will be in `t` seconds (it slows down on the turf; less in the hall). */
 function ballAt(view: AiSnapshot, t: number): Point {
-  const k = MODE.indoor ? 0.55 : 1.35
+  const k = turfDrag()
   const f = (1 - Math.exp(-k * t)) / k
   return { x: clamp(view.ballX + view.ballVx * f, -PITCH.halfL, PITCH.halfL), z: clamp(view.ballZ + view.ballVz * f, -PITCH.halfW, PITCH.halfW) }
 }
@@ -96,8 +100,23 @@ function chasers(view: AiSnapshot): Map<number, Chase> {
     return best
   }
   if (view.carrier !== null) {
-    const p = nearest(otherTeam(view.players[view.carrier].team))
+    const team = otherTeam(view.players[view.carrier].team)
+    const p = nearest(team)
     if (p) out.set(p.index, { index: p.index, ...lead })
+    // Pressing high: a second player closes the carrier down from the other side.
+    if (p && STYLES[view.tactics[team].style].doublePress) {
+      let second: Player | null = null
+      let bestD = 14
+      for (const q of view.players) {
+        if (q === p || q.team !== team || q.role === 'GK' || !computer(view, q)) continue
+        const d = dist(q.x, q.z, view.ballX, view.ballZ)
+        if (d < bestD) {
+          second = q
+          bestD = d
+        }
+      }
+      if (second) out.set(second.index, { index: second.index, ...lead })
+    }
     return out
   }
   const moving = hypot(view.ballVx, view.ballVz) > 3
@@ -309,7 +328,11 @@ export function shapePoint(p: Player, view: AiSnapshot, attacking: boolean): { x
   const ballDepth = clamp((view.ballX - defX) / span, 0, 1)
   const [lo, hi] = DEPTH_RANGE[p.role] ?? [0.05, 0.9]
   const spread = attacking ? 0.85 : 0.6
-  const depth = clamp(ballDepth + (p.depth - 0.45) * spread, lo, hi)
+  // The playing style moves the whole team up (pressing) or back (defending deep).
+  const style = STYLES[view.tactics[p.team].style]
+  let depth = clamp(ballDepth + (p.depth - 0.45) * spread + (attacking ? style.attackShift : style.defendShift), lo, hi)
+  // On the counter the forwards wait near the halfway line while the others defend.
+  if (!attacking && style.forwardsStayHigh && isForward(p.role)) depth = Math.max(depth, Math.min(hi, 0.52))
   const leftSign = attacksPos ? 1 : -1
   const width = PITCH.halfW - 4.2
   const z = p.lane * leftSign * width * (attacking ? 1 : 0.72) + view.ballZ * (attacking ? 0.25 : 0.4)
@@ -448,7 +471,7 @@ function markTargets(view: AiSnapshot, pressing: Set<number>): Map<number, Playe
   const marks = new Map<number, Player>()
   markCache.set(view, marks)
   const team = otherTeam(view.possession)
-  const reach = 16 * settingsFor(team, view.difficulty).marking
+  const reach = 16 * settingsFor(team, view.difficulty).marking * STYLES[view.tactics[team].style].marking
   if (reach <= 0) return marks
   const goalX = goalXOf(!attacksPositive(team, view.team0AttacksPositive))
   const cover = coverOf(view, team, pressing)

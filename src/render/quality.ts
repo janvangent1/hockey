@@ -95,8 +95,10 @@ export class AutoQuality {
   private screenMs = Infinity
   /** Frame time steadily reached at the 30-per-second level (every 2nd or 3rd refresh). */
   private halfRateMs = Infinity
-  /** Level fixed through the address (?kwaliteit=...): no automatic changes. */
+  /** Level fixed through the address (?kwaliteit=... or ?fps=...): no automatic changes. */
   readonly locked: boolean
+  /** Shortest time between two drawn frames from ?fps=... (0 = no cap), for tests that should stay light. */
+  private readonly capMs: number
   /** Why the level last changed, for the diagnostics line. */
   reason = 'start'
 
@@ -121,8 +123,15 @@ export class AutoQuality {
   constructor(private readonly hooks: QualityHooks, allowUltra: boolean) {
     this.best = allowUltra ? ULTRA_LEVEL : 0
     // ?kwaliteit=0 (to 5) fixes the level for testing: no automatic changes then.
-    const forced = new URLSearchParams(location.search).get('kwaliteit')
-    this.locked = forced !== null && forced !== ''
+    const params = new URLSearchParams(location.search)
+    const forced = params.get('kwaliteit')
+    // ?fps=30 caps the drawn frames (20 to 240), mainly for automated tests. Below 20 the match
+    // itself would slow down (a step is at most 50 ms). Like the level, the rate is a test setting,
+    // so the capped frames must not count as "too slow": no automatic changes then either. The
+    // limit is 3/4 of a frame, for the same reason as at the lowest level (see shouldDraw).
+    const fps = Number(params.get('fps'))
+    this.capMs = fps > 0 ? 750 / Math.max(20, Math.min(240, fps)) : 0
+    this.locked = (forced !== null && forced !== '') || this.capMs > 0
     const saved = forced ?? localStorage.getItem(STORAGE_KEY)
     const n = saved === 'ultra' ? ULTRA_LEVEL : Number(saved)
     this.level = Number.isFinite(n) ? Math.max(this.best, Math.min(MAX_QUALITY_LEVEL, Math.round(n))) : 0
@@ -138,11 +147,12 @@ export class AutoQuality {
    * At the lowest level about 30 frames per second are drawn. The limit sits below 33 ms so that
    * every screen keeps a steady rhythm: 60 Hz draws every 2nd refresh, 75 Hz every 2nd (37 fps),
    * 144 Hz every 4th (36 fps). A limit of exactly 30 ms made 75 and 144 Hz screens drop to
-   * 25-29 fps, which then never counted as smooth.
+   * 25-29 fps, which then never counted as smooth. A cap from ?fps=... works the same way.
    */
   shouldDraw(now: number): boolean {
-    if (this.level < 5) return true
-    if (now - this.lastDraw < 25) return false
+    const gap = Math.max(this.level < 5 ? 0 : 25, this.capMs)
+    if (gap === 0) return true
+    if (now - this.lastDraw < gap) return false
     this.lastDraw = now
     return true
   }

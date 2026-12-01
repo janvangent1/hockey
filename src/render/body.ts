@@ -17,9 +17,75 @@ import { mergeParts } from './merge'
 export interface BodyTemplate {
   scene: THREE.Object3D
   hair: THREE.Object3D[]
-  skinLight: THREE.Texture
-  skinDark: THREE.Texture
+  /** Skin colour map without the stubble; tinted per player (see SKIN_TONES). */
+  skin: THREE.Texture
   normal: THREE.Texture | null
+}
+
+/**
+ * The face texture has stubble painted round the mouth, chin and jaw: a darker patch that reads
+ * as a grey chin strap on young players. Once at load it gets the cheeks' colour and is lifted
+ * towards their brightness (texture space, measured on the 1024 px map). Lips are left alone, and
+ * so are grey parts.
+ */
+function shaveFace(map: THREE.Texture): THREE.Texture {
+  const img = map.image as CanvasImageSource & { width: number; height: number }
+  const w = img.width
+  const h = img.height
+  const canvas = document.createElement('canvas')
+  canvas.width = w
+  canvas.height = h
+  const g = canvas.getContext('2d', { willReadFrequently: true })
+  if (!g || !w || !h) return map
+  g.drawImage(img, 0, 0)
+  const s = w / 1024
+  const lum = (r: number, gr: number, b: number) => 0.3 * r + 0.59 * gr + 0.11 * b
+  // Reference: the cheeks just below the eyes.
+  const cheek = g.getImageData(Math.round(60 * s), Math.round(180 * s), Math.round(50 * s), Math.round(25 * s)).data
+  const c = [0, 0, 0]
+  for (let i = 0; i < cheek.length; i += 4) for (let k = 0; k < 3; k++) c[k] += cheek[i + k]
+  for (let k = 0; k < 3; k++) c[k] /= cheek.length / 4
+  const ref = lum(c[0], c[1], c[2])
+  // The stubble: an ellipse from below the nose to the bottom of the face square.
+  const cx = 185 * s
+  const cy = 300 * s
+  const rx = 190 * s
+  const ry = 100 * s
+  const x0 = Math.max(0, Math.floor(cx - rx))
+  const y0 = Math.max(0, Math.floor(cy - ry))
+  const x1 = Math.min(w, Math.ceil(cx + rx))
+  const y1 = Math.min(h, Math.ceil(cy + ry))
+  const box = g.getImageData(x0, y0, x1 - x0, y1 - y0)
+  const d = box.data
+  for (let y = y0; y < y1; y++) {
+    for (let x = x0; x < x1; x++) {
+      const e = ((x - cx) / rx) ** 2 + ((y - cy) / ry) ** 2
+      if (e >= 1) continue
+      const i = ((y - y0) * (x1 - x0) + (x - x0)) * 4
+      const r = d[i]
+      if (r === 0) continue
+      const red = (r - d[i + 1]) / r
+      // Soft edge; no lips (very red) and nothing grey (not skin).
+      let m = Math.min(1, (1 - e) / 0.4)
+      m *= Math.min(1, Math.max(0, (0.48 - red) / 0.08)) * Math.min(1, Math.max(0, (red - 0.12) / 0.06))
+      if (m <= 0) continue
+      // The cheeks' colour at this pixel's brightness (darker pixels lifted, at most 30 %), so
+      // the shading stays but the grey-blue tint of the stubble goes.
+      const l = lum(r, d[i + 1], d[i + 2])
+      const k = Math.max(l, Math.min(ref, l * 1.3)) / ref
+      for (let j = 0; j < 3; j++) d[i + j] = Math.min(255, d[i + j] + (c[j] * k - d[i + j]) * m)
+    }
+  }
+  g.putImageData(box, x0, y0)
+  const tex = new THREE.CanvasTexture(canvas)
+  tex.flipY = false
+  tex.colorSpace = THREE.SRGBColorSpace
+  tex.wrapS = map.wrapS
+  tex.wrapT = map.wrapT
+  tex.magFilter = map.magFilter
+  tex.minFilter = map.minFilter
+  tex.anisotropy = map.anisotropy
+  return tex
 }
 
 /** Load the player model; `onProgress` gets 0..1 as the files arrive. */
@@ -31,20 +97,26 @@ export async function loadBodyTemplate(onProgress?: (fraction: number) => void):
   const [body, buzzed, parted, long] = await Promise.all(
     ['Superhero_Male_FullBody.gltf', 'Hair_Buzzed.gltf', 'Hair_SimpleParted.gltf', 'Hair_Long.gltf'].map((f) => loader.loadAsync(base + f)),
   )
-  const skinLight = await new THREE.TextureLoader(manager).loadAsync(base + 'T_Superhero_Male_Light.jpg')
-  skinLight.flipY = false
-  skinLight.colorSpace = THREE.SRGBColorSpace
-  let skinDark: THREE.Texture = skinLight
+  // (Typed with `as`: TypeScript would otherwise not see the assignment inside the callback.)
+  let skin = null as THREE.Texture | null
   let normal: THREE.Texture | null = null
   body.scene.traverse((o) => {
     const m = (o as THREE.Mesh).material as THREE.MeshStandardMaterial | undefined
     if (o.name === 'SuperHero_Male' && m) {
-      if (m.map) skinDark = m.map
+      if (m.map) skin = shaveFace(m.map)
       normal = m.normalMap
       addClothShape((o as THREE.Mesh).geometry)
     }
   })
-  return { scene: body.scene, hair: [buzzed.scene, parted.scene, long.scene], skinLight, skinDark, normal }
+  // The long hair was made for a smaller, flatter head (its top is at 1.777 m, this head's crown
+  // at 1.81 m), so the scalp poked through and players looked bald with strands at the sides.
+  // Raised 4.5 cm it covers the crown and back, with the hairline above the forehead.
+  long.scene.traverse((o) => {
+    const mesh = o as THREE.Mesh
+    if (mesh.isMesh) mesh.geometry.translate(0, 0.045, 0)
+  })
+  if (!skin) throw new Error('player model has no skin texture')
+  return { scene: body.scene, hair: [buzzed.scene, parted.scene, long.scene], skin, normal }
 }
 
 export interface BodyLook {
@@ -55,7 +127,7 @@ export interface BodyLook {
   shoes: number
   numberTex: THREE.Texture
   numberColor: string
-  /** 0..4, light to dark. */
+  /** Index into SKIN_TONES (0..4). */
   skin: number
   /** Index into the hairstyles (0 buzzed, 1 parted, 2 long). */
   hair: number
@@ -220,14 +292,19 @@ float kitRegion(vec3 p) {
 }
 `
 
-// Skin tones: which texture and a tint, light to dark.
-const SKIN_TONES: { dark: boolean; tint: [number, number, number] }[] = [
-  { dark: false, tint: [1.04, 1.0, 0.97] },
-  { dark: false, tint: [0.92, 0.82, 0.72] },
-  { dark: true, tint: [1.18, 1.08, 0.98] },
-  { dark: true, tint: [0.95, 0.9, 0.86] },
-  { dark: false, tint: [1.06, 1.0, 0.95] },
-]
+/**
+ * Skin tones as the colour the skin should average out to. The model has one skin colour (its
+ * "Light" and "Dark" maps only differ in the colour of the underwear), about TEXTURE_SKIN, so each
+ * tone is that texture times a tint. The order follows SKIN in actors.ts (light, light-medium,
+ * medium, dark, fair).
+ */
+const TEXTURE_SKIN = 0xae7c56
+const SKIN_TONES: [number, number, number][] = [0xe8b894, 0xcf9a70, 0xa8754c, 0x7a4b2e, 0xf0c8a8].map((hex) => {
+  // THREE.Color holds linear values, the space the shader multiplies in.
+  const want = new THREE.Color(hex)
+  const base = new THREE.Color(TEXTURE_SKIN)
+  return [want.r / base.r, want.g / base.g, want.b / base.b]
+})
 
 /** The kit region of a point on the rest pose: the same rules as REGION_GLSL. */
 function kitRegionAt(x: number, y: number): number {
@@ -321,7 +398,7 @@ function kitNodeMaterial(t: BodyTemplate, look: BodyLook): THREE.Material {
   })
   m.colorNode = T.Fn(() => {
     // Textures are read first, outside the branches (WebGPU wants that).
-    const skin = T.texture(tone.dark ? t.skinDark : t.skinLight, T.uv()).rgb.mul(T.vec3(...tone.tint)).toVar()
+    const skin = T.texture(t.skin, T.uv()).rgb.mul(T.vec3(...tone)).toVar()
     const nuv = T.vec2(T.float(0.5).sub(cloth.x.div(0.27)), cloth.y.sub(1.1).div(0.27)).toVar()
     const digit = T.texture(look.numberTex, nuv).a.toVar()
     const kitR = region(bind).toVar()
@@ -360,9 +437,10 @@ function kitNodeMaterial(t: BodyTemplate, look: BodyLook): THREE.Material {
   })()
   // No muscle relief under the kit (the shirt hangs loose); skin keeps the model's detail.
   if (t.normal) m.normalNode = T.normalMap(T.texture(t.normal, T.uv()), T.vec2(T.select(region(bind).greaterThan(0.5), 0, 1)))
-  // Rim light: a thin bright edge along the silhouette.
+  // Rim light: a thin bright edge along the silhouette (not on the face and neck, see kitMaterial).
   const facing = T.float(1).sub(T.saturate(T.dot(T.normalView, T.positionViewDirection)))
-  m.emissiveNode = T.vec3(0.62, 0.72, 0.85).mul(T.pow(facing, 3)).mul(0.4)
+  const rim = T.select(region(bind).lessThan(0.5).and(bind.y.greaterThan(1.55)), 0, 0.4)
+  m.emissiveNode = T.vec3(0.62, 0.72, 0.85).mul(T.pow(facing, 3)).mul(rim)
   return m
 }
 
@@ -370,7 +448,7 @@ function kitMaterial(t: BodyTemplate, look: BodyLook): THREE.Material {
   if (GFX.webgpu && GFX.gpu && GFX.tsl) return kitNodeMaterial(t, look)
   const tone = SKIN_TONES[look.skin % SKIN_TONES.length]
   const m = new THREE.MeshStandardMaterial({
-    map: tone.dark ? t.skinDark : t.skinLight,
+    map: t.skin,
     normalMap: t.normal,
     roughness: 0.68,
     metalness: 0,
@@ -382,7 +460,7 @@ function kitMaterial(t: BodyTemplate, look: BodyLook): THREE.Material {
     uShorts: { value: new THREE.Color(look.shorts) },
     uSocks: { value: new THREE.Color(look.socks) },
     uShoes: { value: new THREE.Color(look.shoes) },
-    uSkinTint: { value: new THREE.Vector3(...tone.tint) },
+    uSkinTint: { value: new THREE.Vector3(...tone) },
     uNumber: { value: look.numberTex },
     uNumberColor: { value: new THREE.Color(look.numberColor) },
     uPads: { value: look.keeper ? 1 : 0 },
@@ -460,17 +538,20 @@ function kitMaterial(t: BodyTemplate, look: BodyLook): THREE.Material {
         THREE.ShaderChunk.normal_fragment_maps.replace('mapN.xy *= normalScale;', 'mapN.xy *= normalScale * (kitR > 0.5 ? 0.0 : 1.0);'),
       )
       // Rim light: a thin bright edge along the silhouette, as with sunlight from behind on TV.
-      // It makes players stand out from the turf for a handful of instructions per pixel.
+      // It makes players stand out from the turf for a handful of instructions per pixel. Not on
+      // the face and neck: the underside of the jaw turns away from the camera and got a blue-white
+      // glow there, like a chin strap (the hair outlines the head anyway).
       .replace(
         '#include <emissivemap_fragment>',
         `#include <emissivemap_fragment>
         {
           float facing = 1.0 - saturate(dot(normal, normalize(vViewPosition)));
-          totalEmissiveRadiance += vec3(0.62, 0.72, 0.85) * (facing * facing * facing) * 0.4;
+          float rim = (kitR < 0.5 && vBind.y > 1.55) ? 0.0 : 0.4;
+          totalEmissiveRadiance += vec3(0.62, 0.72, 0.85) * (facing * facing * facing) * rim;
         }`,
       )
   }
-  m.customProgramCacheKey = () => 'kit-body-v13'
+  m.customProgramCacheKey = () => 'kit-body-v14'
   return m
 }
 

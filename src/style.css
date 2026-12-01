@@ -529,8 +529,18 @@ body,
   justify-content: center;
 }
 
+#hud .fulltime button,
+#hud .tiptoast button {
+  font-family: var(--font);
+  cursor: pointer;
+  border: none;
+  color: white;
+}
+
 #menu .primary,
-#menu .secondary {
+#menu .secondary,
+#hud .fulltime .primary,
+#hud .fulltime .secondary {
   font-size: 18px;
   font-weight: 800;
   letter-spacing: 0.08em;
@@ -539,14 +549,19 @@ body,
   border-radius: 8px;
 }
 
-#menu .primary {
+#menu .primary,
+#hud .fulltime .primary {
   background: var(--accent);
   color: var(--navy);
 }
 
-#menu .secondary {
+#menu .secondary,
+#hud .fulltime .secondary {
   background: rgba(255, 255, 255, 0.12);
 }
+
+/* The statistics tell the end of the match: the big banner steps aside. */
+#hud:has(.fulltime.show) .banner { opacity: 0; }
 
 /* Training and multiplayer: quiet text buttons under the main one. */
 #menu .more {
@@ -1837,8 +1852,17 @@ body.training .status {
 #menu .mbody { display: grid; grid-template-columns: minmax(0, 1.05fr) minmax(0, 1fr); min-height: 0; }
 #menu .mhero { padding: min(30px, 3.4vh) 24px; text-align: center; background: radial-gradient(ellipse at 50% 0%, rgba(108, 192, 240, 0.16), transparent 70%); border-right: 1px solid rgba(255, 255, 255, 0.1); display: flex; align-items: center; justify-content: center; }
 #menu .mtab { display: none; flex-direction: column; align-items: center; gap: min(20px, 2.4vh); width: 100%; }
-#menu .menuA[data-tab='match'] .mtab-match, #menu .menuA[data-tab='training'] .mtab-training,
+#menu .menuA[data-tab='match'] .mtab-match, #menu .menuA[data-tab='training'] .mtab-training, #menu .menuA[data-tab='tournament'] .mtab-tournament,
 #menu .menuA[data-tab='tennis'] .mtab-racket, #menu .menuA[data-tab='padel'] .mtab-racket { display: flex; }
+/* Each setting shows on the sheets it belongs to (data-show lists them). */
+#menu .menuA[data-tab='match'] [data-show]:not([data-show~='match']),
+#menu .menuA[data-tab='training'] [data-show]:not([data-show~='training']),
+#menu .menuA[data-tab='tournament'] [data-show]:not([data-show~='tournament']),
+#menu .menuA[data-tab='tennis'] [data-show]:not([data-show~='tennis']),
+#menu .menuA[data-tab='padel'] [data-show]:not([data-show~='padel']) { display: none; }
+#menu .mpair { display: grid; grid-template-columns: repeat(auto-fit, minmax(0, 1fr)); gap: 6px; }
+#menu .mset { overflow-y: auto; }
+#menu .mset select:disabled { opacity: 0.55; cursor: default; }
 #menu .mtab h2 { margin: 0; text-transform: uppercase; letter-spacing: 0.08em; font-size: 22px; }
 #menu .mtab p { margin: 0; color: #93a4c4; max-width: 40ch; line-height: 1.45; }
 #menu .versus { display: flex; align-items: center; justify-content: center; flex-wrap: wrap; gap: 18px; }
@@ -1949,3 +1973,91 @@ body.training .status {
 @media (max-width: 900px), (max-height: 600px) {
   #menu .msports button { padding: 5px 14px; font-size: 13px; }
 }
+
+/* ---------------------------------------------------------------- training sheet (ui/training-view.ts) */
+#menu .mtab-training { gap: min(12px, 1.6vh); align-items: stretch; text-align: left; }
+#menu .mtab-training h2 { text-align: center; }
+#menu .drills { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 5px; background: rgba(0, 0, 0, 0.22); border-radius: 11px; padding: 4px; }
+#menu .drills button { padding: 8px 4px; border-radius: 8px; background: none; font-weight: 700; font-size: 14px; line-height: 1.15; }
+#menu .drills button small { display: block; font-weight: 400; font-size: 11px; color: #93a4c4; }
+#menu .drills button.on { background: var(--accent); color: var(--navy); }
+#menu .drills button.on small { color: var(--navy); }
+#menu .drillhelp { color: #c9d6ee; font-size: 14px; line-height: 1.4; margin: 0; }
+#menu .drillhelp i { font-style: normal; color: var(--accent); font-weight: 700; }
+#menu .drillbest { font-size: 14px; color: #93a4c4; }
+#menu .drillbest b { color: white; }
+#menu .board { background: rgba(0, 0, 0, 0.22); border-radius: 11px; padding: 8px 12px; font-size: 13px; }
+#menu .board h3 { margin: 0 0 6px; font-size: 12px; letter-spacing: 0.1em; text-transform: uppercase; color: #93a4c4; display: flex; justify-content: space-between; gap: 8px; }
+#menu .board ol { margin: 0; padding-left: 22px; columns: 2; column-gap: 22px; }
+#menu .board li { break-inside: avoid; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+#menu .board li.me { color: var(--accent); font-weight: 700; }
+#menu .board .empty { color: #93a4c4; }
+#menu .board .bname { display: flex; gap: 6px; align-items: center; margin-top: 6px; }
+#menu .board .bname input { flex: 1; min-width: 0; font: inherit; padding: 5px 8px; border-radius: 7px; border: 1px solid rgba(255, 255, 255, 0.2); background: rgba(0, 0, 0, 0.3); color: white; }
+#menu .mtab-training .actions, #menu .mtab-tournament .actions { justify-content: center; }
+
+/* ---------------------------------------------------------------- tournament sheet (ui/tournament-view.ts) */
+#menu .mtab-tournament { gap: min(12px, 1.6vh); }
+#menu .ttable { width: 100%; border-collapse: collapse; font-size: 14px; }
+#menu .ttable th { font-size: 11px; letter-spacing: 0.08em; color: #93a4c4; font-weight: 700; text-align: center; padding: 3px 4px; }
+#menu .ttable td { padding: 5px 4px; text-align: center; border-top: 1px solid rgba(255, 255, 255, 0.08); }
+#menu .ttable td.tn { text-align: left; font-weight: 700; display: flex; gap: 7px; align-items: center; }
+#menu .ttable tr.home td { color: var(--accent); }
+#menu .ttable tr.through td:first-child { box-shadow: inset 3px 0 0 #3ad16b; }
+#menu .ttable .kit { width: 12px; height: 12px; border-radius: 3px; border: 2px solid; display: inline-block; flex: none; }
+#menu .tdays { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 6px; width: 100%; font-size: 12px; }
+#menu .tdays div { background: rgba(0, 0, 0, 0.22); border-radius: 9px; padding: 6px 7px; }
+#menu .tdays b { display: block; font-size: 10px; letter-spacing: 0.1em; color: #93a4c4; text-transform: uppercase; margin-bottom: 3px; }
+#menu .tdays span { display: block; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+#menu .tnext { font-size: 15px; }
+#menu .tnext b { color: var(--accent); }
+#menu .tcup { font-size: 44px; line-height: 1; }
+@media (max-height: 640px) { #menu .tdays { display: none; } #menu .ttable { font-size: 12px; } #menu .board ol { columns: 3; } }
+
+/* ---------------------------------------------------------------- full time (ui/fulltime.ts) */
+#hud .fulltime { display: none; position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%); width: min(560px, calc(100vw - 24px)); max-height: calc(100vh - 24px); overflow: auto; background: rgba(10, 24, 52, 0.94); border-radius: 18px; border-top: 5px solid var(--accent); padding: 18px 22px; pointer-events: auto; box-shadow: 0 20px 60px rgba(0, 0, 0, 0.45); z-index: 6; }
+#hud .fulltime.show { display: block; animation: ftin 0.35s ease-out; }
+@keyframes ftin { from { opacity: 0; transform: translate(-50%, -46%); } }
+#hud .fulltime h2 { margin: 0; text-align: center; font-size: 14px; letter-spacing: 0.14em; color: #93a4c4; text-transform: uppercase; }
+#hud .ftscore { display: grid; grid-template-columns: 1fr auto 1fr; align-items: center; gap: 12px; margin: 8px 0 4px; }
+#hud .ftscore .t { font-weight: 800; font-size: 17px; }
+#hud .ftscore .t.a { text-align: right; }
+#hud .ftscore .n { font-size: 40px; font-weight: 800; letter-spacing: 0.04em; }
+#hud .ftsub { text-align: center; color: #c9d6ee; font-size: 13px; min-height: 1em; }
+#hud .ftscorers { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; font-size: 12px; color: #93a4c4; margin: 2px 0 10px; }
+#hud .ftscorers div:last-child { text-align: right; }
+#hud .ftrow { display: grid; grid-template-columns: 52px 1fr 52px; align-items: center; gap: 10px; font-size: 14px; margin: 5px 0; }
+#hud .ftrow .v { font-weight: 800; }
+#hud .ftrow .v.r { text-align: right; }
+#hud .ftrow .lbl { text-align: center; color: #c9d6ee; font-size: 12px; position: relative; }
+#hud .ftbar { display: flex; height: 5px; border-radius: 3px; overflow: hidden; margin-top: 3px; background: rgba(255, 255, 255, 0.1); }
+#hud .ftbar i { display: block; background: var(--north); }
+#hud .ftbar i + i { background: var(--harbour); }
+#hud .ftmom { display: flex; gap: 12px; align-items: center; background: rgba(255, 255, 255, 0.07); border-radius: 12px; padding: 10px 12px; margin-top: 12px; }
+#hud .ftmom .num { width: 46px; height: 52px; border-radius: 10px 10px 22px 22px; display: grid; place-items: center; font-weight: 800; font-size: 20px; background: var(--north); color: var(--navy); flex: none; }
+#hud .ftmom .num.away { background: var(--harbour); color: var(--harbour-text); }
+#hud .ftmom small { display: block; font-size: 10px; letter-spacing: 0.12em; color: var(--accent); text-transform: uppercase; }
+#hud .ftmom b { font-size: 17px; }
+#hud .ftmom span { display: block; font-size: 12px; color: #c9d6ee; }
+#hud .ftextra { margin-top: 10px; text-align: center; font-size: 14px; color: #ffe08a; }
+#hud .fulltime .actions { margin: 14px 0 0; display: flex; gap: 10px; justify-content: center; flex-wrap: wrap; }
+#hud .fulltime .actions button { padding: 10px 20px; font-size: 15px; }
+#hud .fulltime .fthint { text-align: center; font-size: 11px; color: #93a4c4; margin-top: 8px; }
+@media (max-height: 560px) { #hud .fulltime { padding: 10px 14px; } #hud .ftscore .n { font-size: 28px; } #hud .ftrow { margin: 2px 0; font-size: 12px; } #hud .ftmom { margin-top: 6px; padding: 6px 10px; } }
+
+/* ---------------------------------------------------------------- tips during play (touchpad) */
+#hud .tiptoast { display: none; position: absolute; left: 50%; bottom: 96px; transform: translateX(-50%); max-width: min(620px, calc(100vw - 24px)); background: rgba(10, 24, 52, 0.95); border: 1px solid rgba(255, 190, 70, 0.5); color: #ffe2ae; border-radius: 12px; padding: 10px 14px; font-size: 13px; line-height: 1.4; pointer-events: auto; z-index: 5; }
+#hud .tiptoast.show { display: flex; gap: 10px; align-items: flex-start; }
+#hud .tiptoast b { color: #ffd58a; }
+#hud .tiptoast button { flex: none; background: rgba(255, 255, 255, 0.12); border-radius: 8px; padding: 4px 10px; font-weight: 700; }
+
+/* ---------------------------------------------------------------- key settings (ui/keys-view.ts) */
+#menu .mkeys { box-sizing: border-box; display: none; position: absolute; top: 0; right: 0; bottom: 0; width: min(540px, 100%); background: var(--navy); padding: min(20px, 2.6vh) 22px; overflow-y: auto; z-index: 3; }
+#menu .menuA.keys .mkeys, #menu .menuA.keys .mscrim { display: block; }
+#menu .mkeys h2 { margin: 0 0 10px; text-transform: uppercase; letter-spacing: 0.08em; font-size: 18px; display: flex; justify-content: space-between; align-items: center; }
+#menu .mkeys h2 button { font-size: 13px; padding: 6px 12px; }
+#menu .krow { display: grid; grid-template-columns: 1fr auto; gap: 10px; align-items: center; padding: 5px 0; border-top: 1px solid rgba(255, 255, 255, 0.07); font-size: 14px; }
+#menu .krow button { min-width: 120px; padding: 6px 10px; border-radius: 8px; background: rgba(0, 0, 0, 0.3); border: 1px solid rgba(255, 255, 255, 0.18); font-weight: 700; }
+#menu .krow button.wait { background: var(--accent); color: var(--navy); }
+#menu .kpresets { display: flex; gap: 8px; flex-wrap: wrap; margin: 4px 0 10px; }
+#menu .mkeys .help { font-size: 13px; color: #93a4c4; margin: 8px 0 0; }

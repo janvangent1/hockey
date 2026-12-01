@@ -7,6 +7,11 @@ import { css, OPPONENTS, OPPONENT_ORDER, type OpponentId } from '../sim/teams'
 import type { GameMode } from '../sim/pitch'
 import { CATEGORIES, CATEGORY_ORDER, rules, type CategoryId } from '../sim/category'
 import type { GpuAdvice } from './gpu'
+import { FORMATION_ORDER, FORMATIONS, STYLE_ORDER, STYLES, type Tactic } from '../sim/tactics'
+import { WEATHER_LABEL, WEATHER_ORDER, type WeatherId } from '../sim/weather'
+import { DRILLS } from '../sim/drills'
+import { bindingLabel, DEFAULT_BINDINGS, type Bindings, type KeyAction } from '../input/keymap'
+import { teamShape } from '../sim/player'
 
 /**
  * Key labels by physical key (event.code). The game is played mostly in Belgium, so the
@@ -42,16 +47,30 @@ function learnKeyLabel(code: string, key: string): boolean {
   return true
 }
 
-function keyboardHints(): string[] {
-  const k = KEY_LABEL
+/** The letter on a physical key for the keyboard in use (AZERTY or QWERTY). */
+export function keyLetter(code: string): string | undefined {
+  return KEY_LABEL[code]
+}
+
+/** "Spatie of K": the keys of an action, as written on them. */
+export function keysOf(b: Bindings, action: KeyAction): string {
+  const labels = [...new Set(b[action].map((c) => bindingLabel(c, keyLetter)))]
+  // "Shift" covers "Shift rechts" as well.
+  return labels.filter((l) => !labels.some((o) => o !== l && l.startsWith(`${o} `))).join(' of ')
+}
+
+function keyboardHints(b: Bindings): string[] {
+  const one = (a: KeyAction) => bindingLabel(b[a][0], keyLetter)
+  const moveKeys = `${one('up')} ${one('left')} ${one('down')} ${one('right')}`
+  const arrows = ['up', 'down', 'left', 'right'].every((a, i) => b[a as KeyAction].includes(['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'][i]))
   return [
-    `${k.KeyW} ${k.KeyA} ${k.KeyS} ${k.KeyD} of pijltjes: lopen`,
-    'Shift sprinten (beperkt!)',
-    `Spatie (of ${k.KeyK}) over de grond — tik = pass, inhouden = schot`,
-    `${k.KeyJ} door de lucht — tik = chip, inhouden = hoog (hoge bal bij een speler = fout, enkel op doel)`,
-    `${k.KeyL} tackelen`,
-    `${k.KeyQ} / Tab andere speler`,
-    `${k.KeyC} camera (3 standpunten)`,
+    arrows && !moveKeys.includes('↑') ? `${moveKeys} of pijltjes: lopen` : `${moveKeys}: lopen`,
+    `${keysOf(b, 'sprint')} sprinten (beperkt!)`,
+    `${keysOf(b, 'pass')} over de grond — tik = pass, inhouden = schot`,
+    `${keysOf(b, 'lift')} door de lucht — tik = chip, inhouden = hoog (hoge bal bij een speler = fout, enkel op doel)`,
+    `${keysOf(b, 'tackle')} tackelen`,
+    `${keysOf(b, 'switch')} andere speler`,
+    `${keysOf(b, 'camera')} camera (3 standpunten)`,
     '+ / − of muiswiel inzoomen / uitzoomen',
     'M geluid aan/uit',
     'Esc menu',
@@ -74,7 +93,7 @@ const PAD = [
 export type MenuMode = 'start' | 'pause'
 
 /** The sheets of the menu. */
-export type MenuTab = 'match' | 'training' | 'online' | 'tennis' | 'padel'
+export type MenuTab = 'match' | 'training' | 'tournament' | 'online' | 'tennis' | 'padel'
 /** The sport chosen at the top of the menu. */
 export type MenuSport = 'hockey' | 'tennis' | 'padel'
 
@@ -98,6 +117,17 @@ export interface MenuHandlers {
   /** Tennis or padel paused: carry on, or go back to the start menu. */
   onRacketResume(): void
   onRacketQuit(): void
+  /** Gantoise's formation and playing style. */
+  onTactic(t: Tactic): void
+  onWeather(id: WeatherId): void
+  /** A draw at full time: leave it, or a shoot-out. */
+  onShootout(on: boolean): void
+  /** The tournament sheet opened (it fills itself in). */
+  onTournamentTab(): void
+  /** The training sheet opened. */
+  onTrainingTab(): void
+  /** Open the key settings. */
+  onKeys(): void
 }
 
 export class Hud {
@@ -182,10 +212,11 @@ export class Hud {
         </div>
         <div class="hints" data-hints></div>
         <div class="trainhelp" data-trainhelp>
-          <b>TRAINING</b>
-          <span>Dribbel door de <i>5 poortjes</i> (oranje kegels) en scoor zo snel mogelijk.</span>
-          <span>De tijd start aan de <i>witte lijn</i> · gemist poortje = <i>+2 s</i> · schieten vanuit de cirkel.</span>
+          <b data-traintitle>TRAINING</b>
+          <span data-traintext></span>
         </div>
+        <div class="fulltime" data-slot="fulltime"></div>
+        <div class="tiptoast" data-slot="tip"></div>
         <div class="banner" data-banner><div class="stripe"></div><span data-banner-text></span><em data-scorer></em></div>
       </div>
       <div id="menu">
@@ -200,7 +231,8 @@ export class Hud {
             <button class="mq" data-helpbtn title="Besturing &amp; regels">?</button>
             <div class="mtabs">
               <button data-tabbtn="match">Wedstrijd<small data-matchsmall>tegen de computer</small></button>
-              <button data-tabbtn="training">Training<small>poortjes op tijd</small></button>
+              <button data-tabbtn="training">Training<small>5 oefeningen</small></button>
+              <button data-tabbtn="tournament">Toernooi<small>4 ploegen, 1 beker</small></button>
               <button data-tabbtn="online">Online<small data-onlinesmall>2 tot en met 4 spelers</small></button>
             </div>
           </header>
@@ -233,37 +265,49 @@ export class Hud {
                   <button class="secondary" data-rquit>Naar het menu</button>
                 </div>
               </div>
-              <div class="mtab mtab-training">
-                <h2>Training</h2>
-                <p>Dribbel door de <b>5 poortjes</b> en scoor zo snel mogelijk. Een gemist poortje kost <b>2 seconden</b>. Je beste tijd wordt apart onthouden voor veld en zaal.</p>
-                <div class="actions"><button class="primary" data-training>Start training</button></div>
-              </div>
+              <div class="mtab mtab-training" data-slot="training"></div>
+              <div class="mtab mtab-tournament" data-slot="tournament"></div>
             </div>
             <div class="mset">
-              <div class="mrow racketonly"><span class="pick">Lengte</span>
+              <div class="mrow" data-show="tennis padel"><span class="pick">Lengte</span>
                 <div class="mopts">
                   <button class="mopt" data-rlen="2" title="Eerste tot 2 games">Kort</button>
                   <button class="mopt" data-rlen="4" title="Eerste tot 4 games">Normaal</button>
                   <button class="mopt" data-rlen="6" title="Eerste tot 6 games">Lang</button>
                 </div>
               </div>
-              <label class="mrow hockeyonly"><span class="pick">Leeftijd</span>
+              <label class="mrow" data-show="match training tournament"><span class="pick">Leeftijd</span>
                 <select data-catsel>${CATEGORY_ORDER.map((id) => `<option value="${id}">${categoryOption(id)}</option>`).join('')}</select>
               </label>
-              <div class="mrow hockeyonly"><span class="pick">Spelvorm</span>
+              <div class="mrow" data-show="match training tournament"><span class="pick">Spelvorm</span>
                 <div class="mopts">
                   <button class="mopt" data-mode="outdoor" title="Buiten in het Gantoise-stadion">Veld</button>
                   <button class="mopt" data-mode="indoor" title="In de blaashal — boarding, snelle bal">Zaal</button>
                 </div>
               </div>
-              <div class="mrow matchonly"><span class="pick">Niveau</span><div class="mopts">${cards}</div></div>
-              <div class="mrow matchonly"><span class="pick">Tegenstander</span><div class="mopts two">${opponents}</div></div>
+              <div class="mrow" data-show="match training tournament tennis padel"><span class="pick">Niveau</span><div class="mopts">${cards}</div></div>
+              <div class="mrow" data-show="match training tennis padel"><span class="pick">Tegenstander</span><div class="mopts two">${opponents}</div></div>
+              <div class="mrow" data-show="match tournament"><span class="pick">Tactiek</span>
+                <div class="mpair">
+                  <select data-formation title="Opstelling van Gantoise"></select>
+                  <select data-style title="Speelstijl van Gantoise">${STYLE_ORDER.map((id) => `<option value="${id}" title="${STYLES[id].blurb}">${STYLES[id].label}</option>`).join('')}</select>
+                </div>
+              </div>
+              <div class="mrow" data-show="match training tournament"><span class="pick">Weer</span>
+                <div class="mpair">
+                  <select data-weather title="Weer en tijdstip (in de zaal is het altijd droog)">${WEATHER_ORDER.map((id) => `<option value="${id}">${WEATHER_LABEL[id]}</option>`).join('')}</select>
+                  <select data-shootout data-show="match" title="Wat er gebeurt bij een gelijkspel">
+                    <option value="0">Gelijkspel blijft gelijk</option>
+                    <option value="1">Gelijkspel: shoot-out</option>
+                  </select>
+                </div>
+              </div>
             </div>
           </div>
           <div class="mgpu" data-gpunote><span data-gpuopen></span><button type="button" class="gclose" data-gpuclose title="Niet meer tonen">×</button></div>
           <div class="mscrim" data-helpclose></div>
           <div class="mhelp">
-            <h2>Besturing &amp; regels <button class="secondary" data-helpclose>Sluiten</button></h2>
+            <h2>Besturing &amp; regels <span><button class="secondary" data-keysbtn>Toetsen aanpassen</button> <button class="secondary" data-helpclose>Sluiten</button></span></h2>
           <div class="mgpusteps" data-gpusteps></div>
           <p class="help">← → of 1 / 2 / 3 moeilijkheid · <span data-key="KeyT">T</span> tegenstander · Enter om te starten · Controller: stick + A</p>
           <p class="help">Lopen: <b><span data-key="KeyW">Z</span> <span data-key="KeyA">Q</span> <span data-key="KeyS">S</span> <span data-key="KeyD">D</span></b> of de <b>pijltjestoetsen</b>, sprinten met <b>Shift</b>.</p>
@@ -275,6 +319,7 @@ export class Hud {
           <p class="help"><b>Tennis en padel</b>: loop zelf naar de bal. Druk <b>vroeg</b> op slaan (Spatie / A / SLAAN) en <b>hou in</b> voor meer kracht; je loopt intussen trager en richt met dezelfde richting (vooruit = dieper). De slag gaat vanzelf als de bal bij je is. Lob: J / B / LOB. Opslag: één keer drukken gooit de bal op, nog eens drukken als hij bovenaan is. Tennis speel je op het gravel achter het tweede hockeyveld, padel met een computerpartner naast het clubhuis: de bal mag na de stuit tegen het glas.</p>
           <a class="adminlink" href="/admin" target="_blank" rel="noopener">Beheer (statistieken)</a>
           </div>
+          <div class="mkeys" data-slot="keys"></div>
         </div>
       </div>`
     this.root = parent
@@ -345,6 +390,22 @@ export class Hud {
       el.addEventListener('click', () => this.setSport(el.dataset.sport as MenuSport))
     }
     q('[data-helpbtn]').addEventListener('click', () => this.card.classList.toggle('help'))
+    q('[data-keysbtn]').addEventListener('click', () => handlers.onKeys())
+    this.formation = q('[data-formation]') as HTMLSelectElement
+    this.style = q('[data-style]') as HTMLSelectElement
+    const tactic = () => handlers.onTactic({ formation: this.formation.value as Tactic['formation'], style: this.style.value as Tactic['style'] })
+    this.formation.addEventListener('change', tactic)
+    this.style.addEventListener('change', tactic)
+    this.weather = q('[data-weather]') as HTMLSelectElement
+    this.weather.addEventListener('change', () => handlers.onWeather(this.weather.value as WeatherId))
+    this.shootout = q('[data-shootout]') as HTMLSelectElement
+    this.shootout.addEventListener('change', () => handlers.onShootout(this.shootout.value === '1'))
+    // Arrow keys in these lists change the choice; they must not also change the level behind it.
+    for (const el of [this.formation, this.style, this.weather, this.shootout]) el.addEventListener('keydown', (e) => e.stopPropagation())
+    this.onTab = (tab) => {
+      if (tab === 'tournament') handlers.onTournamentTab()
+      if (tab === 'training') handlers.onTrainingTab()
+    }
     for (const el of Array.from(parent.querySelectorAll('[data-helpclose]')) as HTMLElement[]) el.addEventListener('click', () => this.card.classList.remove('help'))
     this.setTab('match')
     this.opps = Array.from(parent.querySelectorAll('[data-opp]')) as HTMLElement[]
@@ -356,7 +417,6 @@ export class Hud {
     pause.addEventListener('mousedown', (e) => e.stopPropagation())
     pause.addEventListener('click', () => handlers.onPause())
     this.startBtn.addEventListener('click', () => handlers.onStart())
-    q('[data-training]').addEventListener('click', () => handlers.onTraining())
     q('[data-racketstart]').addEventListener('click', () => handlers.onRacket(this.tab === 'padel' ? 'padel' : 'tennis'))
     q('[data-rresume]').addEventListener('click', () => handlers.onRacketResume())
     q('[data-rquit]').addEventListener('click', () => handlers.onRacketQuit())
@@ -387,13 +447,45 @@ export class Hud {
   private readonly chatInput: HTMLInputElement
   private readonly chatMsgs: HTMLElement
   private multiplayer = false
+  private readonly formation: HTMLSelectElement
+  private readonly style: HTMLSelectElement
+  private readonly weather: HTMLSelectElement
+  private readonly shootout: HTMLSelectElement
+  private onTab: (tab: MenuTab) => void = () => {}
+  /** Which keys do what, for the key list on screen. */
+  bindings: Bindings = DEFAULT_BINDINGS
+
+  /** A container the game fills itself (training, tournament, full time, keys, tip). */
+  slot(name: string): HTMLElement {
+    return this.root.querySelector(`[data-slot="${name}"]`) as HTMLElement
+  }
+
+  /** Gantoise's tactic in the menu. The formations are named for the team size being played. */
+  selectTactic(t: Tactic): void {
+    const size = teamShape().length > 8 ? 11 : 8
+    this.formation.innerHTML = FORMATION_ORDER.map((id) => `<option value="${id}" title="${FORMATIONS[id].blurb}">${FORMATIONS[id].label[size]} · ${FORMATIONS[id].blurb.split(':')[0]}</option>`).join('')
+    this.formation.value = t.formation
+    this.style.value = t.style
+  }
+
+  selectWeather(id: WeatherId): void {
+    this.weather.value = id
+  }
+
+  selectShootout(on: boolean): void {
+    this.shootout.value = on ? '1' : '0'
+  }
+
+  /** The menu's settings can't be changed (online: the room decides). */
+  lockSettings(locked: boolean): void {
+    for (const el of [this.formation, this.style, this.weather, this.shootout, this.catSelect]) el.disabled = locked
+  }
 
   /** Multiplayer on/off: other menu buttons, the in-game mic button and chat. */
   setMultiplayer(on: boolean): void {
     this.multiplayer = on
     const show = (sel: string, visible: boolean) => ((this.root.querySelector(sel) as HTMLElement).style.display = visible ? '' : 'none')
     show('[data-mpleave]', on)
-    show('[data-training]', !on)
     show('[data-start]', !on)
     show('[data-gmic]', on)
     show('[data-gchat]', on)
@@ -454,7 +546,7 @@ export class Hud {
     const box = this.root.querySelector('[data-loading]') as HTMLElement
     const fill = this.root.querySelector('.lfill2') as HTMLElement
     const label = this.root.querySelector('[data-loadtext]') as HTMLElement
-    const buttons = Array.from(this.root.querySelectorAll('[data-start], [data-training], [data-racketstart]')) as HTMLButtonElement[]
+    const buttons = Array.from(this.root.querySelectorAll('[data-start], [data-racketstart], [data-waitload]')) as HTMLButtonElement[]
     if (fraction === null) {
       box.style.display = 'none'
       for (const b of buttons) b.disabled = false
@@ -557,6 +649,7 @@ export class Hud {
       if (!this.card.classList.contains('paused')) this.setRacketPaused(false)
     }
     this.summarise()
+    this.onTab(tab)
   }
 
   /** The line under the crests ("U10 · 8 tegen 8 op het veld · Normaal"). */
@@ -586,6 +679,9 @@ export class Hud {
         ? `Senioren (FIH): ${c.outdoor.onField} tegen ${c.outdoor.onField}, ${c.outdoor.periods} kwarten. Strafcorner met ${c.outdoor.cornerDefenders} verdedigers + keeper, de rest voorbij de middellijn. Hoge bal mag, behalve gevaarlijk bij een tegenstander. Zaal: ${c.indoor.onField} tegen ${c.indoor.onField}, geen slaan, wel een strafbal.`
         : `${c.label}-regels (KBHB): vrije slag op 5 m (zaal 3 m), hoge bal enkel op doel, strafcorner met ${c.outdoor.cornerDefenders} verdedigers + keeper.`
   }
+
+  private helpFor = ''
+  private helpSince = 0
 
   /** Shown instead of the difficulty (multiplayer against each other: "TEGEN ELKAAR"). */
   levelText: string | null = null
@@ -691,7 +787,9 @@ export class Hud {
     document.body.classList.toggle('training', match.training)
     const fmt = (t: number | null) => (t === null ? '–' : `${t.toFixed(1)} s`)
     // During a stoppage the big banner tells the story; the small status line stays quiet.
-    const status = match.training
+    const status = match.session
+      ? match.session.status(match)
+      : match.training
       ? `TRAINING · tijd ${fmt(match.lapTime())} · poortjes ${match.cones.filter((c) => c.state === 'done').length}/${match.cones.length} · laatste ${fmt(match.lastLap)} · beste ${fmt(match.bestLap)} · goals ${match.trainingGoals}`
       : match.stopped
         ? ''
@@ -709,15 +807,26 @@ export class Hud {
     this.staminaText.textContent = player.exhausted > 0 ? 'UITGEPUT — je loopt trager' : player.stamina < 0.3 ? 'bijna op' : ''
     // On a tablet the buttons are on screen, so the key list is hidden.
     this.hints.style.display = device === 'touch' || document.body.classList.contains('touch') ? 'none' : ''
-    const lines = [...(device === 'gamepad' ? PAD : keyboardHints()), ...(this.multiplayer && device !== 'gamepad' ? ['Enter chatten'] : [])]
+    const lines = [...(device === 'gamepad' ? PAD : keyboardHints(this.bindings)), ...(this.multiplayer && device !== 'gamepad' ? ['Enter chatten'] : [])]
     const extra = padConnected && device === 'keyboard' ? 'Controller verbonden' : ''
     this.hints.innerHTML = [extra, ...lines].filter(Boolean).map((l) => `<div>${l}</div>`).join('')
 
-    // Training: instructions until the first attempt starts, then the result of each attempt.
-    const result = match.training ? match.trainingResult : null
+    // Training: instructions until the first attempt starts (or for the first seconds of a drill),
+    // then the result of each attempt. The shoot-out after a match shows its results the same way.
+    const result = match.session ? match.session.result : match.training ? match.trainingResult : null
     const help = this.root.querySelector('[data-trainhelp]') as HTMLElement
-    help.classList.toggle('show', match.training && !result && match.lapTime() === null)
-    const banner = match.training ? (result?.title ?? '') : match.banner()
+    const drillKey = match.training ? match.drill : ''
+    if (drillKey !== this.helpFor) {
+      this.helpFor = drillKey
+      this.helpSince = match.time
+      if (match.training) {
+        ;(this.root.querySelector('[data-traintitle]') as HTMLElement).textContent = `TRAINING · ${DRILLS[match.drill].label.toUpperCase()}`
+        ;(this.root.querySelector('[data-traintext]') as HTMLElement).innerHTML = DRILLS[match.drill].help
+      }
+    }
+    const fresh = match.session ? match.time - this.helpSince < 7 : match.lapTime() === null
+    help.classList.toggle('show', match.training && !(result && !match.session) && fresh)
+    const banner = match.session || match.training ? (result?.title ?? '') : match.banner()
     if (banner !== this.lastBanner) {
       this.lastBanner = banner
       this.banner.classList.remove('show', 'home', 'away')

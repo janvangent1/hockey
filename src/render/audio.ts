@@ -37,6 +37,40 @@ export class Sound {
     return this.muted
   }
 
+  private rain: { src: AudioBufferSourceNode; gain: GainNode } | null = null
+
+  /**
+   * A soft, steady patter of rain on the ground (looped, filtered noise). Called every frame with
+   * whether it should be heard; it fades in and out.
+   */
+  setRain(on: boolean): void {
+    const ctx = this.ctx
+    const out = this.master
+    if (!ctx || !out || !this.noise) return
+    if (on && !this.rain) {
+      const src = ctx.createBufferSource()
+      src.buffer = this.noise
+      src.loop = true
+      const low = ctx.createBiquadFilter()
+      low.type = 'lowpass'
+      low.frequency.value = 2600
+      const high = ctx.createBiquadFilter()
+      high.type = 'highpass'
+      high.frequency.value = 500
+      const gain = ctx.createGain()
+      gain.gain.value = 0
+      gain.gain.setTargetAtTime(0.06, ctx.currentTime, 0.8)
+      src.connect(low).connect(high).connect(gain).connect(out)
+      src.start()
+      this.rain = { src, gain }
+    } else if (!on && this.rain) {
+      const r = this.rain
+      this.rain = null
+      r.gain.gain.setTargetAtTime(0, ctx.currentTime, 0.4)
+      r.src.stop(ctx.currentTime + 2)
+    }
+  }
+
   /** React to what happened in the match this frame. */
   onEvent(e: SimEvent): void {
     if (!this.ctx) return

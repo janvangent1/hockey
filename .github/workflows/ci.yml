@@ -1,0 +1,29 @@
+name: CI
+
+# Every push and pull request: type check, the rule tests and a build, so a broken rule is caught
+# before it is deployed to the Pi.
+on:
+  push:
+  pull_request:
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - name: Type check
+        run: npx tsc --noEmit
+      - name: Rule tests
+        run: npm test
+      - name: Build
+        run: npx vite build
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Server tests
+        run: python -m unittest discover -s deploy -p "test_*.py"

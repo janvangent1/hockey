@@ -1,0 +1,181 @@
+"""Tests for the game server: the training leaderboard and getting back into a match after a lost
+connection. Run with: python -m unittest discover -s deploy -p "test_*.py"
+"""
+
+from __future__ import annotations
+
+import json
+import tempfile
+import threading
+import unittest
+from pathlib import Path
+
+import serve
+
+
+class FakeHandler:
+    """Stands in for the WebSocket: keeps what the server sends."""
+
+    def __init__(self):
+        self.sent: list[dict] = []
+
+    def ws_send(self, data: bytes) -> None:
+        self.sent.append(json.loads(data))
+
+    def of(self, kind: str) -> list[dict]:
+        return [m for m in self.sent if m.get("t") == kind]
+
+
+def connect(hub: serve.Hub, name: str) -> serve.Client:
+    c = serve.Client(FakeHandler())
+    hub.add(c)
+    hub.handle(c, {"t": "hello", "name": name})
+    return c
+
+
+class ScoresTest(unittest.TestCase):
+    def setUp(self):
+        self.dir = tempfile.TemporaryDirectory()
+        self.scores = serve.Scores(Path(self.dir.name) / "scores.json")
+
+    def tearDown(self):
+        if self.scores.timer:
+            self.scores.timer.cancel()
+        self.dir.cleanup()
+
+    def test_keeps_best_per_name(self):
+        key = "corner.outdoor.u10"
+        self.assertTrue(self.scores.submit(key, "Lotte", 4, "a"))
+        self.assertTrue(self.scores.submit(key, "lotte", 3, "a"))
+        self.assertTrue(self.scores.submit(key, "Lotte", 7, "a"))
+        self.assertTrue(self.scores.submit(key, "Mila", 5, "b"))
+        self.assertEqual(self.scores.top(key), [{"name": "Lotte", "score": 7}, {"name": "Mila", "score": 5}])
+
+    def test_gates_lower_is_better(self):
+        key = "gates.indoor.u12"
+        self.scores.submit(key, "A", 21.34, "a")
+        self.scores.submit(key, "B", 18.0, "b")
+        self.scores.submit(key, "A", 25.0, "a")
+        self.assertEqual(self.scores.top(key), [{"name": "B", "score": 18.0}, {"name": "A", "score": 21.3}])
+
+    def test_rejects_nonsense(self):
+        self.assertFalse(self.scores.submit("corner.outdoor.u10", "X", 11, "a"))
+        self.assertFalse(self.scores.submit("corner.outdoor.u10", "X", 2.5, "a"))
+        self.assertFalse(self.scores.submit("corner.outdoor.u10", "X", True, "a"))
+        self.assertFalse(self.scores.submit("corner.outdoor.u10", "<>", 3, "a"))
+        self.assertFalse(self.scores.submit("shootout.outdoor.u10", "X", 3, "a"))
+        self.assertFalse(self.scores.submit("corner.moon.u10", "X", 3, "a"))
+        self.assertFalse(self.scores.submit("gates.outdoor.u10", "X", 1.0, "a"))
+        self.assertEqual(self.scores.top("corner.outdoor.u10"), [])
+
+    def test_names_are_cleaned(self):
+        self.assertEqual(serve.clean_name("  Jan   <script>de  Vries!!  "), "Jan scriptde Vri")
+        self.assertEqual(serve.clean_name(None), "")
+
+    def test_rate_limited(self):
+        key = "passing.outdoor.senior"
+        for i in range(serve.SCORE_RATE):
+            self.assertTrue(self.scores.submit(key, f"P{i}", i, "same", now=1000.0))
+        self.assertFalse(self.scores.submit(key, "late", 3, "same", now=1001.0))
+        self.assertTrue(self.scores.submit(key, "later", 3, "same", now=1700.0))
+
+    def test_top_ten_only(self):
+        key = "keeper.outdoor.u10"
+        for i in range(15):
+            self.scores.submit(key, f"P{i}", i % 11, f"w{i}")
+        self.assertEqual(len(self.scores.top(key)), serve.BOARD_SIZE)
+
+
+class ResumeTest(unittest.TestCase):
+    def setUp(self):
+        self.timers: list[threading.Timer] = []
+        real = threading.Timer
+
+        def timer(*args, **kwargs):
+            t = real(*args, **kwargs)
+            self.timers.append(t)
+            return t
+
+        serve.threading.Timer = timer  # type: ignore[assignment]
+        self.real_timer = real
+        self.hub = serve.Hub()
+        self.host = connect(self.hub, "Host")
+        self.guest = connect(self.hub, "Gast")
+        self.hub.handle(self.host, {"t": "create", "mode": "versus", "game": "outdoor", "weather": "rain", "category": "senior"})
+        room = next(iter(self.hub.rooms.values()))
+        self.hub.handle(self.guest, {"t": "join", "room": room["id"]})
+        self.hub.handle(self.host, {"t": "start"})
+        self.room = room
+
+    def tearDown(self):
+        for t in self.timers:
+            t.cancel()
+        serve.threading.Timer = self.real_timer  # type: ignore[assignment]
+
+    def test_room_keeps_weather_and_senior(self):
+        self.assertEqual(self.room["weather"], "rain")
+        self.assertEqual(self.room["category"], "senior")
+
+    def test_lost_guest_keeps_place_and_comes_back(self):
+        token = self.guest.token
+        gid = self.guest.id
+        self.hub.remove(self.guest)
+        self.assertIn(gid, self.room["members"], "the place is kept")
+        self.assertTrue(self.host.handler.of("peer_away"))
+        self.assertFalse(self.host.handler.of("peer_left"))
+        back = serve.Client(FakeHandler())
+        self.hub.add(back)
+        self.hub.handle(back, {"t": "resume", "token": token, "name": "Gast"})
+        self.assertEqual(back.id, gid)
+        resumed = back.handler.of("resumed")
+        self.assertTrue(resumed and resumed[0]["you"] == "guest" and resumed[0]["seat"] == 1)
+        self.assertTrue(self.host.handler.of("peer_back"))
+        # The old connection closing late changes nothing.
+        self.hub.remove(self.guest)
+        self.assertIn(gid, self.room["members"])
+
+    def test_resume_while_old_connection_still_looks_alive(self):
+        back = serve.Client(FakeHandler())
+        self.hub.add(back)
+        self.hub.handle(back, {"t": "resume", "token": self.guest.token})
+        self.assertEqual(back.id, self.guest.id)
+        self.assertFalse(self.guest.alive)
+
+    def test_too_late(self):
+        gid = self.guest.id
+        self.hub.remove(self.guest)
+        self.hub._expire(self.guest)
+        self.assertNotIn(gid, self.room["members"])
+        self.assertTrue(self.host.handler.of("peer_left"))
+        back = serve.Client(FakeHandler())
+        self.hub.add(back)
+        self.hub.handle(back, {"t": "resume", "token": self.guest.token, "name": "Gast"})
+        self.assertTrue(back.handler.of("resume_failed"))
+        self.assertNotEqual(back.id, gid)
+
+    def test_wrong_token(self):
+        back = serve.Client(FakeHandler())
+        self.hub.add(back)
+        self.hub.handle(back, {"t": "resume", "token": "nope"})
+        self.assertTrue(back.handler.of("resume_failed"))
+
+    def test_lost_host_closes_after_grace(self):
+        self.hub.remove(self.host)
+        self.assertIn(self.room["id"], self.hub.rooms, "the room waits for the maker")
+        self.hub._expire(self.host)
+        self.assertNotIn(self.room["id"], self.hub.rooms)
+        self.assertTrue(self.guest.handler.of("closed"))
+
+    def test_not_started_leaves_at_once(self):
+        hub = serve.Hub()
+        a = connect(hub, "A")
+        b = connect(hub, "B")
+        hub.handle(a, {"t": "create", "mode": "versus"})
+        room = next(iter(hub.rooms.values()))
+        hub.handle(b, {"t": "join", "room": room["id"]})
+        hub.remove(b)
+        self.assertNotIn(b.id, room["members"])
+
+
+if __name__ == "__main__":
+    unittest.main()

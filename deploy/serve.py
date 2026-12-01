@@ -5,6 +5,7 @@
 - /ws: a WebSocket for the multiplayer lobby, rooms, chat, and relaying game and voice
   messages between the players of a room (two to four). One browser (the host) runs the match.
 - /api/event: the game reports what is played (mode, difficulty, ...) for the statistics.
+- /api/scores: the leaderboard of the trainings (a nickname and a score, nothing else).
 - /admin: statistics page, behind a password.
 
 Python standard library only, so the Raspberry Pi needs nothing extra. Listens on
@@ -16,6 +17,7 @@ from __future__ import annotations
 
 import argparse
 import base64
+import re
 import hashlib
 import html
 import json
@@ -40,7 +42,8 @@ WS_GUID = "258EAFA5-E914-47DA-95CA-C5AB0DC85B11"
 MAX_CLIENTS = 200
 MAX_FRAME = 256 * 1024
 # Age categories the game knows (src/sim/category.ts).
-CATEGORIES = ("u10", "u12")
+CATEGORIES = ("u10", "u12", "senior")
+WEATHERS = ("sun", "rain", "night", "nightrain")
 
 
 # --------------------------------------------------------------------------- statistics
@@ -201,6 +204,107 @@ class Stats:
             print(f"stats: could not save: {exc}", flush=True)
 
 
+# --------------------------------------------------------------------------- leaderboard
+
+# The trainings with a leaderboard: (lower is better, lowest allowed, highest allowed).
+SCORE_DRILLS = {"gates": (True, 3.0, 600.0), "corner": (False, 0, 10), "passing": (False, 0, 60), "keeper": (False, 0, 10)}
+SCORE_MODES = ("outdoor", "indoor")
+BOARD_SIZE = 10
+BOARD_KEEP = 100
+# At most this many scores per visitor (hashed address) in ten minutes.
+SCORE_RATE = 30
+
+
+def clean_name(raw: object) -> str:
+    """A nickname for the leaderboard: letters, digits, spaces and a few signs, at most 16 long."""
+    text = re.sub(r"[^\w .'&-]", "", str(raw or ""), flags=re.UNICODE)
+    return re.sub(r"\s+", " ", text).strip()[:16]
+
+
+def parse_board(key: object) -> tuple[str, str, str] | None:
+    parts = str(key or "").split(".")
+    if len(parts) != 3:
+        return None
+    drill, mode, cat = parts
+    if drill not in SCORE_DRILLS or mode not in SCORE_MODES or cat not in CATEGORIES:
+        return None
+    return drill, mode, cat
+
+
+class Scores:
+    """Each board keeps the best score per name, in data/scores.json."""
+
+    def __init__(self, path: Path):
+        self.path = path
+        self.lock = threading.Lock()
+        self.timer: threading.Timer | None = None
+        self.recent: dict[str, list[float]] = {}
+        self.boards: dict[str, list[dict]] = {}
+        try:
+            loaded = json.loads(path.read_text(encoding="utf-8"))
+            if isinstance(loaded, dict):
+                self.boards = {k: v for k, v in loaded.items() if parse_board(k) and isinstance(v, list)}
+        except (OSError, ValueError):
+            pass
+
+    def top(self, key: str) -> list[dict]:
+        board = parse_board(key)
+        if not board:
+            return []
+        with self.lock:
+            entries = list(self.boards.get(key, []))
+        lower = SCORE_DRILLS[board[0]][0]
+        entries.sort(key=lambda e: (e["score"] if lower else -e["score"], e.get("at", 0)))
+        return [{"name": e["name"], "score": e["score"]} for e in entries[:BOARD_SIZE]]
+
+    def submit(self, key: object, name: object, score: object, who: str, now: float | None = None) -> bool:
+        board = parse_board(key)
+        nick = clean_name(name)
+        if not board or not nick or isinstance(score, bool) or not isinstance(score, (int, float)):
+            return False
+        lower, lo, hi = SCORE_DRILLS[board[0]]
+        value = round(float(score), 1) if lower else int(score)
+        if not (lo <= value <= hi) or (not lower and value != score):
+            return False
+        now = time.time() if now is None else now
+        with self.lock:
+            recent = [t for t in self.recent.get(who, []) if now - t < 600]
+            if len(recent) >= SCORE_RATE:
+                return False
+            recent.append(now)
+            self.recent[who] = recent
+            entries = self.boards.setdefault(str(key), [])
+            mine = next((e for e in entries if e["name"].lower() == nick.lower()), None)
+            better = mine is None or (value < mine["score"] if lower else value > mine["score"])
+            if mine and better:
+                mine.update(name=nick, score=value, at=now)
+            elif not mine:
+                entries.append({"name": nick, "score": value, "at": now})
+            entries.sort(key=lambda e: (e["score"] if lower else -e["score"], e.get("at", 0)))
+            del entries[BOARD_KEEP:]
+        self._save_soon()
+        return True
+
+    def _save_soon(self) -> None:
+        with self.lock:
+            if self.timer is None:
+                self.timer = threading.Timer(3.0, self._save)
+                self.timer.daemon = True
+                self.timer.start()
+
+    def _save(self) -> None:
+        with self.lock:
+            self.timer = None
+            text = json.dumps(self.boards, indent=1)
+        try:
+            self.path.parent.mkdir(parents=True, exist_ok=True)
+            tmp = self.path.with_suffix(".tmp")
+            tmp.write_text(text, encoding="utf-8")
+            os.replace(tmp, self.path)
+        except OSError as exc:
+            print(f"scores: could not save: {exc}", flush=True)
+
+
 # --------------------------------------------------------------------------- multiplayer hub
 
 
@@ -215,6 +319,10 @@ class Client:
         self.send_lock = threading.Lock()
         self.alive = True
         self.last_chat = 0.0
+        # Lets this browser take its place back after a lost connection (see Hub.resume).
+        self.token = secrets.token_urlsafe(12)
+        # Lost its connection during a match: the place is kept until this time (0 = connected).
+        self.away_until = 0.0
 
     def send(self, obj: dict) -> None:
         if not self.alive:
@@ -230,6 +338,8 @@ class Client:
 # Room modes and how many players each one holds: "versus" is 1 against 1, "duo" teams of up to
 # two (2 against 1 or 2 against 2), "coop" 2 to 4 players together against the computer.
 ROOM_SIZE = {"versus": 2, "coop": 4, "duo": 4}
+# Seconds a player who lost the connection during a match keeps their place.
+GRACE = 30.0
 
 
 class Hub:
@@ -250,7 +360,7 @@ class Hub:
         for cid in room["members"]:
             m = self.clients.get(cid)
             if m:
-                members.append({"id": m.id, "name": m.name, "team": room["teams"].get(cid, 0)})
+                members.append({"id": m.id, "name": m.name, "team": room["teams"].get(cid, 0), "away": m.away_until > 0})
         return {
             "id": room["id"],
             "mode": room["mode"],
@@ -258,6 +368,7 @@ class Hub:
             "difficulty": room["difficulty"],
             "opponent": room["opponent"],
             "category": room["category"],
+            "weather": room.get("weather", "sun"),
             "started": room["started"],
             "size": room["size"],
             "host": members[0] if members else None,
@@ -346,15 +457,67 @@ class Hub:
             if len(self.clients) >= MAX_CLIENTS:
                 return False
             self.clients[c.id] = c
-        c.send({"t": "welcome", "id": c.id})
+        c.send({"t": "welcome", "id": c.id, "token": c.token})
         return True
 
     def remove(self, c: Client) -> None:
+        """The connection closed. In a match the place is kept for GRACE seconds, so the player can
+        come back (a lost Wi-Fi, a reload); otherwise, or after that, they leave the room."""
         with self.lock:
             c.alive = False
+            if self.clients.get(c.id) is not c:
+                # This place was taken back by a new connection (resume): nothing to do.
+                return
+            room = self.rooms.get(c.room or "")
+            if room and room["started"] and c.id in room["members"] and len(room["members"]) >= 2:
+                c.away_until = time.time() + GRACE
+                for cid in room["members"]:
+                    other = self.clients.get(cid)
+                    if other and other is not c:
+                        other.send({"t": "peer_away", "id": c.id, "name": c.name, "seconds": GRACE})
+                timer = threading.Timer(GRACE, self._expire, args=(c,))
+                timer.daemon = True
+                timer.start()
+                return
             self._leave(c)
             self.clients.pop(c.id, None)
             self._broadcast_lobby()
+
+    def _expire(self, c: Client) -> None:
+        """The grace time is over and the player did not come back: they leave the room."""
+        with self.lock:
+            if self.clients.get(c.id) is not c or c.alive:
+                return
+            c.away_until = 0.0
+            self._leave(c)
+            self.clients.pop(c.id, None)
+            self._broadcast_lobby()
+
+    def resume(self, c: Client, token: object) -> bool:
+        """A new connection takes back the place of one that was lost (same id, room and seat).
+
+        The old connection may still look alive here: after a lost Wi-Fi the server only notices
+        when it times out. The browser knows better, and only it has the token.
+        """
+        if not isinstance(token, str) or not token:
+            return False
+        old = next((o for o in self.clients.values() if o.token == token and o is not c), None)
+        room = self.rooms.get(old.room or "") if old else None
+        if old is None or room is None or old.id not in room["members"]:
+            return False
+        old.alive = False
+        self.clients.pop(c.id, None)
+        c.id, c.name, c.named, c.room, c.token = old.id, old.name, True, old.room, old.token
+        c.away_until = 0.0
+        self.clients[c.id] = c
+        seat = room["members"].index(c.id)
+        c.send({"t": "resumed", "id": c.id, "room": self._room_view(room), "you": "host" if seat == 0 else "guest", "seat": seat, "started": room["started"]})
+        for cid in room["members"]:
+            other = self.clients.get(cid)
+            if other and other is not c:
+                other.send({"t": "peer_back", "id": c.id, "name": c.name})
+        self._send_room(room)
+        return True
 
     def online(self) -> tuple[int, int]:
         with self.lock:
@@ -363,6 +526,15 @@ class Hub:
     def handle(self, c: Client, msg: dict) -> None:
         t = msg.get("t")
         with self.lock:
+            if t == "resume":
+                # After a lost connection: back in the match, or (too late) a fresh start in the lobby.
+                if not self.resume(c, msg.get("token")):
+                    c.name = str(msg.get("name") or c.name).strip()[:16] or "Speler"
+                    c.named = True
+                    c.send({"t": "resume_failed"})
+                    c.send(self._lobby())
+                    self._broadcast_lobby()
+                return
             if t == "hello":
                 name = str(msg.get("name") or "Speler").strip()[:16] or "Speler"
                 c.name = name
@@ -403,9 +575,11 @@ class Hub:
                 difficulty = msg.get("difficulty") if msg.get("difficulty") in ("easy", "normal", "hard") else "normal"
                 opponent = msg.get("opponent") if msg.get("opponent") in ("leeuwen", "draken", "panters", "zeemeeuwen") else "leeuwen"
                 category = msg.get("category") if msg.get("category") in CATEGORIES else "u10"
+                weather = msg.get("weather") if msg.get("weather") in WEATHERS else "sun"
                 self.rooms[rid] = {
                     "id": rid, "host": c.id, "members": [c.id], "teams": {c.id: 0}, "size": size,
-                    "mode": mode, "game": game, "difficulty": difficulty, "opponent": opponent, "category": category, "started": False,
+                    "mode": mode, "game": game, "difficulty": difficulty, "opponent": opponent, "category": category, "weather": weather,
+                    "started": False,
                 }
                 c.room = rid
                 self._send_room(self.rooms[rid])
@@ -476,6 +650,7 @@ class Hub:
 
 HUB = Hub()
 STATS: Stats | None = None
+SCORES: Scores | None = None
 SESSIONS: dict[str, float] = {}
 FAILED: dict[str, list[float]] = {}
 
@@ -509,6 +684,12 @@ class Handler(SimpleHTTPRequestHandler):
         path = self.path.split("?", 1)[0]
         if path == "/ws" and self.headers.get("Upgrade", "").lower() == "websocket":
             return self.websocket()
+        if path == "/api/scores":
+            query = parse_qs(self.path.split("?", 1)[1] if "?" in self.path else "")
+            key = (query.get("board") or [""])[0]
+            entries = SCORES.top(key) if SCORES and parse_board(key) else []
+            body = json.dumps({"board": key, "entries": entries}).encode()
+            return self.reply(200, body, "application/json", {"Cache-Control": "no-store"})
         if path in ("/admin", "/admin/"):
             return self.admin_page()
         if path in ("/", "/index.html") and STATS:
@@ -527,6 +708,14 @@ class Handler(SimpleHTTPRequestHandler):
             except ValueError:
                 pass
             return self.reply(204, b"", "text/plain")
+        if path == "/api/scores":
+            try:
+                payload = json.loads(body.decode("utf-8") or "{}")
+            except ValueError:
+                payload = None
+            who = hashlib.sha256(self.client_ip().encode()).hexdigest()[:16]
+            ok = isinstance(payload, dict) and SCORES is not None and SCORES.submit(payload.get("board"), payload.get("name"), payload.get("score"), who)
+            return self.reply(200 if ok else 400, json.dumps({"ok": bool(ok)}).encode(), "application/json")
         if path in ("/admin", "/admin/"):
             return self.admin_login(body)
         return self.reply(404, b"Not found", "text/plain")
@@ -767,7 +956,7 @@ def stats_html(s: dict, online: int, rooms: int) -> str:
 
 
 def main():
-    global SITE, STATS
+    global SITE, STATS, SCORES
     parser = argparse.ArgumentParser(description="Serve the field hockey game.")
     parser.add_argument("--host", default="127.0.0.1")
     parser.add_argument("--port", type=int, default=8766)
@@ -778,6 +967,7 @@ def main():
     if not (SITE / "index.html").is_file():
         raise SystemExit(f"Missing {SITE / 'index.html'}. Deploy the built site first.")
     STATS = Stats(Path(args.data).resolve() / "stats.json")
+    SCORES = Scores(Path(args.data).resolve() / "scores.json")
     server = ThreadingHTTPServer((args.host, args.port), Handler)
     server.daemon_threads = True
     print(f"Field hockey on http://{args.host}:{args.port}/ (WebSocket /ws, admin /admin)", flush=True)

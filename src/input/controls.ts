@@ -73,7 +73,7 @@ export function readStandardPad(
   return { reading, nextDown: down }
 }
 
-const MOVE_KEYS = new Set(['KeyW', 'KeyA', 'KeyS', 'KeyD', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'])
+import { DEFAULT_BINDINGS, type Bindings, type KeyAction } from './keymap'
 
 /**
  * Keyboard and Xbox-style pad share one action map.
@@ -84,6 +84,14 @@ export class Controls {
   lastDevice: Device = 'keyboard'
   padConnected = false
 
+  /** Which keys do what (see keymap.ts); changed from the menu. */
+  bindings: Bindings = DEFAULT_BINDINGS
+  /**
+   * Mouse movements counted while running with the keys and while not, for the touchpad tip:
+   * many laptops ignore the touchpad while keys are held (against touching it with the palm while
+   * typing), so aiming with it doesn't work while running. See `touchpadBlocked`.
+   */
+  readonly mouseMoves = { idle: 0, running: 0, runningSeconds: 0 }
   private keys = new Set<string>()
   private mousePass = false
   private mouseShoot = false
@@ -147,6 +155,8 @@ export class Controls {
       this.pointerX = event.clientX
       this.pointerY = event.clientY
       this.pointerAt = performance.now()
+      if (this.moveKeyDown()) this.mouseMoves.running++
+      else this.mouseMoves.idle++
     })
     target.addEventListener('mouseup', (event) => {
       if (event.button === 0) this.mousePass = false
@@ -222,11 +232,11 @@ export class Controls {
       actions.menu = pad.menu
     } else {
       // Keys are read by physical position (event.code): on AZERTY the Z Q S D keys sit where
-      // W A S D are on QWERTY, so both layouts work. The arrow keys move as well.
-      const up = this.keys.has('KeyW') || this.keys.has('ArrowUp')
-      const down = this.keys.has('KeyS') || this.keys.has('ArrowDown')
-      const left = this.keys.has('KeyA') || this.keys.has('ArrowLeft')
-      const right = this.keys.has('KeyD') || this.keys.has('ArrowRight')
+      // W A S D are on QWERTY, so both layouts work. The arrow keys move as well (see keymap.ts).
+      const up = this.down('up')
+      const down = this.down('down')
+      const left = this.down('left')
+      const right = this.down('right')
       actions.moveX = (right ? 1 : 0) - (left ? 1 : 0)
       actions.moveY = (up ? 1 : 0) - (down ? 1 : 0)
       const moveMag = Math.hypot(actions.moveX, actions.moveY)
@@ -236,23 +246,23 @@ export class Controls {
       }
       // No separate aiming on the keyboard: the ball goes where the player faces.
       actions.aimActive = false
-      actions.sprint = this.keys.has('ShiftLeft') || this.keys.has('ShiftRight')
+      actions.sprint = this.down('sprint')
       // Ground pass (tap) or shot (hold): the space bar, or K.
-      actions.pass = this.keyEdge.has('Space') || this.keyEdge.has('KeyK') || (this.mousePass && !this.prevMousePass)
+      actions.pass = this.pressed('pass') || (this.mousePass && !this.prevMousePass)
       const passDown = this.passKeyDown() || this.mousePass
       actions.passHeld = passDown
       actions.passReleased = this.keyWasPass && !passDown
-      const shootDown = this.keys.has('KeyJ') || this.mouseShoot
-      actions.shoot = this.keyEdge.has('KeyJ') || (this.mouseShoot && !this.prevMouseShoot)
+      const shootDown = this.down('lift') || this.mouseShoot
+      actions.shoot = this.pressed('lift') || (this.mouseShoot && !this.prevMouseShoot)
       actions.shootHeld = shootDown
       actions.shootReleased = this.keyWasShoot && !shootDown
-      actions.tackle = this.keyEdge.has('KeyL')
-      actions.switchPlayer = this.keyEdge.has('KeyQ') || this.keyEdge.has('Tab')
-      actions.toggleCamera = this.keyEdge.has('KeyC')
+      actions.tackle = this.pressed('tackle')
+      actions.switchPlayer = this.pressed('switch')
+      actions.toggleCamera = this.pressed('camera')
       actions.menu = this.keyEdge.has('Escape')
     }
 
-    this.keyWasShoot = this.keys.has('KeyJ') || this.mouseShoot
+    this.keyWasShoot = this.down('lift') || this.mouseShoot
     this.keyWasPass = this.passKeyDown() || this.mousePass
     this.prevMousePass = this.mousePass
     this.prevMouseShoot = this.mouseShoot
@@ -277,7 +287,35 @@ export class Controls {
   }
 
   private passKeyDown(): boolean {
-    return this.keys.has('Space') || this.keys.has('KeyK')
+    return this.down('pass')
+  }
+
+  /** Is a key of this action held? */
+  private down(action: KeyAction): boolean {
+    return this.bindings[action].some((c) => this.keys.has(c))
+  }
+
+  /** Was a key of this action pressed since the last sample? */
+  private pressed(action: KeyAction): boolean {
+    return this.bindings[action].some((c) => this.keyEdge.has(c))
+  }
+
+  private moveKeyDown(): boolean {
+    return this.down('up') || this.down('down') || this.down('left') || this.down('right')
+  }
+
+  /** Count how long the keys are used for running (called every frame while playing). */
+  noteRunning(dt: number): void {
+    if (this.lastDevice === 'keyboard' && this.moveKeyDown()) this.mouseMoves.runningSeconds += dt
+  }
+
+  /**
+   * Looks like a touchpad that switches off while keys are held: the mouse clearly moves when no
+   * key is down, but in a good while of running with the keys not a single movement came in.
+   */
+  touchpadBlocked(): boolean {
+    const m = this.mouseMoves
+    return m.idle >= 60 && m.running === 0 && m.runningSeconds >= 25
   }
 
   /**
@@ -290,12 +328,7 @@ export class Controls {
   }
 
   private keyboardActive(): boolean {
-    for (const code of this.keys) {
-      if (MOVE_KEYS.has(code) || code.startsWith('Shift')) return true
-      if (code === 'KeyK' || code === 'KeyJ' || code === 'KeyL' || code === 'KeyQ' || code === 'KeyC' || code === 'Tab' || code === 'Space') {
-        return true
-      }
-    }
+    for (const list of Object.values(this.bindings)) if (list.some((c) => this.keys.has(c))) return true
     return this.keyEdge.size > 0 || this.mousePass || this.mouseShoot
   }
 

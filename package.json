@@ -6,7 +6,9 @@
   "scripts": {
     "dev": "vite",
     "build": "tsc --noEmit && vite build",
-    "preview": "vite preview"
+    "preview": "vite preview",
+    "test": "node scripts/test.mjs",
+    "check": "tsc --noEmit && node scripts/test.mjs"
   },
   "dependencies": {
     "three": "^0.187.0"

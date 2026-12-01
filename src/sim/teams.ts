@@ -3,6 +3,8 @@
  * To add a real club: copy an entry, change the name, short name, colours and player names,
  * and add its id to OPPONENT_ORDER.
  */
+import type { Tactic } from './tactics'
+
 export type OpponentId = 'leeuwen' | 'draken' | 'panters' | 'zeemeeuwen'
 
 export interface OpponentTeam {
@@ -24,6 +26,8 @@ export interface OpponentTeam {
    * (11 start outdoors). Shuffled each match.
    */
   names: string[]
+  /** How this team plays (formation and style); every team plays a little differently. */
+  tactic?: Tactic
 }
 
 export const OPPONENTS: Record<OpponentId, OpponentTeam> = {
@@ -37,6 +41,7 @@ export const OPPONENTS: Record<OpponentId, OpponentTeam> = {
     socks: 0xd62839,
     number: '#ffffff',
     gk: 0x14a56a,
+    tactic: { formation: 'standard', style: 'balanced' },
     names: ['Wout', 'Seppe', 'Bram', 'Jasper', 'Milan', 'Tuur', 'Senne', 'Lowie', 'Jarne', 'Arne', 'Dries', 'Niels', 'Hannes', 'Quinten', 'Simon', 'Bas'],
   },
   draken: {
@@ -49,6 +54,7 @@ export const OPPONENTS: Record<OpponentId, OpponentTeam> = {
     socks: 0x1f8a4c,
     number: '#ffffff',
     gk: 0xf0a202,
+    tactic: { formation: 'standard', style: 'press' },
     names: ['Warre', 'Mathis', 'Ferre', 'Rune', 'Stan', 'Jens', 'Cyriel', 'Lander', 'Gilles', 'Joren', 'Pieter', 'Koen', 'Maarten', 'Ruben', 'Stijn', 'Wouter'],
   },
   panters: {
@@ -61,6 +67,7 @@ export const OPPONENTS: Record<OpponentId, OpponentTeam> = {
     socks: 0xf5c400,
     number: '#f5c400',
     gk: 0xd23b4a,
+    tactic: { formation: 'defend', style: 'deep' },
     names: ['Wannes', 'Jef', 'Robbe', 'Sander', 'Thibo', 'Vic', 'Nand', 'Kobe', 'Daan', 'Toon', 'Jonas', 'Thomas', 'Brecht', 'Dieter', 'Gert', 'Yves'],
   },
   zeemeeuwen: {
@@ -73,6 +80,7 @@ export const OPPONENTS: Record<OpponentId, OpponentTeam> = {
     socks: 0x14213d,
     number: '#14213d',
     gk: 0x14a56a,
+    tactic: { formation: 'attack', style: 'counter' },
     names: ['Briek', 'Pim', 'Odin', 'Mauro', 'Lars', 'Mats', 'Ward', 'Tibo', 'Siebe', 'Lukas', 'Jelle', 'Sam', 'Klaas', 'Raf', 'Wim', 'Joost'],
   },
 }

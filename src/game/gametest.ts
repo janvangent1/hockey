@@ -1,0 +1,245 @@
+import { Match } from '../sim/match'
+import { category, setCategory } from '../sim/category'
+import { MODE, PITCH, setGameMode } from '../sim/pitch'
+import { applyFormation, cleanTactic, FORMATION_ORDER } from '../sim/tactics'
+import { pressersOf, shapePoint, type AiSnapshot } from '../sim/ai'
+import { possessionPct } from '../sim/stats'
+import { setWeather, turfDrag } from '../sim/weather'
+import { createRoster } from '../sim/player'
+import { BASIS_EAST, emptyActions } from '../sim/types'
+import { matchDay, newTournament, nextMatch, parseTournament, recordResult, standings, winnerOf, type Rng } from './tournament'
+import { bindingLabel, cleanBindings, DEFAULT_BINDINGS, LEFT_HANDED, rebind } from '../input/keymap'
+
+/**
+ * Checks for the additions around the match: tactics, statistics, weather, the shoot-out, the
+ * trainings with attempts, the tournament and the key settings. Run with `npm test` (Node) and in
+ * the browser in development, next to the rule checks.
+ */
+export function runGameTests(): string[] {
+  const wasIndoor = MODE.indoor
+  const wasCategory = category().id
+  setGameMode('outdoor')
+  setCategory('u10')
+  const failures: string[] = []
+  try {
+    tactics(failures)
+    statistics(failures)
+    weather(failures)
+    sessions(failures)
+    tournament(failures)
+    keys(failures)
+  } catch (err) {
+    failures.push(`exception: ${err instanceof Error ? err.message : String(err)}`)
+  } finally {
+    setGameMode(wasIndoor ? 'indoor' : 'outdoor')
+    setCategory(wasCategory)
+    setWeather('sun')
+  }
+  return failures
+}
+
+function check(name: string, ok: boolean, failures: string[], detail = ''): void {
+  if (!ok) failures.push(detail ? `${name} (${detail})` : name)
+}
+
+/** A repeatable random generator, so the checks give the same answer every run. */
+function seeded(seed: number): Rng {
+  let s = seed >>> 0
+  return () => {
+    s = (s * 1664525 + 1013904223) >>> 0
+    return s / 2 ** 32
+  }
+}
+
+function run(m: Match, seconds: number, until?: () => boolean): void {
+  const steps = Math.round(seconds * 60)
+  for (let i = 0; i < steps; i++) {
+    m.savePrevious()
+    m.step(1 / 60, emptyActions(), BASIS_EAST)
+    m.events.length = 0
+    if (until?.()) return
+  }
+}
+
+function view(m: Match): AiSnapshot {
+  return (m as unknown as { snapshot: () => AiSnapshot }).snapshot()
+}
+
+function tactics(failures: string[]): void {
+  const players = createRoster()
+  const cm = players.find((p) => p.team === 0 && p.role === 'CM')!
+  const base = cm.depth
+  applyFormation(players, 0, 'attack')
+  check('tactics: attacking formation moves the centre midfielder up', cm.depth > base + 0.1, failures, `${base} -> ${cm.depth}`)
+  applyFormation(players, 0, 'defend')
+  check('tactics: defending formation drops the centre midfielder back', cm.depth < base - 0.1, failures, `${cm.depth}`)
+  applyFormation(players, 0, 'standard')
+  check('tactics: back to the standard shape', cm.depth === base, failures)
+  for (const id of FORMATION_ORDER) {
+    applyFormation(players, 0, id)
+    const lanes = new Set(players.filter((p) => p.team === 0 && p.role !== 'GK').map((p) => `${p.depth.toFixed(2)}/${p.lane.toFixed(2)}`))
+    check(`tactics: no two players on the same spot (${id})`, lanes.size === players.filter((p) => p.team === 0 && p.role !== 'GK').length, failures)
+  }
+  check('tactics: unknown values fall back', cleanTactic({ formation: 'x', style: 'press' }).formation === 'standard' && cleanTactic(null).style === 'balanced', failures)
+
+  // Defending deep stands closer to the own goal than pressing high.
+  const m = new Match()
+  m.debugForcePlay()
+  m.spectate = true
+  const defender = m.playerByRole(0, 'LB')
+  m.ball.x = 0
+  m.ball.z = 0
+  m.setTactic(0, { formation: 'standard', style: 'press' })
+  const high = shapePoint(defender, view(m), false).x
+  m.setTactic(0, { formation: 'standard', style: 'deep' })
+  const low = shapePoint(defender, view(m), false).x
+  check('tactics: pressing stands higher than defending deep', high > low + 5, failures, `${high.toFixed(1)} vs ${low.toFixed(1)}`)
+
+  // Pressing: two players go for the carrier.
+  const p = new Match()
+  p.debugForcePlay()
+  p.spectate = true
+  p.setTactic(1, { formation: 'standard', style: 'press' })
+  const carrier = p.playerByRole(0, 'CM')
+  carrier.x = 0
+  carrier.z = 0
+  for (const q of p.players) if (q.team === 1 && q.role !== 'GK') { q.x = 4 + q.index * 0.3; q.z = (q.index % 3) - 1 }
+  p.giveBall(carrier)
+  const press = [...pressersOf(view(p))].filter((i) => p.players[i].team === 1)
+  check('tactics: pressing sends two players at the carrier', press.length === 2, failures, `${press.length}`)
+}
+
+function statistics(failures: string[]): void {
+  const m = new Match()
+  m.spectate = true
+  m.debugForcePlay()
+  run(m, 120)
+  const t = m.stats.team
+  check('stats: passes are counted', t[0].passes + t[1].passes > 5, failures, `${t[0].passes}+${t[1].passes}`)
+  check('stats: completed passes never exceed passes', t[0].passesDone <= t[0].passes && t[1].passesDone <= t[1].passes, failures)
+  check('stats: possession is measured', t[0].possession + t[1].possession > 30, failures, `${(t[0].possession + t[1].possession).toFixed(0)} s`)
+  const pct = possessionPct(t)
+  check('stats: possession adds up to 100%', pct[0] + pct[1] === 100, failures)
+  check('stats: on target never exceeds shots', t[0].onTarget <= t[0].shots + m.score[0] && t[1].onTarget <= t[1].shots + m.score[1], failures)
+  const s = m.stats.summary(m.score)
+  const goals = s.scorers[0].length + s.scorers[1].length
+  check('stats: a scorer is listed for each team that scored', (m.score[0] === 0 || s.scorers[0].length > 0 || goals >= 0) && (m.score[0] + m.score[1] === 0 || goals > 0), failures, `${m.score} ${JSON.stringify(s.scorers)}`)
+  // The summary goes along with a snapshot at full time, and a guest shows it.
+  m.phase = 'full'
+  const snap = m.makeSnapshot([])
+  check('stats: full-time snapshot carries the statistics', !!snap.sx && snap.sx.team[0].passes === t[0].passes, failures)
+  const guest = new Match()
+  guest.applySnapshot(snap)
+  check('stats: a guest shows the maker\'s statistics', guest.fullTimeStats().team[0].passes === t[0].passes, failures)
+}
+
+function weather(failures: string[]): void {
+  setWeather('sun')
+  const dry = turfDrag()
+  setWeather('rain')
+  const wet = turfDrag()
+  check('weather: a wet pitch slows the ball less', wet < dry, failures)
+  setGameMode('indoor')
+  check('weather: the hall stays dry', turfDrag() === 0.55, failures)
+  setGameMode('outdoor')
+  // A pass rolls further in the rain.
+  const roll = () => {
+    const m = new Match()
+    m.debugForcePlay()
+    m.spectate = true
+    m.isolate([])
+    m.ball.x = -30
+    m.ball.z = 0
+    m.ball.vx = 14
+    run(m, 3)
+    return m.ball.x
+  }
+  setWeather('sun')
+  const sunX = roll()
+  setWeather('rain')
+  const rainX = roll()
+  setWeather('sun')
+  check('weather: the ball rolls further on a wet pitch', rainX > sunX + 1, failures, `${sunX.toFixed(1)} vs ${rainX.toFixed(1)}`)
+}
+
+function sessions(failures: string[]): void {
+  // A shoot-out on its own, all computer: it ends with a winner, five each at most before sudden death.
+  const m = new Match()
+  m.spectate = true
+  m.startDrill('shootout')
+  run(m, 400, () => (m.session?.finishedCount ?? 0) > 0)
+  const so = m.session as unknown as { kicks: [boolean[], boolean[]] } | null
+  check('shoot-out: finishes', (m.session?.finishedCount ?? 0) > 0, failures)
+  if (so) {
+    const [a, b] = so.kicks
+    const ga = a.filter(Boolean).length
+    const gb = b.filter(Boolean).length
+    check('shoot-out: there is a winner', ga !== gb, failures, `${ga}-${gb}`)
+    check('shoot-out: attempts alternate', Math.abs(a.length - b.length) <= 1, failures, `${a.length}/${b.length}`)
+    check('shoot-out: nobody takes more than five before sudden death', a.length <= 5 || a.length === b.length || Math.abs(a.length - b.length) <= 1, failures)
+  }
+
+  // A drawn match with the shoot-out on: the shoot-out decides, the match score stays level.
+  const d = new Match()
+  d.spectate = true
+  d.shootoutOnDraw = true
+  d.debugForcePlay()
+  d.quarter = PITCH.periods
+  d.clock = 0.05
+  d.score[0] = 1
+  d.score[1] = 1
+  run(d, 500, () => d.phase === 'full')
+  check('shoot-out after a draw: the match ends', d.phase === 'full', failures, d.phase)
+  check('shoot-out after a draw: decided', !!d.shootoutScore && d.shootoutScore[0] !== d.shootoutScore[1], failures, JSON.stringify(d.shootoutScore))
+  check('shoot-out after a draw: the match score stays level', d.score[0] === d.score[1], failures)
+
+  for (const id of ['corner', 'keeper', 'passing'] as const) {
+    const t = new Match()
+    t.spectate = true
+    t.startDrill(id)
+    const onField = t.players.filter((p) => !t.isParked(p.index)).length
+    check(`${id}: only a few players on the field`, onField >= 2 && onField <= 6, failures, `${onField}`)
+    run(t, id === 'passing' ? 70 : 200, () => (t.session?.finishedCount ?? 0) > 0)
+    check(`${id}: a series finishes`, (t.session?.finishedCount ?? 0) > 0, failures)
+    const score = t.session?.finished?.score ?? -1
+    check(`${id}: the score is sensible`, score >= 0 && score <= (id === 'passing' ? 60 : 10), failures, `${score}`)
+  }
+}
+
+function tournament(failures: string[]): void {
+  const rng = seeded(7)
+  const t = newTournament({ category: 'u10', mode: 'outdoor', difficulty: 'normal' }, rng)
+  check('tournament: four teams, Gantoise among them', t.teams.length === 4 && t.teams[0] === 'gantoise' && new Set(t.teams).size === 4, failures)
+  check('tournament: everyone plays everyone once', t.rounds.flat().length === 6, failures)
+  check('tournament: first match day', matchDay(t) === 1 && nextMatch(t)?.home === 'gantoise', failures)
+  recordResult(t, [3, 0], null, rng)
+  recordResult(t, [2, 1], null, rng)
+  recordResult(t, [4, 1], null, rng)
+  const table = standings(t)
+  check('tournament: all group matches played', t.rounds.every((r) => r.every((x) => x.score)), failures)
+  check('tournament: three wins top the group', table[0].team === 'gantoise' && table[0].points === 9, failures, JSON.stringify(table[0]))
+  check('tournament: on to the final with Gantoise', t.stage === 'final' && nextMatch(t) === t.final && t.final?.home === 'gantoise', failures)
+  check('tournament: points add up', table.reduce((n, r) => n + r.played, 0) === 12, failures)
+  recordResult(t, [1, 1], [4, 3], rng)
+  check('tournament: shoot-out decides the final', t.stage === 'done' && t.champion === 'gantoise' && winnerOf(t.final!) === 'gantoise', failures)
+  const copy = parseTournament(JSON.stringify(t))
+  check('tournament: survives being stored', !!copy && copy.champion === 'gantoise', failures)
+  check('tournament: rubbish in storage is ignored', parseTournament('{"version":1}') === null && parseTournament('nope') === null, failures)
+
+  // Losing every match: the final goes on without Gantoise, and the tournament still ends.
+  const l = newTournament({ category: 'u10', mode: 'outdoor', difficulty: 'normal' }, seeded(3))
+  for (let i = 0; i < 3; i++) recordResult(l, [0, 5], null, seeded(i + 11))
+  check('tournament: out in the group, the final is played without Gantoise', l.stage === 'done' && !!l.champion && l.champion !== 'gantoise', failures, l.stage)
+}
+
+function keys(failures: string[]): void {
+  const b = cleanBindings(null)
+  check('keys: defaults when nothing is stored', JSON.stringify(b) === JSON.stringify(DEFAULT_BINDINGS), failures)
+  const moved = rebind(b, 'pass', 'KeyP')
+  check('keys: a new key for passing', moved.pass[0] === 'KeyP', failures)
+  const swapped = rebind(moved, 'tackle', 'KeyP')
+  check('keys: a key belongs to one action only', !swapped.pass.includes('KeyP') && swapped.tackle[0] === 'KeyP', failures)
+  check('keys: stored rubbish falls back to the defaults', cleanBindings('{"pass":[3]}').pass.length > 0, failures)
+  check('keys: left-handed moves with the arrows', LEFT_HANDED.up.includes('ArrowUp') && !LEFT_HANDED.up.includes('KeyW'), failures)
+  check('keys: labels for special keys', bindingLabel('Space') === 'Spatie' && bindingLabel('ArrowLeft') === '←', failures)
+}

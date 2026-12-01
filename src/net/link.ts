@@ -94,7 +94,9 @@ export class GameLinks {
     if (!from) return
     try {
       if (data.sdp) {
-        // An offer comes from the maker: the guest makes its side then.
+        // An offer comes from the maker: the guest makes its side then. A new offer for a connection
+        // that was already set up means the maker starts again (after a lost connection): replace it.
+        if (data.sdp.type === 'offer' && this.peers.get(from)?.described) this.drop(from)
         const peer = this.peers.get(from) ?? (data.sdp.type === 'offer' ? this.make(from) : null)
         if (!peer) return
         await peer.pc.setRemoteDescription(data.sdp)
@@ -113,6 +115,12 @@ export class GameLinks {
     } catch (err) {
       console.warn('Direct connection: set-up failed', err)
     }
+  }
+
+  /** Forget the connection to one player (it is set up again with `connect`). */
+  drop(id: string): void {
+    this.peers.get(id)?.pc.close()
+    this.peers.delete(id)
   }
 
   /** Is there a working direct connection to this player? */
