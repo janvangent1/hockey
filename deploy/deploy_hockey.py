@@ -2,18 +2,12 @@
 """Deploy the field hockey game to the Raspberry Pi over SSH.
 
 The match is built on this PC (Vite). The Pi only serves the files,
-on 127.0.0.1:8766 via systemd, beside the sites already there:
-
-  regenboog.jbouquet.be   -> localhost:3000  (pm2)
-  trackwise.jbouquet.be   -> localhost:8000  (systemd)
-  misio.jbouquet.be       -> localhost:8765  (systemd)
-  automation.jbouquet.be  -> localhost:8800  (systemd)
-  change.jbouquet.be      -> localhost:8810  (systemd)
-  hockey.jbouquet.be      -> localhost:8766  (this script)
+on 127.0.0.1:8766 via systemd.
 
 The Cloudflare public hostname is added once in the dashboard.
 This script does not edit nginx or cloudflared, and it does not
-restart regenboog, trackwise, misio, automation, or change control.
+restart other services. Ports and service names already in use on the
+Pi are read from deploy/deploy_config.json, which is not committed.
 
 Usage:
   .venv/Scripts/python deploy/deploy_hockey.py
@@ -40,32 +34,20 @@ PROJECT_ROOT = SCRIPT_DIR.parent
 CONFIG_FILE = SCRIPT_DIR / "deploy_config.json"
 DIST = PROJECT_ROOT / "dist"
 
-# Ports already used by the other sites. Hockey must not take these.
-RESERVED_PORTS = {
+# Ports this game must not take. Further ports and service names live in
+# deploy/deploy_config.json (gitignored): reserved_ports, neighbor_ports,
+# neighbor_units, blocked_folders.
+BASE_RESERVED_PORTS = {
     22: "SSH",
     53: "DNS",
     80: "nginx",
     443: "nginx",
-    3000: "regenboog",
-    3001: "regenboog",
-    8000: "trackwise",
-    8765: "misio",
-    8800: "automation",
-    8810: "change",
 }
-
-# Watched so a hockey restart cannot quietly take a neighbour down.
-NEIGHBOR_PORTS = {
-    3000: "regenboog",
-    3001: "regenboog",
-    8000: "trackwise",
-    8765: "misio",
-    8800: "automation",
-    8810: "change",
+BASE_NEIGHBOR_PORTS = {
     80: "nginx",
     443: "nginx",
 }
-NEIGHBOR_UNITS = ("cloudflared", "trackwise", "nginx", "misio", "automation-tracker", "change-control")
+BASE_NEIGHBOR_UNITS = ("cloudflared", "nginx")
 
 SERVICE_NAME = "hockey"
 DEFAULT_PORT = 8766
@@ -99,6 +81,42 @@ def save_config(data):
         pass
 
 
+def _port_map(raw):
+    out = {}
+    if not isinstance(raw, dict):
+        return out
+    for port, owner in raw.items():
+        try:
+            number = int(port)
+        except (TypeError, ValueError):
+            continue
+        out[number] = str(owner)
+    return out
+
+
+def neighbor_config(cfg=None):
+    """Ports and units already used on the Pi. Extra names come from the local config."""
+    data = load_config() if cfg is None else cfg
+    reserved = dict(BASE_RESERVED_PORTS)
+    reserved.update(_port_map(data.get("reserved_ports")))
+    neighbors = dict(BASE_NEIGHBOR_PORTS)
+    neighbors.update(_port_map(data.get("neighbor_ports")))
+    units = data.get("neighbor_units")
+    if isinstance(units, list) and units:
+        unit_names = tuple(str(name) for name in units)
+    else:
+        unit_names = BASE_NEIGHBOR_UNITS
+    blocked = data.get("blocked_folders")
+    if isinstance(blocked, list):
+        blocked_names = tuple(str(name).lower() for name in blocked)
+    else:
+        blocked_names = ()
+    return reserved, neighbors, unit_names, blocked_names
+
+
+RESERVED_PORTS, NEIGHBOR_PORTS, NEIGHBOR_UNITS, BLOCKED_FOLDERS = neighbor_config()
+
+
 def validate_remote_dir(remote_dir, username):
     path = remote_dir.strip().rstrip("/")
     if not path.startswith("/"):
@@ -110,9 +128,8 @@ def validate_remote_dir(remote_dir, username):
         raise ValueError(
             f"Remote folder must be a new directory inside {home}, such as {home}/hockey."
         )
-    blocked = ("regenboog", "trackwise", "misio", "automation", "change-control")
     lowered = path.lower()
-    for name in blocked:
+    for name in BLOCKED_FOLDERS:
         if name in lowered:
             raise ValueError(
                 f"Remote folder looks like the {name} site. Pick a separate folder, such as {home}/hockey."
@@ -389,7 +406,7 @@ def parse_snapshot(text):
         if not line or section is None:
             continue
         if section == "ports":
-            # ss local address is the 4th field: 0.0.0.0:8000 or [::]:22
+            # ss local address is the 4th field: 0.0.0.0:8766 or [::]:22
             fields = line.split()
             if len(fields) < 4:
                 continue
@@ -403,19 +420,21 @@ def parse_snapshot(text):
     return units, ports
 
 
-SNAPSHOT_SCRIPT = r"""
+def snapshot_script():
+    names = " ".join(shlex.quote(name) for name in (*NEIGHBOR_UNITS, SERVICE_NAME))
+    return f"""
 echo PORTS
 ss -ltnH || true
 echo UNITS
-for s in cloudflared trackwise nginx misio automation-tracker change-control hockey; do
+for s in {names}; do
   st=$(systemctl is-active "$s" 2>/dev/null || true)
-  echo "$s ${st:-unknown}"
+  echo "$s ${{st:-unknown}}"
 done
 """
 
 
 def snapshot(ssh):
-    code, out, err = ssh.run(SNAPSHOT_SCRIPT)
+    code, out, err = ssh.run(snapshot_script())
     if code != 0 and not out.strip():
         raise RuntimeError(f"Could not read service status from the Pi. {err.strip()}")
     return parse_snapshot(out)
@@ -622,7 +641,7 @@ class DeployApp:
 
         ttk.Label(
             app_frame,
-            text="The site is built on this PC, then copied to that folder. The service listens on 127.0.0.1 only. Regenboog stays on 3000, TrackWise on 8000, Misio on 8765, automation on 8800, and change control on 8810. The admin password is for /admin (at least 8 characters); left empty, the one already on the Pi is kept.",
+            text="The site is built on this PC, then copied to that folder. The service listens on 127.0.0.1 only. The admin password is for /admin (at least 8 characters); left empty, the one already on the Pi is kept.",
             wraplength=680,
         ).grid(row=4, column=0, columnspan=2, sticky=tk.W, pady=(6, 0))
 
@@ -675,7 +694,8 @@ class DeployApp:
         self._save_timer = self.win.after(500, self._save_config)
 
     def _save_config(self):
-        save_config(
+        data = load_config()
+        data.update(
             {
                 "host": self.host.get().strip(),
                 "ssh_port": self.ssh_port.get().strip() or "22",
@@ -688,6 +708,7 @@ class DeployApp:
                 "admin_password": self.admin_password.get(),
             }
         )
+        save_config(data)
 
     def _settings(self):
         try:

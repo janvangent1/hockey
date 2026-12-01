@@ -4,13 +4,8 @@ The match is a static site. Vite builds it on this PC, and the Pi only serves th
 
 ```
 Browser
-  └── Cloudflare Tunnel (jbouquet)
-        ├── regenboog.jbouquet.be   →  localhost:3000
-        ├── trackwise.jbouquet.be   →  localhost:8000
-        ├── misio.jbouquet.be       →  localhost:8765
-        ├── automation.jbouquet.be  →  localhost:8800
-        ├── change.jbouquet.be      →  localhost:8810
-        └── hockey.jbouquet.be      →  localhost:8766
+  └── Cloudflare Tunnel
+        └── hockey.jbouquet.be  →  localhost:8766
 ```
 
 The deployer writes two things:
@@ -19,7 +14,7 @@ The deployer writes two things:
 - `serve.py` and the systemd unit `/etc/systemd/system/hockey.service`
 - the admin password in `/etc/hockey.env` (readable by root only), when one is filled in
 
-It leaves nginx, cloudflared, regenboog, trackwise, misio, automation, and change control as it found them. The Pi does not need Node.js. Each build gives the JavaScript and CSS a new file name, and `index.html` is sent with `Cache-Control: no-cache`, so a new upload is what the browser and Cloudflare fetch.
+It leaves nginx, cloudflared, and any other service on the Pi as it found them. The Pi does not need Node.js. Each build gives the JavaScript and CSS a new file name, and `index.html` is sent with `Cache-Control: no-cache`, so a new upload is what the browser and Cloudflare fetch.
 
 ## Multiplayer, statistics and admin
 
@@ -67,7 +62,7 @@ py -3 -m venv .venv
 .venv/Scripts/python deploy/deploy_hockey.py
 ```
 
-The window opens with the same Pi as Misio (`192.168.1.11`, user `pi`). Enter the SSH password, or choose a key. Fill in **Admin password** (at least 8 characters, no spaces, quotes, `\`, `$` or `` ` ``) to turn on `/admin`. **Deploy and start** builds the site, uploads it, and installs the service.
+The window opens with host `192.168.1.11`, user `pi`. Enter the SSH password, or choose a key. Fill in **Admin password** (at least 8 characters, no spaces, quotes, `\`, `$` or `` ` ``) to turn on `/admin`. **Deploy and start** builds the site, uploads it, and installs the service.
 
 Later updates are the same button. It rebuilds, uploads again, and restarts only `hockey`. If **Admin password** is empty, the password already on the Pi is kept; if there is none, the log says that `/admin` is off.
 
@@ -79,7 +74,7 @@ The contents of `dist/` (the production build) and `deploy/serve.py`. Source, `n
 
 ## Checks the script runs
 
-Before it restarts anything, it records whether cloudflared, trackwise, nginx, misio, automation, change control, and their ports are up. After the restart it records them again. If one of those drops, the log says so.
+Before it restarts anything, it records whether cloudflared, nginx, and any other services named in `deploy/deploy_config.json` are up, and checks their ports. After the restart it records them again. If one of those drops, the log says so. That config file stays on this PC and is not committed.
 
 On the Pi, the game itself is checked with a request to `http://127.0.0.1:8766/`.
 
