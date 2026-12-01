@@ -3,25 +3,35 @@
 #
 # The site is built on this PC and copied with serve.py to /mnt/user/appdata/hockey/app on the
 # server. A stock python:3.12-alpine container named "hockey" runs serve.py on the Docker network
-# "goosnetproxy", where the cloudflared container picks it up as http://hockey:8766 (the public
-# hostname is set on the tunnel in the Cloudflare dashboard). No port is opened on the server.
+# the cloudflared container is on, which picks it up as http://hockey:8766 (the public hostname is
+# set on the tunnel in the Cloudflare dashboard). No port is opened on the server.
+#
+# Which server, which SSH key and which Docker network are your own: they are read from
+# deploy/unraid.env, which is not in the repository. Copy deploy/unraid.env.example to make it.
 #
 # The statistics stay in /mnt/user/appdata/hockey/data. The /admin password is made once, on the
 # server, in /mnt/user/appdata/hockey/hockey.env (readable by root only); to see it:
-#   ssh root@192.168.1.93 cat /mnt/user/appdata/hockey/hockey.env
+#   ssh <your server> cat /mnt/user/appdata/hockey/hockey.env
 #
 # Usage, from the hockey folder:
 #   bash deploy/unraid.sh                 # build, upload, (re)start
-#   UNRAID=root@other-host bash deploy/unraid.sh
 set -euo pipefail
 
-UNRAID="${UNRAID:-root@192.168.1.93}"
-KEY="${UNRAID_KEY:-$HOME/.ssh/aicost-unraid/id_ed25519}"
+cd "$(dirname "$0")/.."
+if [ ! -f deploy/unraid.env ]; then
+  echo "Missing deploy/unraid.env. Copy deploy/unraid.env.example to deploy/unraid.env and fill it in." >&2
+  exit 1
+fi
+# shellcheck disable=SC1091
+. deploy/unraid.env
+: "${UNRAID:?Set UNRAID in deploy/unraid.env (e.g. root@my-server)}"
+: "${UNRAID_KEY:?Set UNRAID_KEY in deploy/unraid.env (the SSH key file)}"
+: "${UNRAID_NETWORK:?Set UNRAID_NETWORK in deploy/unraid.env (the Docker network of cloudflared)}"
+KEY="$UNRAID_KEY"
+NETWORK="$UNRAID_NETWORK"
 APPDATA=/mnt/user/appdata/hockey
-NETWORK=goosnetproxy
 IMAGE=python:3.12-alpine
 
-cd "$(dirname "$0")/.."
 ssh_unraid() { ssh -i "$KEY" -o BatchMode=yes -o ConnectTimeout=10 "$UNRAID" "$@"; }
 
 echo "Building the site..."
