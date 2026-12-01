@@ -93,6 +93,7 @@ export class RacketMode {
     g.app.classList.add('racket')
     g.touch.setRacket(true)
     this.hud.show(game, OPPONENTS[g.settings.opponent])
+    g.warmUp()
     g.closeMenu()
     g.fullscreen.again()
     if (!online) reportEvent({ type: `${sport}_start`, difficulty: g.settings.difficulty })

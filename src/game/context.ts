@@ -53,4 +53,6 @@ export interface Game {
   swallowButtons(actions: InputActions): InputActions
   /** The buttons held now must not count (a replay was skipped, a sheet closed). */
   swallowNow(): void
+  /** New things in the scene: compile their graphics in the background (see main.ts). */
+  warmUp(): void
 }

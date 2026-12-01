@@ -128,6 +128,8 @@ export interface MenuHandlers {
   onTrainingTab(): void
   /** Open the key settings. */
   onKeys(): void
+  /** From the pause menu back to the start menu (to pick another sport, training, ...). */
+  onMainMenu(): void
 }
 
 export class Hud {
@@ -249,6 +251,7 @@ export class Hud {
                 <div class="actions">
                   <button class="primary" data-resume>Verder spelen</button>
                   <button class="primary" data-start>Start wedstrijd</button>
+                  <button class="secondary" data-tomenu>Naar het menu</button>
                   <button class="secondary" data-mpleave>Multiplayer verlaten</button>
                 </div>
               </div>
@@ -425,6 +428,7 @@ export class Hud {
     }
     this.resume.addEventListener('click', () => handlers.onResume())
     q('[data-mpleave]').addEventListener('click', () => handlers.onLeaveMultiplayer())
+    q('[data-tomenu]').addEventListener('click', () => handlers.onMainMenu())
     const mic = q('[data-gmic]')
     mic.addEventListener('mousedown', (e) => e.stopPropagation())
     mic.addEventListener('click', () => handlers.onMic())
@@ -721,6 +725,8 @@ export class Hud {
     // Paused: carrying on is the main button, starting over the quiet one.
     this.startBtn.className = mode === 'pause' ? 'secondary' : 'primary'
     this.startBtn.style.display = this.multiplayer ? 'none' : ''
+    // Paused alone: also back to the start menu (online: "Multiplayer verlaten" does that).
+    ;(this.root.querySelector('[data-tomenu]') as HTMLElement).style.display = mode === 'pause' && !this.multiplayer ? '' : 'none'
     this.select(selected)
   }
 

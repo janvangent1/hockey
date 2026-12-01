@@ -16,7 +16,6 @@ import { Sound } from './render/audio'
 import { Replay } from './render/replay'
 import { fallBackToWebgl, GFX } from './render/gfx'
 import { Match } from './sim/match'
-import { runSimTests } from './sim/simtest'
 import { DIFFICULTIES, DIFFICULTY_ORDER, VERSUS, type DifficultyId } from './sim/difficulty'
 import { OPPONENTS, OPPONENT_ORDER, type OpponentId, type OpponentTeam } from './sim/teams'
 import { MODE, setGameMode, type GameMode } from './sim/pitch'
@@ -26,8 +25,6 @@ import type { Tactic } from './sim/tactics'
 import { HOME_NAME, HOME_SHORT } from './sim/player'
 import { emptyActions, type InputActions } from './sim/types'
 import { reportEvent } from './net/net'
-import { runRacketTests } from './racket/racktest'
-import { runGameTests } from './game/gametest'
 import { Settings } from './game/settings'
 import type { Game } from './game/context'
 import { RacketMode } from './game/racket-mode'
@@ -91,6 +88,7 @@ const hud = new Hud(app, {
   onTournamentTab: () => cup.render(),
   onTrainingTab: () => training.render(),
   onKeys: () => keysView.show(settings.bindings),
+  onMainMenu: () => showStart(match.training ? 'training' : cup.playing ? 'tournament' : 'match'),
 })
 const canvas = hud.canvas()
 // Soft darkening towards the screen edges, as on TV. Plain CSS above the canvas and below the
@@ -125,7 +123,31 @@ function rebuildWorld(opponent: OpponentTeam): void {
   world.dispose()
   world = buildWorld(scene, opponent)
   world.setDetail(quality.level)
+  warmUp()
 }
+
+/*
+ * New materials (another stadium, the player models, a tennis court) need their graphics programs
+ * compiled before they can be drawn. Drawing straight away makes the browser wait for that, which
+ * froze the page for a few seconds (e.g. switching between field and hall). Instead the programs
+ * are compiled in the background (compileAsync) while the last picture stays on screen; the menu
+ * keeps working meanwhile. At most a few seconds, in case the browser never says it is done.
+ */
+let warming = 0
+let warmUntil = 0
+function warmUp(): void {
+  const r = renderer as unknown as { compileAsync?: (s: THREE.Object3D, c: THREE.Camera) => Promise<unknown> }
+  if (!r.compileAsync) return
+  warming++
+  warmUntil = performance.now() + 6000
+  r.compileAsync(scene, camera.camera)
+    .catch(() => {})
+    .finally(() => {
+      warming = Math.max(0, warming - 1)
+    })
+}
+/** Still compiling: skip drawing this frame (the last picture stays). */
+const holdPicture = (): boolean => warming > 0 && performance.now() < warmUntil
 const match = new Match()
 match.difficulty = DIFFICULTIES[settings.difficulty]
 match.setOpponent(OPPONENTS[settings.opponent])
@@ -157,6 +179,7 @@ if (!new URLSearchParams(location.search).has('simpel')) {
     .then((t) => {
       bodyTemplate = t
       actors.useBodies(t, match)
+      warmUp()
       hud.setLoading(null)
     })
     .catch((err) => {
@@ -205,6 +228,7 @@ const g: Game = {
   swallowNow: () => {
     swallow = true
   },
+  warmUp: () => warmUp(),
 }
 
 const racket = new RacketMode(g)
@@ -273,8 +297,9 @@ window.addEventListener('keydown', () => stopReplay())
 canvas.addEventListener('pointerdown', () => stopReplay())
 
 if (import.meta.env.DEV) {
-  const failures = [...runSimTests(), ...runRacketTests(), ...runGameTests()]
-  document.body.dataset.sim = failures.length ? failures.join('|') : 'ok'
+  // The rule checks run with `npm test` (and on GitHub). In the browser only on request
+  // (?tests in the address): they take seconds and would freeze the page while it opens.
+  if (new URLSearchParams(location.search).has('tests')) void runChecksInBrowser()
   const debugWindow = window as unknown as { match?: Match; debug?: typeof debug; actors?: Actors; camera?: MatchCamera; online?: Online }
   debugWindow.match = match
   debugWindow.debug = debug
@@ -285,10 +310,18 @@ if (import.meta.env.DEV) {
   Object.defineProperty(window, 'racket', { get: () => racket.current })
   ;(window as unknown as { sound?: Sound; replay?: Replay }).sound = sound
   ;(window as unknown as { replay?: Replay }).replay = replay
+}
+
+/** Development, with ?tests: the rule checks, once the menu is on screen. */
+async function runChecksInBrowser(): Promise<void> {
+  await new Promise((r) => window.setTimeout(r, 1500))
+  const [{ runSimTests }, { runRacketTests }, { runGameTests }] = await Promise.all([import('./sim/simtest'), import('./racket/racktest'), import('./game/gametest')])
+  const failures = [...runSimTests(), ...runRacketTests(), ...runGameTests()]
+  document.body.dataset.sim = failures.length ? failures.join('|') : 'ok'
   if (failures.length) {
     console.error('Rule checks failed', failures)
     document.title = `Field Hockey — checks failed: ${failures.join(', ')}`
-  }
+  } else console.info('Rule checks: ok')
 }
 
 function resize(): void {
@@ -345,6 +378,7 @@ function selectCategory(id: CategoryId): void {
   setCategory(id)
   match.startMatch()
   actors.fit(match)
+  warmUp()
   // Formations are named after the team size (3-3-1 or 4-3-3).
   hud.selectTactic(settings.tactic)
   refreshSheets()
@@ -721,7 +755,7 @@ function frame(now: number): void {
     // Tennis or padel: its own little loop; the hockey match waits.
     racket.frame(dt, actions)
     const t1 = performance.now()
-    post.render()
+    if (!holdPicture()) post.render()
     perf.report(now, frameMs, t1 - t0, performance.now() - t1, 0)
     if (g.menuMode === null) quality.sample(now, frameMs)
     requestAnimationFrame(frame)
@@ -820,7 +854,7 @@ function frame(now: number): void {
   world.update(dt, shown, camera.camera)
   hud.update(match, controls.lastDevice, controls.padConnected)
   const t1 = performance.now()
-  post.render()
+  if (!holdPicture()) post.render()
   shown.endRender()
   const t2 = performance.now()
   perf.report(now, frameMs, t1 - t0, t2 - t1, playersMs)
@@ -831,4 +865,8 @@ function frame(now: number): void {
 // The page opens on the start menu: begin straight in the aerial view. WebGPU starts in the
 // background; the first frame waits until it can draw, and falls back to WebGL if it cannot.
 camera.overview(0)
-rendererReady.then(() => requestAnimationFrame(frame), fallBackToWebgl)
+rendererReady.then(() => {
+  // The first picture: compile everything in the background first (the menu is already there).
+  warmUp()
+  requestAnimationFrame(frame)
+}, fallBackToWebgl)

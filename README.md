@@ -138,7 +138,7 @@ npm install
 npm run dev
 ```
 
-Open daarna http://localhost:5173. In de ontwikkelmodus draaien bij het laden automatisch de spelregeltests. Het resultaat staat in de console en in `document.body.dataset.sim`.
+Open daarna http://localhost:5173. Met `?tests` achter het adres (http://localhost:5173/?tests) draaien de spelregeltests ook in de browser, kort nadat het menu verschenen is. Het resultaat staat in de console en in `document.body.dataset.sim`. Zonder `?tests` laadt de pagina meteen.
 
 De tests draaien ook zonder browser:
 
