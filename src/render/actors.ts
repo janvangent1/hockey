@@ -19,9 +19,9 @@ import { mergeParts } from './merge'
  */
 
 const SKIN = [0xf0c7a4, 0xd9a47a, 0xc68642, 0x8d5524, 0xf3d3b8]
-const HAIR = [0x2b211c, 0x5a3a22, 0x1a1a1a, 0xb08850, 0x3b2a20, 0x7a4a2a]
+export const HAIR = [0x2b211c, 0x5a3a22, 0x1a1a1a, 0xb08850, 0x3b2a20, 0x7a4a2a]
 
-interface Kit {
+export interface Kit {
   shirt: number
   /** Second shirt colour for vertical stripes (Gantoise: light blue and white). */
   stripe?: number
@@ -32,7 +32,7 @@ interface Kit {
   stick: number
 }
 
-const KITS = {
+export const KITS = {
   north: { shirt: 0x6cc0f0, stripe: 0xffffff, trim: 0xffffff, shorts: 0xffffff, socks: 0xffffff, number: '#14325a', stick: 0x14325a },
   gkNorth: { shirt: 0x7b3fe4, trim: 0xffffff, shorts: 0x2a2a2a, socks: 0xd23b4a, number: '#ffffff', stick: 0x222222 },
 } satisfies Record<string, Kit>
@@ -184,7 +184,7 @@ interface Action {
 const MAX_REACH = 0.9
 
 /** Stride settings for a running speed: how often the legs cycle and how far each foot travels. */
-interface Stride {
+export interface Stride {
   /** Leg cycles per second (two steps per cycle). */
   rate: number
   /** Share of the cycle a foot is on the ground: over half when walking, about a quarter sprinting. */
@@ -195,7 +195,7 @@ interface Stride {
   lift: number
 }
 
-function strideFor(speed: number, out: Stride): Stride {
+export function strideFor(speed: number, out: Stride): Stride {
   out.duty = speed < 2 ? 0.6 : speed < 4.5 ? 0.6 - ((speed - 2) / 2.5) * 0.24 : Math.max(0.26, 0.36 - ((speed - 4.5) / 3.5) * 0.1)
   // Quick enough that the planted foot never has to slide; a calm rhythm at walking pace.
   out.rate = Math.max(0.8 + speed * 0.2, (speed * out.duty) / MAX_REACH)
@@ -205,7 +205,7 @@ function strideFor(speed: number, out: Stride): Stride {
 }
 
 /** One foot in its step cycle: offset along the direction of travel, height and toe pitch. */
-interface FootPhase {
+export interface FootPhase {
   along: number
   up: number
   /** Toe angle in radians: positive is toes up (heel strike), negative is heel up (push-off). */
@@ -219,7 +219,7 @@ interface FootPhase {
  * running speed, so it stays planted on the turf; then it swings forward, rising behind the body
  * first (heel kick) and reaching forward to land heel first.
  */
-function footPhase(u: number, st: Stride, out: FootPhase): FootPhase {
+export function footPhase(u: number, st: Stride, out: FootPhase): FootPhase {
   if (u < st.duty) {
     const s = u / st.duty
     out.along = st.reach * (0.42 - s)
@@ -244,7 +244,7 @@ const _feet: [FootPhase, FootPhase] = [
 ]
 
 /** Phase of the cycle for one leg (the right leg half a cycle behind the left). */
-function legPhase(gait: number, leg: number): number {
+export function legPhase(gait: number, leg: number): number {
   const u = gait / (Math.PI * 2) + (leg === 0 ? 0 : 0.5)
   return u - Math.floor(u)
 }
@@ -279,7 +279,7 @@ function stripedShirt(a: number, b: number): THREE.MeshStandardMaterial {
   return m
 }
 
-function numberTexture(n: number, color: string): THREE.CanvasTexture {
+export function numberTexture(n: number, color: string): THREE.CanvasTexture {
   const c = document.createElement('canvas')
   c.width = 128
   c.height = 128

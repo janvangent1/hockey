@@ -41,6 +41,19 @@ Online te spelen op **https://hockey.jbouquet.be**.
 |---|---|---|
 | ![Zaal](screenshots/17-zaal.png) | ![Training](screenshots/16-training.png) | ![Lobby](screenshots/18-lobby.png) |
 
+## Tennis en padel
+
+Gantoise is ook een tennis- en padelclub. Bovenaan in het menu kies je daarom de sport: **Hockey**, **Tennis** of **Padel**, en daaronder wat je wilt doen (wedstrijd, training, online). Tennis en padel worden gespeeld op de echte banen rond het hockeyveld: tennis op het gravel achter het tweede hockeyveld, padel op een padelveld naast het clubhuis. In de stijl van Switch Sports, met toetsenbord, controller of aanraakscherm.
+
+- **Tennis:** één tegen één. **Padel:** twee tegen twee, met een computerpartner; de bal mag na de stuit tegen het glas en blijft dan in het spel.
+- Zoals in Mario Tennis: je **loopt zelf** naar de bal (stick, pijltjes of ZQSD, joystick op de tablet).
+- **Slaan:** druk **vroeg** op `Spatie` (of `K`) / **A** / SLAAN, zodra de tegenstander geslagen heeft. **Hou in** voor meer kracht (de krachtmeter loopt op); je kunt intussen nog lopen, iets trager. Met de richting kies je waar de bal landt: links/rechts, en vooruit = dieper. Een stippellijn toont de baan en een ring waar hij neerkomt. De slag gaat **vanzelf** zodra de bal bij je is; harder slaan is wel minder precies.
+- **Lob:** `J` / **B** / LOB. Een hoge bal wordt vanzelf een **smash**.
+- **Opslag:** één keer drukken gooit de bal op, nog eens drukken **als hij bovenaan is** geeft de hardste en preciesste opslag. Richten binnen het servicevak met de pijltjes of de stick. Twee pogingen.
+- Telling zoals echt: 15-30-40, gelijk (deuce) en voordeel (AV). Een wedstrijd gaat tot 2, 4 of 6 games (Kort, Normaal, Lang); het niveau en de tegenstander kies je in het menu.
+- `Esc` / **Start** pauzeert; na de wedstrijd speel je opnieuw met slaan, of ga je met `Esc` terug naar het menu.
+- **Online:** kies bovenaan Tennis of Padel en dan **Online**. Tennis is 1 tegen 1. Padel kan 1 tegen 1 (elk met een computerpartner), in ploegen (2 tegen 1 of 2 tegen 2) of met z'n tweeën samen tegen de computer. Iedereen ziet het veld vanaf de eigen kant; chat en spraak werken zoals bij hockey. Na de wedstrijd start de maker van de kamer een nieuwe.
+
 ## Besturing
 
 | Actie | Toetsenbord (AZERTY) | Controller |
@@ -133,7 +146,7 @@ Zie [deploy/SETUP.md](deploy/SETUP.md) voor de installatie en het deployvenster 
 Op `/admin` (er staat ook een link onderaan het startmenu) zie je:
 - bezoeken per dag, unieke bezoekers en bots;
 - per unieke bezoeker het soort toestel (computer, tablet, gsm, tv), de browser en het besturingssysteem, ruw afgeleid uit de User-Agent en 90 dagen bewaard;
-- hoeveel wedstrijden, trainingen en multiplayerwedstrijden er gespeeld zijn, en het aantal goals;
+- hoeveel wedstrijden, trainingen, multiplayerwedstrijden, tennis- en padelwedstrijden er gespeeld zijn, en het aantal goals;
 - de gekozen moeilijkheid, tegenstander en spelvorm.
 
 IP-adressen worden niet bewaard, alleen tellingen. Er is geen standaardwachtwoord: zonder wachtwoord staat `/admin` uit. Op de Pi vul je het in bij **Admin password** in het deployvenster (minstens 8 tekens). Lokaal zet je de omgevingsvariabele `HOCKEY_ADMIN_PASSWORD` voor je `serve.py` start.
@@ -153,6 +166,7 @@ src/
   camera/     camerastandpunten
   input/      toetsenbord, controller, aanraakscherm
   net/        multiplayer: verbinding, lobby, spraak (WebRTC)
+  racket/     tennis en padel: telling, bal, slagen en computerspelers (sim.ts), weergave (view.ts), scorebord (hud.ts), tests (racktest.ts)
 deploy/       serve.py (server, lobby, statistieken, beheer) en het deployvenster
 public/       spelermodel en favicon
 ```

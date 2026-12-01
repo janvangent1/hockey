@@ -111,7 +111,7 @@ class Stats:
 
     KEYS = ("mode", "category", "difficulty", "opponent", "multiplayer")
     ALLOWED = {
-        "type": {"match_start", "training_start", "mp_start", "match_end", "goal"},
+        "type": {"match_start", "training_start", "mp_start", "match_end", "goal", "tennis_start", "padel_start"},
         "mode": {"outdoor", "indoor"},
         "category": set(CATEGORIES),
         "difficulty": {"easy", "normal", "hard"},
@@ -170,7 +170,7 @@ class Stats:
             return
         with self.lock:
             self._bump("events", kind)
-            if kind in ("match_start", "mp_start", "training_start"):
+            if kind in ("match_start", "mp_start", "training_start", "tennis_start", "padel_start"):
                 for key in self.KEYS:
                     value = payload.get(key)
                     if value in self.ALLOWED[key]:
@@ -392,12 +392,19 @@ class Hub:
                 self._leave(c)
                 rid = secrets.token_hex(3)
                 mode = msg.get("mode") if msg.get("mode") in ROOM_SIZE else "versus"
-                game = msg.get("game") if msg.get("game") in ("outdoor", "indoor") else "outdoor"
+                game = msg.get("game") if msg.get("game") in ("outdoor", "indoor", "tennis", "padel") else "outdoor"
+                size = ROOM_SIZE[mode]
+                # Tennis is one against one. Padel: one against one (each with a computer partner),
+                # two together against the computer, or teams of up to two.
+                if game == "tennis":
+                    mode, size = "versus", 2
+                elif game == "padel":
+                    size = 4 if mode == "duo" else 2
                 difficulty = msg.get("difficulty") if msg.get("difficulty") in ("easy", "normal", "hard") else "normal"
                 opponent = msg.get("opponent") if msg.get("opponent") in ("leeuwen", "draken", "panters", "zeemeeuwen") else "leeuwen"
                 category = msg.get("category") if msg.get("category") in CATEGORIES else "u10"
                 self.rooms[rid] = {
-                    "id": rid, "host": c.id, "members": [c.id], "teams": {c.id: 0}, "size": ROOM_SIZE[mode],
+                    "id": rid, "host": c.id, "members": [c.id], "teams": {c.id: 0}, "size": size,
                     "mode": mode, "game": game, "difficulty": difficulty, "opponent": opponent, "category": category, "started": False,
                 }
                 c.room = rid
@@ -674,6 +681,7 @@ input{font-size:16px;padding:8px 10px;border-radius:6px;border:none} button{font
 LABELS = {
     "match_start": "Wedstrijden gestart", "training_start": "Trainingen gestart", "mp_start": "Multiplayer gestart",
     "match_end": "Wedstrijden uitgespeeld", "goal": "Doelpunten",
+    "tennis_start": "Tennis gestart", "padel_start": "Padel gestart",
     "outdoor": "Veldhockey", "indoor": "Zaalhockey", "easy": "Makkelijk", "normal": "Normaal", "hard": "Moeilijk",
     "leeuwen": "Rode Leeuwen", "draken": "Groene Draken", "panters": "Zwarte Panters", "zeemeeuwen": "Oranje Zeemeeuwen",
     "u10": "U10", "u12": "U12",
@@ -739,6 +747,7 @@ def stats_html(s: dict, online: int, rooms: int) -> str:
         ("Bezoeken totaal", sum(visits.values())), ("Bezoekers vandaag", visitors.get(today.isoformat(), 0)),
         ("Wedstrijden", ev.get("match_start", 0)), ("Multiplayer", ev.get("mp_start", 0)),
         ("Trainingen", ev.get("training_start", 0)), ("Doelpunten", ev.get("goal", 0)),
+        ("Tennis", ev.get("tennis_start", 0)), ("Padel", ev.get("padel_start", 0)),
     ]
     kpi_html = "".join(f"<div class='kpi'><b>{v}</b><span>{html.escape(k)}</span></div>" for k, v in kpis)
     return f"""<!doctype html><html lang="nl"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">

@@ -75,6 +75,11 @@ export class Sound {
   }
 
   /** Stick strikes ball. `strength` 0..1; `pitch` lowers the click for soft touches. */
+  /** The audio graph for other sound makers (tennis and padel), once the browser allows sound. */
+  get graph(): { ctx: AudioContext; out: GainNode; noise: AudioBuffer } | null {
+    return this.ctx && this.master && this.noise ? { ctx: this.ctx, out: this.master, noise: this.noise } : null
+  }
+
   private hit(strength: number, shot: boolean, pitch = 1): void {
     const ctx = this.ctx
     const out = this.master

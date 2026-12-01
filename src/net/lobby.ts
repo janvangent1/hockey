@@ -21,9 +21,12 @@ export interface LobbyHandlers {
 }
 
 /** What a new room plays: chosen here in the lobby, starting from the main menu's choices. */
+/** What a room plays: hockey on the field or in the hall, tennis or padel. */
+export type RoomGame = GameMode | 'tennis' | 'padel'
+
 export interface RoomSettings {
   mode: RoomMode
-  game: GameMode
+  game: RoomGame
   difficulty: DifficultyId
   opponent: OpponentId
   category: CategoryId
@@ -52,7 +55,14 @@ export function teamShort(members: RoomMember[], team: 0 | 1): string {
   if (names.length >= 2) return `${names[0][0]}&${names[1][0]}`.toUpperCase()
   return (names[0] ?? 'CPU').slice(0, 3).toUpperCase()
 }
-const GAME_LABEL = { outdoor: 'Veldhockey', indoor: 'Zaalhockey' }
+const GAME_LABEL: Record<RoomGame, string> = { outdoor: 'Veldhockey', indoor: 'Zaalhockey', tennis: 'Tennis', padel: 'Padel' }
+const RACKET_GAMES: RoomGame[] = ['tennis', 'padel']
+/** Padel's own explanation of the three ways to play (tennis is always one against one). */
+const PADEL_HELP: Record<RoomMode, string> = {
+  versus: '1 tegen 1 op het padelveld: elk met een computerpartner.',
+  duo: 'Met drie (2 tegen 1) of vier (2 tegen 2); iedereen kiest een ploeg in de kamer. De computer vult aan.',
+  coop: "Met z'n tweeën samen bij Gantoise, tegen twee computerspelers.",
+}
 
 function esc(text: string): string {
   return text.replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c] ?? c)
@@ -60,7 +70,7 @@ function esc(text: string): string {
 
 /** What a room is: "Tegen elkaar · Veldhockey U10 · Normaal · Rode Leeuwen". */
 export function roomSummary(r: Pick<RoomView, 'mode' | 'game' | 'difficulty' | 'opponent' | 'category'>): string {
-  const field = `${GAME_LABEL[r.game]} ${CATEGORIES[r.category]?.label ?? 'U10'}`
+  const field = RACKET_GAMES.includes(r.game) ? GAME_LABEL[r.game] : `${GAME_LABEL[r.game] ?? r.game} ${CATEGORIES[r.category]?.label ?? 'U10'}`
   // Against each other there is no computer opponent to pick, and no difficulty.
   if (r.mode !== 'coop') return [MODE_LABEL[r.mode], field].join(' · ')
   return [MODE_LABEL[r.mode], field, DIFFICULTIES[r.difficulty]?.label ?? r.difficulty, 'tegen ' + (OPPONENTS[r.opponent]?.name ?? r.opponent)].join(' · ')
@@ -111,7 +121,7 @@ export class Lobby {
               <div class="lmodes">${MODE_ORDER.map((m) => `<button data-lmode="${m}"><b>${MODE_LABEL[m]}</b><span>${MODE_SHORT[m]}</span></button>`).join('')}</div>
               <div class="lcreate">
                 <select data-lcat title="Leeftijd">${options(CATEGORY_ORDER, (c) => CATEGORIES[c].label)}</select>
-                <select data-lgame title="Veld of zaal">${options(['outdoor', 'indoor'] as GameMode[], (g) => GAME_LABEL[g])}</select>
+                <select data-lgame title="Wat er gespeeld wordt">${options(['outdoor', 'indoor', 'tennis', 'padel'] as RoomGame[], (g) => GAME_LABEL[g])}</select>
                 <select data-ldiff title="Niveau van de computer">${options(DIFFICULTY_ORDER, (d) => DIFFICULTIES[d].label)}</select>
                 <select data-lopp title="Tegenstander">${options(OPPONENT_ORDER, (o) => 'Tegen ' + OPPONENTS[o].name)}</select>
                 <button class="primary" data-lmake>Kamer maken</button>
@@ -196,7 +206,7 @@ export class Lobby {
    * Opening the lobby: a new room starts from what was chosen here last time, or else from the
    * main menu's choices.
    */
-  preset(fromMenu: Omit<RoomSettings, 'mode'>): void {
+  preset(fromMenu: Omit<RoomSettings, 'mode'>, sport: 'hockey' | 'tennis' | 'padel' = 'hockey'): void {
     let saved: Partial<RoomSettings> = {}
     try {
       saved = JSON.parse(localStorage.getItem(SAVED_KEY) ?? '{}') as Partial<RoomSettings>
@@ -207,7 +217,9 @@ export class Lobby {
     // Anything saved that no longer exists falls back to the menu's choice.
     if (!MODE_ORDER.includes(s.mode)) s.mode = 'versus'
     if (!CATEGORIES[s.category]) s.category = fromMenu.category
-    if (s.game !== 'outdoor' && s.game !== 'indoor') s.game = fromMenu.game
+    // The sport chosen at the top of the menu decides; hockey keeps the field or hall saved here.
+    if (sport !== 'hockey') s.game = sport
+    else if (s.game !== 'outdoor' && s.game !== 'indoor') s.game = fromMenu.game
     if (!DIFFICULTIES[s.difficulty]) s.difficulty = fromMenu.difficulty
     if (!OPPONENTS[s.opponent]) s.opponent = fromMenu.opponent
     this.settings = s
@@ -227,10 +239,18 @@ export class Lobby {
     ;(this.q('[data-lgame]') as HTMLSelectElement).value = s.game
     ;(this.q('[data-ldiff]') as HTMLSelectElement).value = s.difficulty
     ;(this.q('[data-lopp]') as HTMLSelectElement).value = s.opponent
+    const racket = RACKET_GAMES.includes(s.game)
+    // Tennis is always one against one; age categories are for hockey.
+    if (s.game === 'tennis' && s.mode !== 'versus') {
+      s.mode = 'versus'
+      for (const btn of Array.from(this.el.querySelectorAll('[data-lmode]')) as HTMLElement[]) btn.classList.toggle('on', btn.dataset.lmode === s.mode)
+    }
+    for (const btn of Array.from(this.el.querySelectorAll('[data-lmode]')) as HTMLElement[]) btn.style.display = s.game === 'tennis' && btn.dataset.lmode !== 'versus' ? 'none' : ''
+    this.q('[data-lcat]').style.display = racket ? 'none' : ''
     // Level and opponent only matter when playing together against the computer.
     this.q('[data-ldiff]').style.display = s.mode === 'coop' ? '' : 'none'
     this.q('[data-lopp]').style.display = s.mode === 'coop' ? '' : 'none'
-    this.q('[data-lnewhelp]').textContent = MODE_HELP[s.mode]
+    this.q('[data-lnewhelp]').textContent = s.game === 'tennis' ? '1 tegen 1 op het gravel: jij met Gantoise, de tweede speler aan de overkant.' : s.game === 'padel' ? PADEL_HELP[s.mode] : MODE_HELP[s.mode]
   }
 
   get visible(): boolean {

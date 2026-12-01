@@ -1821,15 +1821,24 @@ body.training .status {
 #menu .card.menuA { width: min(1060px, calc(100vw - 28px)); max-height: calc(100vh - 28px); max-height: calc(100dvh - 28px); padding: 0; text-align: left; border-top-width: 5px; display: flex; flex-direction: column; overflow: hidden; position: relative; }
 #menu .mhead { display: flex; align-items: center; gap: 18px; padding: 14px 24px; border-bottom: 1px solid rgba(255, 255, 255, 0.1); flex-wrap: wrap; }
 #menu .mhead h1 { margin: 0 auto 0 0; font-size: 26px; }
-#menu .mtabs { display: flex; flex-wrap: wrap; background: rgba(0, 0, 0, 0.25); border-radius: 12px; padding: 4px; }
+/* Sport first (top row), then what to do in it (second row, full width under the title). */
+#menu .msports { display: flex; gap: 6px; }
+#menu .msports button { padding: 9px 22px; border-radius: 999px; font-weight: 800; letter-spacing: 0.08em; text-transform: uppercase; font-size: 16px; color: #c9d6ee; background: rgba(255, 255, 255, 0.07); border: 2px solid transparent; }
+#menu .msports button:hover { background: rgba(255, 255, 255, 0.12); }
+#menu .msports button.on { background: var(--accent); color: var(--navy); }
+#menu .mtabs { display: flex; flex-wrap: wrap; flex-basis: 100%; background: rgba(0, 0, 0, 0.25); border-radius: 12px; padding: 4px; }
+#menu .mtabs button { flex: 1; }
+/* Training is a hockey drill. */
+#menu .menuA[data-sport='tennis'] [data-tabbtn='training'], #menu .menuA[data-sport='padel'] [data-tabbtn='training'] { display: none; }
 #menu .mtabs button { padding: 9px 20px; border-radius: 9px; font-weight: 700; letter-spacing: 0.08em; text-transform: uppercase; color: #93a4c4; background: none; font-size: 16px; }
 #menu .mtabs button small { display: block; font-weight: 400; letter-spacing: 0; text-transform: none; font-size: 11px; }
-#menu .mtabs button.on { background: var(--accent); color: var(--navy); }
+#menu .mtabs button.on { background: rgba(255, 255, 255, 0.14); color: white; box-shadow: inset 0 -3px 0 var(--accent); }
 #menu .mq { width: 40px; height: 40px; border-radius: 50%; background: #1c3563; font-weight: 800; font-size: 18px; }
 #menu .mbody { display: grid; grid-template-columns: minmax(0, 1.05fr) minmax(0, 1fr); min-height: 0; }
 #menu .mhero { padding: min(30px, 3.4vh) 24px; text-align: center; background: radial-gradient(ellipse at 50% 0%, rgba(108, 192, 240, 0.16), transparent 70%); border-right: 1px solid rgba(255, 255, 255, 0.1); display: flex; align-items: center; justify-content: center; }
 #menu .mtab { display: none; flex-direction: column; align-items: center; gap: min(20px, 2.4vh); width: 100%; }
-#menu .menuA[data-tab='match'] .mtab-match, #menu .menuA[data-tab='training'] .mtab-training { display: flex; }
+#menu .menuA[data-tab='match'] .mtab-match, #menu .menuA[data-tab='training'] .mtab-training,
+#menu .menuA[data-tab='tennis'] .mtab-racket, #menu .menuA[data-tab='padel'] .mtab-racket { display: flex; }
 #menu .mtab h2 { margin: 0; text-transform: uppercase; letter-spacing: 0.08em; font-size: 22px; }
 #menu .mtab p { margin: 0; color: #93a4c4; max-width: 40ch; line-height: 1.45; }
 #menu .versus { display: flex; align-items: center; justify-content: center; flex-wrap: wrap; gap: 18px; }
@@ -1853,9 +1862,13 @@ body.training .status {
 #menu .mset select { width: 100%; font: inherit; font-weight: 700; font-size: 16px; color: white; background: rgba(0, 0, 0, 0.3); border: 1px solid rgba(255, 255, 255, 0.16); border-radius: 10px; padding: 11px 12px; cursor: pointer; }
 #menu .mset select option { background: var(--navy); color: white; }
 /* Level and opponent: for a match against the computer, alone or together online. */
-#menu .menuA:not([data-tab='match']) .matchonly { display: none; }
+#menu .menuA:not([data-tab='match']):not([data-tab='tennis']):not([data-tab='padel']) .matchonly { display: none; }
+/* Tennis and padel: their own length; age and field/hall are hockey settings. */
+#menu .menuA:not([data-tab='tennis']):not([data-tab='padel']) .racketonly { display: none; }
+#menu .menuA[data-tab='tennis'] .hockeyonly, #menu .menuA[data-tab='padel'] .hockeyonly { display: none; }
+#menu .mtab-racket b { color: var(--accent); font-weight: 700; }
 /* Online: the room decides, so no sheets; paused: carry on or start over. */
-#menu .menuA.mp .mtabs, #menu .menuA.paused .mtabs { display: none; }
+#menu .menuA.mp .mtabs, #menu .menuA.paused .mtabs, #menu .menuA.mp .msports, #menu .menuA.paused .msports { display: none; }
 #menu .mscrim { display: none; position: absolute; inset: 0; background: rgba(4, 10, 24, 0.55); }
 #menu .mhelp { box-sizing: border-box; display: none; position: absolute; top: 0; right: 0; bottom: 0; width: min(540px, 100%); background: var(--navy); padding: min(20px, 2.6vh) 22px; overflow: hidden; }
 #menu .menuA.help .mscrim, #menu .menuA.help .mhelp { display: block; }
@@ -1894,4 +1907,45 @@ body.training .status {
   #menu .mopt { padding: 9px 4px; font-size: 14px; } #menu .mrow > .pick { margin-bottom: 3px; } #menu .mtab p { font-size: 13px; } #menu .mhelp .help { font-size: 13px; }
   /* The controls and rules take the whole screen on a phone held upright. */
   #menu .mhelp, #menu .mscrim { position: fixed; } #menu .mhelp { width: auto; left: 0; padding: 14px 16px; } #menu .mhelp .help { font-size: 13px; line-height: 1.35; margin-bottom: 8px; }
+}
+
+/* Tennis and padel: scoreboard, messages and controls (racket/hud.ts). */
+.rhud { position: absolute; inset: 0; pointer-events: none; display: none; color: white; font-family: var(--font); }
+.rhud.on { display: block; }
+/* Tennis and padel: the hockey HUD goes, except the online chat and microphone. */
+#app.racket #hud > *:not(.gamechat):not(.gamemic) { visibility: hidden !important; }
+.rscore { position: absolute; left: 18px; top: 18px; min-width: 300px; background: rgba(11, 26, 51, 0.88); border-radius: 10px; overflow: hidden; box-shadow: 0 6px 20px rgba(0, 0, 0, 0.35); }
+.rtitle { font-size: 11px; letter-spacing: 0.16em; color: #93a4c4; padding: 6px 12px 4px; text-transform: uppercase; }
+.rrow { display: grid; grid-template-columns: 16px 1fr 36px 44px; align-items: center; gap: 6px; padding: 6px 12px; font-weight: 800; letter-spacing: 0.04em; }
+.rrow.t0 { border-left: 4px solid #6cc0f0; }
+.rrow.t1 { border-left: 4px solid var(--harbour, #e63946); }
+.rserve { width: 9px; height: 9px; border-radius: 50%; background: transparent; }
+.rserve.on { background: #d9f041; box-shadow: 0 0 6px #d9f041; }
+.rname { font-size: 14px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.rgames { font-size: 18px; text-align: center; background: rgba(255, 255, 255, 0.08); border-radius: 4px; }
+.rpts { font-size: 18px; text-align: center; color: var(--accent); }
+.rmsg { position: absolute; left: 50%; top: 30%; transform: translate(-50%, -50%); font-size: clamp(28px, 6vw, 64px); font-weight: 800; font-style: italic; letter-spacing: 0.04em; text-shadow: 0 4px 18px rgba(0, 0, 0, 0.6); color: #ffb3b3; opacity: 0; white-space: nowrap; }
+.rmsg.good { color: var(--accent); }
+.rmsg.pop { animation: rpop 1.6s ease-out forwards; }
+@keyframes rpop { 0% { opacity: 0; transform: translate(-50%, -50%) scale(0.6); } 12% { opacity: 1; transform: translate(-50%, -50%) scale(1.08); } 22% { transform: translate(-50%, -50%) scale(1); } 80% { opacity: 1; } 100% { opacity: 0; } }
+.rend { position: absolute; left: 50%; top: 52%; transform: translate(-50%, -50%); display: none; text-align: center; background: rgba(11, 26, 51, 0.9); padding: 18px 28px; border-radius: 12px; font-size: 26px; font-weight: 800; }
+.rend.on { display: block; }
+.rend b { display: block; font-size: 40px; font-style: italic; color: var(--accent); }
+.rend small { display: block; margin-top: 8px; font-size: 14px; font-weight: 600; color: #c9d6ee; }
+.rhint { position: absolute; right: 18px; bottom: 18px; max-width: 46vw; text-align: right; font-size: 13px; line-height: 1.5; color: rgba(255, 255, 255, 0.85); text-shadow: 0 1px 4px rgba(0, 0, 0, 0.7); }
+.rhint b { color: var(--accent); }
+@media (max-width: 900px), (max-height: 600px) {
+  .rscore { min-width: 220px; left: 10px; top: 10px; }
+  .rrow { grid-template-columns: 12px 1fr 28px 36px; padding: 4px 8px; }
+  .rname { font-size: 12px; }
+  .rhint { display: none; }
+}
+.rpower { position: absolute; left: 50%; bottom: 46px; transform: translateX(-50%); display: none; align-items: center; gap: 10px; background: rgba(11, 26, 51, 0.8); padding: 8px 14px; border-radius: 10px; font-weight: 800; letter-spacing: 0.12em; font-size: 12px; }
+.rpower.on { display: flex; }
+.rtrack { width: min(260px, 40vw); height: 12px; border-radius: 6px; background: rgba(255, 255, 255, 0.15); overflow: hidden; }
+.rfill { height: 100%; width: 0; background: linear-gradient(90deg, #ffe08a, #ff8a3d 70%, #e63946); }
+.rpause { position: absolute; top: 18px; right: 18px; width: 48px; height: 48px; border-radius: 50%; border: none; background: rgba(11, 26, 51, 0.85); display: flex; align-items: center; justify-content: center; gap: 6px; pointer-events: auto; cursor: pointer; }
+.rpause span { width: 5px; height: 18px; border-radius: 2px; background: white; }
+@media (max-width: 900px), (max-height: 600px) {
+  #menu .msports button { padding: 5px 14px; font-size: 13px; }
 }

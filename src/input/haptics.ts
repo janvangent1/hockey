@@ -66,6 +66,16 @@ export class Haptics {
     }
   }
 
+  /** Tennis and padel: a short buzz, or a pattern of pulses (ms, 0..1 strength) with pauses between. */
+  buzz(device: Device, pulses: [number, number][], pause = 90): void {
+    const pattern: Pattern = []
+    pulses.forEach(([ms, strength], i) => {
+      if (i) pattern.push(pause)
+      pattern.push({ ms, strength })
+    })
+    this.play(pattern, device)
+  }
+
   private play(pattern: Pattern, device: Device): void {
     if (device === 'gamepad') this.rumble(pattern)
     else if (device === 'touch') this.vibrate(pattern)

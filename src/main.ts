@@ -30,6 +30,13 @@ import { Lobby, teamName, teamShort } from './net/lobby'
 import type { NetSnapshot, RemoteInput, SimEvent } from './sim/match'
 import { MODE } from './sim/pitch'
 import { HOME_NAME, HOME_SHORT } from './sim/player'
+import { RACKET_LEVELS, RacketGame, type RacketEvent, type RacketSnapshot, type Sport } from './racket/sim'
+import { RacketView } from './racket/view'
+import { RacketHud } from './racket/hud'
+import { runRacketTests } from './racket/racktest'
+import { RacketSound } from './racket/sound'
+import type { BodyTemplate } from './render/body'
+import type { Object3D } from 'three'
 
 const STEP = 1 / 60
 const STORAGE_KEY = 'fieldhockey.difficulty'
@@ -48,6 +55,10 @@ function loadCategory(): CategoryId {
 }
 
 const app = document.querySelector('#app') as HTMLElement
+
+/** Tennis and padel: how many games win a match (2, 4 or 6), remembered on this device. */
+const RACKET_LEN_KEY = 'fieldhockey.racketGames'
+let racketGames = [2, 4, 6].includes(Number(localStorage.getItem(RACKET_LEN_KEY))) ? Number(localStorage.getItem(RACKET_LEN_KEY)) : 4
 
 /** Dev-only hooks for inspecting animation: a fixed camera and slow motion. */
 const debug: { cam: number[] | null; timeScale: number } = { cam: null, timeScale: 1 }
@@ -82,6 +93,14 @@ const hud = new Hud(app, {
   onLeaveMultiplayer: () => leaveMultiplayer(),
   onMic: () => void toggleMic(),
   onChat: (text) => net.send({ t: 'chat', text }),
+  onRacket: (sport) => startRacket(sport),
+  onRacketLength: (games) => {
+    racketGames = games
+    localStorage.setItem(RACKET_LEN_KEY, String(games))
+    hud.selectRacketLength(games)
+  },
+  onRacketResume: () => resume(),
+  onRacketQuit: () => (mp?.playing ? leaveMultiplayer() : quitRacket()),
 })
 const canvas = hud.canvas()
 // Soft darkening towards the screen edges, as on TV. Plain CSS above the canvas and below the
@@ -138,6 +157,7 @@ if (!new URLSearchParams(location.search).has('simpel')) {
   hud.setLoading(0)
   loadBodyTemplate((f) => hud.setLoading(f))
     .then((t) => {
+      bodyTemplate = t
       actors.useBodies(t, match)
       hud.setLoading(null)
     })
@@ -147,6 +167,7 @@ if (!new URLSearchParams(location.search).has('simpel')) {
     })
 }
 const post = new Post(renderer, scene, camera.camera, rendererReady)
+hud.selectRacketLength(racketGames)
 const controls = new Controls()
 // Tablets: on-screen joystick and buttons.
 const touch = new TouchControls(app)
@@ -187,13 +208,15 @@ canvas.addEventListener('pointerdown', () => stopReplay())
 const fullscreen = new AutoFullscreen()
 
 if (import.meta.env.DEV) {
-  const failures = runSimTests()
+  const failures = [...runSimTests(), ...runRacketTests()]
   document.body.dataset.sim = failures.length ? failures.join('|') : 'ok'
   const debugWindow = window as unknown as { match?: Match; debug?: typeof debug; actors?: Actors; camera?: MatchCamera }
   debugWindow.match = match
   debugWindow.debug = debug
   debugWindow.actors = actors
   debugWindow.camera = camera
+  // The tennis/padel match under way (null when none).
+  Object.defineProperty(window, 'racket', { get: () => racket })
   ;(window as unknown as { sound?: Sound; replay?: Replay }).sound = sound
   ;(window as unknown as { replay?: Replay }).replay = replay
   if (failures.length) {
@@ -273,8 +296,236 @@ function closeMenu(): void {
   swallow = true
 }
 
+/* ------------------------------------------------------------------ tennis and padel */
+
+/** The player model, once loaded (tennis and padel use the same figures). */
+let bodyTemplate: BodyTemplate | null = null
+const racketHud = new RacketHud(app, () => {
+  if (racket && menuMode === null) openPause()
+})
+let racketSound: RacketSound | null = null
+/** A tennis or padel match under way, with what it hid of the hockey match. */
+let racket: {
+  sport: Sport
+  game: RacketGame
+  view: RacketView
+  hidden: { o: Object3D; visible: boolean }[]
+  /** Online: this screen's role, and which player each member of the room steers. */
+  online: { role: 'host' | 'guest'; players: Map<string, number> } | null
+} | null = null
+/** Online tennis/padel. Maker: each guest's latest controls, by player (presses kept until used). */
+const racketRemotes = new Map<number, InputActions>()
+/** Maker: events since the last picture sent. Guest: the newest picture not yet shown. */
+const racketOut: RacketEvent[] = []
+let racketIncoming: RacketSnapshot | null = null
+let racketSendClock = 0
+/** Guest: presses since the last controls sent (a short tap must not get lost between sends). */
+let racketTapPass = false
+let racketTapShoot = false
+/** Set when tennis/padel switched the world from the hall to the outdoor ground. */
+let racketLeftHall = false
+let racketAcc = 0
+
+/** Start tennis or padel on one of the ground's real courts. */
+function startRacket(sport: Sport, online: { role: 'host' | 'guest'; players: Map<string, number>; level: DifficultyId; games: number } | null = null): void {
+  if (mp?.playing && !online) return
+  endRacket()
+  // The courts lie round the outdoor ground: leave the hall for it if needed.
+  if (MODE.indoor) {
+    setGameMode('outdoor')
+    rebuildWorld(OPPONENTS[opponentId])
+    racketLeftHall = true
+  }
+  const spots = world.courts[sport]
+  // Tennis: the left court of the row behind the second pitch; padel: the middle court.
+  const spot = sport === 'tennis' ? (spots[4] ?? spots[0]) : (spots[1] ?? spots[0])
+  if (!spot) return
+  const game = new RacketGame(sport, RACKET_LEVELS[online?.level ?? selected], online?.games ?? racketGames)
+  if (online) {
+    // People steer their own players; the computer plays the rest (partners, or the other side).
+    game.setHumans([...online.players.values()])
+    game.meIndex = online.players.get(net.id) ?? 0
+  }
+  const view = new RacketView(scene, game, spot, bodyTemplate, OPPONENTS[opponentId])
+  // The hockey players, umpires and ball stand still meanwhile: hide them.
+  const hidden = scene.children.filter((o) => o !== world.root && o !== view.root).map((o) => ({ o, visible: o.visible }))
+  for (const h of hidden) h.o.visible = false
+  racket = { sport, game, view, hidden, online: online ? { role: online.role, players: online.players } : null }
+  racketAcc = 0
+  racketRemotes.clear()
+  racketOut.length = 0
+  racketIncoming = null
+  app.classList.add('racket')
+  touch.setRacket(true)
+  racketHud.show(game, OPPONENTS[opponentId])
+  closeMenu()
+  fullscreen.again()
+  if (!online) reportEvent({ type: `${sport}_start`, difficulty: selected })
+}
+
+/**
+ * Online tennis or padel starts: each member gets a player. Gantoise's members take the near
+ * side's players in join order, the others the far side's. Tennis: one each side. Padel: two each
+ * side; whoever is alone on a side gets a computer partner.
+ */
+function beginRacketOnline(room: RoomView, role: 'host' | 'guest'): void {
+  const sport: Sport = room.game === 'padel' ? 'padel' : 'tennis'
+  const players = new Map<string, number>()
+  for (const team of [0, 1] as const) {
+    room.members.filter((m) => m.team === team).forEach((m, k) => {
+      if (sport === 'tennis' && k > 0) return
+      players.set(m.id, sport === 'tennis' ? team : team * 2 + Math.min(k, 1))
+    })
+  }
+  // Together against the computer: its level; otherwise the computer partners play at 'normal'.
+  const level: DifficultyId = room.mode === 'coop' ? room.difficulty : 'normal'
+  startRacket(sport, { role, players, level, games: 4 })
+  if (racket) {
+    const names = (team: 0 | 1) => (room.mode === 'coop' && team === 1 ? OPPONENTS[room.opponent].name : teamName(room.members, team))
+    racketHud.setNames(names(0), names(1))
+  }
+}
+
+/** Maker: a guest's controls arrived (for their player). */
+function racketInput(from: string, data: Record<string, unknown>): void {
+  const idx = racket?.online?.players.get(from)
+  if (idx === undefined) return
+  const before = racketRemotes.get(idx)
+  const a = emptyActions()
+  a.moveX = Number(data.mx) || 0
+  a.moveY = Number(data.my) || 0
+  a.passHeld = data.ph === 1
+  a.shootHeld = data.sh === 1
+  // A press stays until a step has used it.
+  a.pass = data.p === 1 || (before?.pass ?? false)
+  a.shoot = data.s === 1 || (before?.shoot ?? false)
+  a.menu = false
+  racketRemotes.set(idx, a)
+}
+
+/** Stop tennis/padel and bring the hockey match back (and the hall, if it was left for the courts). */
+function endRacket(): void {
+  if (!racket) return
+  racketSound?.stop()
+  racket.view.dispose()
+  for (const h of racket.hidden) h.o.visible = h.visible
+  racket = null
+  app.classList.remove('racket')
+  touch.setRacket(false)
+  racketHud.hide()
+  if (racketLeftHall && gameMode === 'indoor') {
+    setGameMode('indoor')
+    rebuildWorld(OPPONENTS[opponentId])
+  }
+  racketLeftHall = false
+}
+
+/** From the tennis/padel pause menu (or the end of a match) back to the start menu. */
+function quitRacket(): void {
+  const sport = racket?.sport
+  endRacket()
+  menuMode = 'start'
+  hud.showMenu('start', selected)
+  if (sport) hud.setTab(sport)
+}
+
+function racketFrame(dt: number, actions: InputActions): void {
+  if (!racket) return
+  const r = racket
+  const g = r.game
+  touch.setVisible(menuMode === null)
+  if (r.online?.role === 'guest') return racketGuestFrame(dt, actions)
+  const online = r.online?.role === 'host'
+  if (menuMode !== null && !online) menuInput(actions)
+  else if (g.phase === 'done') {
+    if (menuMode !== null) menuInput(actions)
+    // Match over: again, or back to the menu.
+    else if (actions.menu) return online ? openPause() : quitRacket()
+    // Again (online: the maker starts the next match for everyone).
+    else if (actions.pass) return online && mp ? beginRacketOnline(mp.room, 'host') : startRacket(r.sport)
+  } else {
+    if (menuMode !== null) menuInput(actions)
+    else if (actions.menu) openPause()
+    // Online the match goes on while the menu is open: the others keep playing.
+    let input = menuMode !== null ? emptyActions() : swallowButtons(actions)
+    racketAcc += dt
+    let guard = 0
+    while (racketAcc >= STEP && guard < 5) {
+      g.step(STEP, input, online ? racketRemotes : undefined)
+      input = muteEdges(input)
+      if (online) {
+        for (const e of g.events) racketOut.push(e)
+        // The guests' presses have been used.
+        for (const a of racketRemotes.values()) a.pass = a.shoot = false
+      }
+      racketAcc -= STEP
+      guard++
+      const dev = controls.lastDevice
+      racketSound ??= new RacketSound(sound)
+      racketSound.onEvents(g.events, g)
+      const local = g.me.team
+      for (const e of g.events) {
+        if (e.kind === 'hit' && e.team === local) haptics.buzz(dev, [[60, 0.35]])
+        else if (e.kind === 'match' && e.team === local) haptics.buzz(dev, [[150, 1], [150, 1], [220, 1]])
+        else if (e.kind === 'point' && e.team !== local) haptics.buzz(dev, [[140, 0.8]])
+      }
+    }
+  }
+  if (online) {
+    // About 20 pictures a second to the others.
+    racketSendClock += dt
+    if (racketSendClock >= 0.05 && mp) {
+      racketSendClock = 0
+      const snap = g.makeSnapshot(racketOut.splice(0))
+      for (const id of mp.seats.slice(1)) if (!mp.left.has(id)) sendTo(id, { rs: snap })
+    }
+  }
+  racketDraw(dt)
+}
+
+/** Online guest: send the controls, show the maker's pictures, and let the ball fly on in between. */
+function racketGuestFrame(dt: number, actions: InputActions): void {
+  const r = racket
+  if (!r || !mp) return
+  const g = r.game
+  if (menuMode !== null) menuInput(actions)
+  else if (actions.menu) openPause()
+  const a = menuMode !== null ? emptyActions() : swallowButtons(actions)
+  racketTapPass ||= a.pass
+  racketTapShoot ||= a.shoot
+  racketSendClock += dt
+  if (racketSendClock >= 1 / 30) {
+    racketSendClock = 0
+    sendTo(mp.seats[0], { ri: { mx: a.moveX, my: a.moveY, p: racketTapPass ? 1 : 0, s: racketTapShoot ? 1 : 0, ph: a.passHeld ? 1 : 0, sh: a.shootHeld ? 1 : 0 } })
+    racketTapPass = racketTapShoot = false
+  }
+  if (racketIncoming) {
+    g.applySnapshot(racketIncoming)
+    racketIncoming = null
+  } else g.coast(dt)
+  racketDraw(dt)
+}
+
+/** Sounds, vibration, players, camera and scoreboard for the tennis/padel match on screen. */
+function racketDraw(dt: number): void {
+  const r = racket
+  if (!r) return
+  const g = r.game
+  // (Alone and as maker the sounds follow each step; a guest hears the events of the pictures.)
+  if (r.online?.role === 'guest') {
+    racketSound ??= new RacketSound(sound)
+    racketSound.onEvents(g.events, g)
+  }
+  haptics.watch(controls.lastDevice)
+  r.view.update(dt)
+  r.view.updateCamera(camera.camera, dt)
+  world.update(dt, match, camera.camera)
+  racketHud.update(g, controls.lastDevice, r.online?.role !== 'guest')
+}
+
 function startMatch(): void {
   if (mp?.playing) return
+  endRacket()
   match.difficulty = DIFFICULTIES[selected]
   match.startMatch()
   replay.reset()
@@ -287,6 +538,7 @@ function startMatch(): void {
 const bestLapKey = (): string => (gameMode === 'indoor' ? 'fieldhockey.bestLap.indoor' : 'fieldhockey.bestLap')
 
 function startTraining(): void {
+  endRacket()
   match.difficulty = DIFFICULTIES[selected]
   match.startTraining()
   replay.reset()
@@ -306,7 +558,10 @@ function resume(): void {
 
 function openPause(): void {
   menuMode = 'pause'
-  hud.showMenu('pause', selected)
+  // Tennis or padel: its own pause sheet (carry on, start again, back to the menu), also when
+  // the game pauses by itself because the window lost focus.
+  if (racket) hud.showRacketPause(racket.sport, selected, racket.online !== null)
+  else hud.showMenu('pause', selected)
 }
 
 window.addEventListener('keydown', (event) => {
@@ -340,7 +595,10 @@ window.addEventListener('keydown', (event) => {
     controls.swallow(event.code)
     if (menuMode === 'pause') resume()
     else if (!hud.loading) startFromMenu()
-  } else if (event.code === 'KeyR' && menuMode === 'pause') startMatch()
+  } else if (event.code === 'KeyR' && menuMode === 'pause') {
+    if (racket) startRacket(racket.sport)
+    else startMatch()
+  }
   // Escape is handled in the frame loop through the 'menu' action.
 })
 
@@ -369,6 +627,7 @@ function menuInput(actions: InputActions): void {
 function startFromMenu(): void {
   if (hud.tab === 'training') startTraining()
   else if (hud.tab === 'online') openLobby()
+  else if (hud.tab === 'tennis' || hud.tab === 'padel') startRacket(hud.tab)
   else startMatch()
 }
 
@@ -566,9 +825,10 @@ function connect(name: string): void {
 }
 
 function openLobby(): void {
+  endRacket()
   hud.hideMenu()
   // What a new room plays is chosen in the lobby; it starts from the menu's choices.
-  lobby.preset({ game: gameMode, difficulty: selected, opponent: opponentId, category: categoryId })
+  lobby.preset({ game: gameMode, difficulty: selected, opponent: opponentId, category: categoryId }, hud.sport)
   lobby.show()
   const name = localStorage.getItem('fieldhockey.name')
   if (!net.connected && name) connect(name)
@@ -677,6 +937,16 @@ net.on('peer_left', (m) => {
   const id = String(m.id ?? '')
   mp.left.add(id)
   setAway(id, false)
+  // Tennis or padel: the computer takes over that player, as long as someone is left to play with.
+  if (racket?.online && mp.seats.slice(1).some((s) => !mp?.left.has(s))) {
+    const idx = racket.online.players.get(id)
+    if (idx !== undefined && mp.role === 'host') {
+      racket.game.players[idx].human = false
+      racketRemotes.delete(idx)
+    }
+    hud.chat('', `${m.name} is weg — de computer neemt die speler over.`)
+    return
+  }
   const guestsLeft = mp.seats.slice(1).filter((s) => !mp?.left.has(s)).length
   if (mp.room.mode !== 'versus' && guestsLeft > 0 && mp.seats.includes(id)) {
     const k = mp.seats.indexOf(id) - 1
@@ -767,6 +1037,10 @@ function onPeerData(from: string, raw: unknown): void {
   if (Array.isArray(data.pz) && mp.playing && mp.role === 'guest' && from === mp.seats[0]) showWaiting(data.pz.map(String))
   if (data.s && mp.playing && mp.role === 'guest' && from === mp.seats[0]) receiveSnapshot(data.s, Number(data.n) || 0, data.e, Number(data.t) || 0)
   if (data.i && mp.playing && mp.role === 'host') receiveInput(from, data.i, data.b, Number(data.n) || 0, data.c, data.tc)
+  // Tennis and padel: the maker's picture of the game, and a guest's controls.
+  const d = data as unknown as { rs?: RacketSnapshot; ri?: Record<string, unknown> }
+  if (d.rs && mp.playing && racket?.online?.role === 'guest' && from === mp.seats[0]) racketIncoming = d.rs
+  if (d.ri && mp.playing && racket?.online?.role === 'host') racketInput(from, d.ri)
 }
 
 /*
@@ -850,6 +1124,18 @@ function useSettings(game: GameMode, difficulty: DifficultyId | null, opponent: 
 
 function beginMultiplayer(room: RoomView, role: 'host' | 'guest', seat: number): void {
   mp = { role, room, playing: true, seat, seats: room.members.map((m) => m.id), left: new Set() }
+  if (room.game === 'tennis' || room.game === 'padel') {
+    // Tennis or padel together: its own match; the lobby and chat work as for hockey.
+    peerPings.clear()
+    lobby.hide()
+    hud.setMultiplayer(true)
+    hud.setMic(voice?.micOn ?? false)
+    beginRacketOnline(room, role)
+    const peers = room.members.filter((m) => m.id !== net.id).map((m) => m.name)
+    hud.chat('', `${room.game === 'tennis' ? 'Tennis' : 'Padel'} met ${peers.length ? peers.join(', ') : 'je medespeler'} — Enter om te chatten`)
+    if (role === 'host') reportEvent({ type: 'mp_start', multiplayer: room.mode })
+    return
+  }
   const people = room.mode !== 'coop'
   // Against each other (1 against 1 or 2 against 2): no computer opponent and no difficulty.
   // Each team is named after its players, and the computer team-mates play at 'normal'.
@@ -896,6 +1182,7 @@ function beginMultiplayer(room: RoomView, role: 'host' | 'guest', seat: number):
 /** Back to playing alone, with the player's own settings. */
 function endMultiplayer(): void {
   if (mp) mp.playing = false
+  endRacket()
   match.others = []
   remotes.clear()
   hud.setMultiplayer(false)
@@ -1184,6 +1471,16 @@ function frame(now: number): void {
   const dt = Math.min(0.05, (now - last) / 1000) * debug.timeScale
   last = now
   let actions = controls.sample()
+  if (racket) {
+    // Tennis or padel: its own little loop; the hockey match waits.
+    racketFrame(dt, actions)
+    const t1 = performance.now()
+    post.render()
+    perfReport(now, frameMs, t1 - t0, performance.now() - t1, 0)
+    if (menuMode === null) quality.sample(now, frameMs)
+    requestAnimationFrame(frame)
+    return
+  }
   aimWithMouse(actions)
   touch.setVisible(menuMode === null && !replay.playing)
   const online = mp?.playing ? mp.role : null

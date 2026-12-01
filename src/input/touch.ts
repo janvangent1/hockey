@@ -100,6 +100,20 @@ export class TouchControls {
     window.addEventListener('touchstart', () => this.show(), { once: true, passive: true })
   }
 
+  /**
+   * Tennis and padel need only two buttons: the green one swings ("SLAAN"), the blue one lobs.
+   * Tackle, switch, sprint and camera are hockey only.
+   */
+  setRacket(on: boolean): void {
+    for (const btn of Array.from(this.root.querySelectorAll('.t-btn')) as HTMLElement[]) {
+      const key = btn.dataset.key
+      const b = BUTTONS.find((x) => x.key === key)
+      if (key === 'pass') btn.textContent = on ? 'SLAAN' : (b?.label ?? '')
+      else if (key === 'shoot') btn.textContent = on ? 'LOB' : (b?.label ?? '')
+      else btn.style.display = on ? 'none' : ''
+    }
+  }
+
   show(): void {
     if (this.active) return
     this.active = true

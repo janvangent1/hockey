@@ -74,7 +74,9 @@ const PAD = [
 export type MenuMode = 'start' | 'pause'
 
 /** The sheets of the menu. */
-export type MenuTab = 'match' | 'training' | 'online'
+export type MenuTab = 'match' | 'training' | 'online' | 'tennis' | 'padel'
+/** The sport chosen at the top of the menu. */
+export type MenuSport = 'hockey' | 'tennis' | 'padel'
 
 export interface MenuHandlers {
   onSelect(id: DifficultyId): void
@@ -89,6 +91,13 @@ export interface MenuHandlers {
   onLeaveMultiplayer(): void
   onMic(): void
   onChat(text: string): void
+  /** Tennis or padel: start a match (also "again" from the pause menu). */
+  onRacket(sport: 'tennis' | 'padel'): void
+  /** Tennis or padel: how many games win the match. */
+  onRacketLength(games: number): void
+  /** Tennis or padel paused: carry on, or go back to the start menu. */
+  onRacketResume(): void
+  onRacketQuit(): void
 }
 
 export class Hud {
@@ -118,7 +127,7 @@ export class Hud {
   private readonly catSelect: HTMLSelectElement
   private readonly card: HTMLElement
   /** What the menu's choices are now, for the summary under the two crests. */
-  private readonly chosen = { level: '', mode: 'outdoor' as GameMode, cat: 'u10' as CategoryId }
+  private readonly chosen = { level: '', mode: 'outdoor' as GameMode, cat: 'u10' as CategoryId, games: 4 }
   private readonly awayName: HTMLElement
   private readonly homeName: HTMLElement
   private readonly scorer: HTMLElement
@@ -182,13 +191,18 @@ export class Hud {
       <div id="menu">
         <div class="card menuA" data-tab="match">
           <header class="mhead">
-            <h1>GANTOISE HOCKEY</h1>
-            <div class="mtabs">
-              <button data-tabbtn="match">Wedstrijd<small>tegen de computer</small></button>
-              <button data-tabbtn="training">Training<small>poortjes op tijd</small></button>
-              <button data-tabbtn="online">Online<small>2 tot en met 4 spelers</small></button>
+            <h1>GANTOISE</h1>
+            <div class="msports">
+              <button data-sport="hockey">Hockey</button>
+              <button data-sport="tennis">Tennis</button>
+              <button data-sport="padel">Padel</button>
             </div>
             <button class="mq" data-helpbtn title="Besturing &amp; regels">?</button>
+            <div class="mtabs">
+              <button data-tabbtn="match">Wedstrijd<small data-matchsmall>tegen de computer</small></button>
+              <button data-tabbtn="training">Training<small>poortjes op tijd</small></button>
+              <button data-tabbtn="online">Online<small data-onlinesmall>2 tot en met 4 spelers</small></button>
+            </div>
           </header>
           <div class="mbody">
             <div class="mhero">
@@ -206,6 +220,19 @@ export class Hud {
                   <button class="secondary" data-mpleave>Multiplayer verlaten</button>
                 </div>
               </div>
+              <div class="mtab mtab-racket">
+                <div class="versus">
+                  <div><div class="crest home">GAN</div><div class="team">Gantoise</div></div>
+                  <i>tegen</i>
+                  <div><div class="crest away" data-rcrestaway></div><div class="team" data-rteamaway></div></div>
+                </div>
+                <div class="mchips" data-rchips></div>
+                <div class="actions">
+                  <button class="primary" data-rresume>Verder spelen</button>
+                  <button class="primary" data-racketstart>Start wedstrijd</button>
+                  <button class="secondary" data-rquit>Naar het menu</button>
+                </div>
+              </div>
               <div class="mtab mtab-training">
                 <h2>Training</h2>
                 <p>Dribbel door de <b>5 poortjes</b> en scoor zo snel mogelijk. Een gemist poortje kost <b>2 seconden</b>. Je beste tijd wordt apart onthouden voor veld en zaal.</p>
@@ -213,10 +240,17 @@ export class Hud {
               </div>
             </div>
             <div class="mset">
-              <label class="mrow"><span class="pick">Leeftijd</span>
+              <div class="mrow racketonly"><span class="pick">Lengte</span>
+                <div class="mopts">
+                  <button class="mopt" data-rlen="2" title="Eerste tot 2 games">Kort</button>
+                  <button class="mopt" data-rlen="4" title="Eerste tot 4 games">Normaal</button>
+                  <button class="mopt" data-rlen="6" title="Eerste tot 6 games">Lang</button>
+                </div>
+              </div>
+              <label class="mrow hockeyonly"><span class="pick">Leeftijd</span>
                 <select data-catsel>${CATEGORY_ORDER.map((id) => `<option value="${id}">${categoryOption(id)}</option>`).join('')}</select>
               </label>
-              <div class="mrow"><span class="pick">Spelvorm</span>
+              <div class="mrow hockeyonly"><span class="pick">Spelvorm</span>
                 <div class="mopts">
                   <button class="mopt" data-mode="outdoor" title="Buiten in het Gantoise-stadion">Veld</button>
                   <button class="mopt" data-mode="indoor" title="In de blaashal — boarding, snelle bal">Zaal</button>
@@ -238,6 +272,7 @@ export class Hud {
           <p class="help">Andere speler: <b><span data-key="KeyQ">A</span></b> / <b>Tab</b> / <b>LB</b> — nog eens drukken voor de volgende ploegmaat.</p>
           <p class="help">Wissels gebeuren vanzelf bij een onderbreking (na een goal, bal uit, …).</p>
           <p class="help" data-rulehelp></p>
+          <p class="help"><b>Tennis en padel</b>: loop zelf naar de bal. Druk <b>vroeg</b> op slaan (Spatie / A / SLAAN) en <b>hou in</b> voor meer kracht; je loopt intussen trager en richt met dezelfde richting (vooruit = dieper). De slag gaat vanzelf als de bal bij je is. Lob: J / B / LOB. Opslag: één keer drukken gooit de bal op, nog eens drukken als hij bovenaan is. Tennis speel je op het gravel achter het tweede hockeyveld, padel met een computerpartner naast het clubhuis: de bal mag na de stuit tegen het glas.</p>
           <a class="adminlink" href="/admin" target="_blank" rel="noopener">Beheer (statistieken)</a>
           </div>
         </div>
@@ -300,10 +335,15 @@ export class Hud {
     this.catSelect.addEventListener('keydown', (e) => e.stopPropagation())
     this.card = q('.menuA')
     for (const el of Array.from(parent.querySelectorAll('[data-tabbtn]')) as HTMLElement[]) el.addEventListener('click', () => {
-      // Online has no sheet of its own: the button goes straight to the lobby.
+      // Online has no sheet of its own: the button goes straight to the lobby (of the chosen sport).
       if (el.dataset.tabbtn === 'online') handlers.onMultiplayer()
+      // "Wedstrijd" is the chosen sport's match sheet.
+      else if (el.dataset.tabbtn === 'match' && this.sport !== 'hockey') this.setTab(this.sport)
       else this.setTab(el.dataset.tabbtn as MenuTab)
     })
+    for (const el of Array.from(parent.querySelectorAll('[data-sport]')) as HTMLElement[]) {
+      el.addEventListener('click', () => this.setSport(el.dataset.sport as MenuSport))
+    }
     q('[data-helpbtn]').addEventListener('click', () => this.card.classList.toggle('help'))
     for (const el of Array.from(parent.querySelectorAll('[data-helpclose]')) as HTMLElement[]) el.addEventListener('click', () => this.card.classList.remove('help'))
     this.setTab('match')
@@ -317,6 +357,12 @@ export class Hud {
     pause.addEventListener('click', () => handlers.onPause())
     this.startBtn.addEventListener('click', () => handlers.onStart())
     q('[data-training]').addEventListener('click', () => handlers.onTraining())
+    q('[data-racketstart]').addEventListener('click', () => handlers.onRacket(this.tab === 'padel' ? 'padel' : 'tennis'))
+    q('[data-rresume]').addEventListener('click', () => handlers.onRacketResume())
+    q('[data-rquit]').addEventListener('click', () => handlers.onRacketQuit())
+    for (const el of Array.from(parent.querySelectorAll('[data-rlen]')) as HTMLElement[]) {
+      el.addEventListener('click', () => handlers.onRacketLength(Number(el.dataset.rlen)))
+    }
     this.resume.addEventListener('click', () => handlers.onResume())
     q('[data-mpleave]').addEventListener('click', () => handlers.onLeaveMultiplayer())
     const mic = q('[data-gmic]')
@@ -408,7 +454,7 @@ export class Hud {
     const box = this.root.querySelector('[data-loading]') as HTMLElement
     const fill = this.root.querySelector('.lfill2') as HTMLElement
     const label = this.root.querySelector('[data-loadtext]') as HTMLElement
-    const buttons = Array.from(this.root.querySelectorAll('[data-start], [data-training]')) as HTMLButtonElement[]
+    const buttons = Array.from(this.root.querySelectorAll('[data-start], [data-training], [data-racketstart]')) as HTMLButtonElement[]
     if (fraction === null) {
       box.style.display = 'none'
       for (const b of buttons) b.disabled = false
@@ -482,9 +528,35 @@ export class Hud {
     return (this.card.dataset.tab as MenuTab) ?? 'match'
   }
 
+  /** The sport chosen at the top: hockey, tennis or padel. */
+  get sport(): MenuSport {
+    return (this.card.dataset.sport as MenuSport) ?? 'hockey'
+  }
+
+  /** Pick a sport: its match sheet opens; training only exists for hockey. */
+  setSport(sport: MenuSport): void {
+    this.card.dataset.sport = sport
+    for (const el of Array.from(this.card.querySelectorAll('[data-sport]')) as HTMLElement[]) el.classList.toggle('on', el.dataset.sport === sport)
+    const q = (s: string) => this.root.querySelector(s) as HTMLElement
+    q('[data-matchsmall]').textContent = sport === 'hockey' ? 'tegen de computer' : sport === 'tennis' ? 'één tegen één' : 'dubbel, met glas'
+    q('[data-onlinesmall]').textContent = sport === 'hockey' ? '2 tot en met 4 spelers' : sport === 'tennis' ? 'met z\'n tweeën' : '2 tot en met 4 spelers'
+    this.setTab(sport === 'hockey' ? 'match' : sport)
+  }
+
   setTab(tab: MenuTab): void {
     this.card.dataset.tab = tab
-    for (const el of Array.from(this.card.querySelectorAll('[data-tabbtn]')) as HTMLElement[]) el.classList.toggle('on', el.dataset.tabbtn === tab)
+    const sport: MenuSport = tab === 'tennis' || tab === 'padel' ? tab : tab === 'online' ? this.sport : 'hockey'
+    if (this.card.dataset.sport !== sport) {
+      this.card.dataset.sport = sport
+      for (const el of Array.from(this.card.querySelectorAll('[data-sport]')) as HTMLElement[]) el.classList.toggle('on', el.dataset.sport === sport)
+    }
+    // The second row: "Wedstrijd" stands for the sport's match sheet.
+    const shown = tab === 'tennis' || tab === 'padel' ? 'match' : tab
+    for (const el of Array.from(this.card.querySelectorAll('[data-tabbtn]')) as HTMLElement[]) el.classList.toggle('on', el.dataset.tabbtn === shown)
+    if (tab === 'tennis' || tab === 'padel') {
+      if (!this.card.classList.contains('paused')) this.setRacketPaused(false)
+    }
+    this.summarise()
   }
 
   /** The line under the crests ("U10 · 8 tegen 8 op het veld · Normaal"). */
@@ -495,6 +567,11 @@ export class Hud {
     const cat = CATEGORIES[this.chosen.cat]?.label ?? ''
     const chips = [cat, venue, this.chosen.level].filter(Boolean)
     ;(this.root.querySelector('[data-chips]') as HTMLElement).innerHTML = chips.map((c) => `<span>${c}</span>`).join('')
+    // Tennis and padel: the same line under the crests.
+    const sport = this.card?.dataset.sport
+    const racket = sport === 'padel' ? ['Padel', '2 tegen 2'] : ['Tennis', '1 tegen 1', 'op gravel']
+    const rchips = [...racket, this.chosen.level, `tot ${this.chosen.games} games`].filter(Boolean)
+    ;(this.root.querySelector('[data-rchips]') as HTMLElement).innerHTML = rchips.map((c) => `<span>${c}</span>`).join('')
   }
 
   /** Highlight the age category, and put its rules in the menu's help text. */
@@ -529,6 +606,8 @@ export class Hud {
     this.awayName.textContent = o.short
     ;(this.root.querySelector('[data-crestaway]') as HTMLElement).textContent = o.short
     ;(this.root.querySelector('[data-teamaway]') as HTMLElement).textContent = o.name
+    ;(this.root.querySelector('[data-rcrestaway]') as HTMLElement).textContent = o.short
+    ;(this.root.querySelector('[data-rteamaway]') as HTMLElement).textContent = o.name
     // Team colour used by the scoreboard bar and the away goal banner.
     document.documentElement.style.setProperty('--harbour', css(o.shirt))
     document.documentElement.style.setProperty('--harbour-text', o.number)
@@ -547,6 +626,36 @@ export class Hud {
     this.startBtn.className = mode === 'pause' ? 'secondary' : 'primary'
     this.startBtn.style.display = this.multiplayer ? 'none' : ''
     this.select(selected)
+  }
+
+  /** Tennis or padel paused: the sport's sheet, with carry on / start again / back to the menu. */
+  showRacketPause(sport: 'tennis' | 'padel', selected: DifficultyId, online = false): void {
+    this.showMenu('start', selected)
+    this.card.classList.add('paused')
+    this.setTab(sport)
+    this.setRacketPaused(true)
+    // Online: carry on or leave; a new match is started by the room's maker at the end.
+    const q = (s: string) => this.root.querySelector(s) as HTMLElement
+    q('[data-racketstart]').style.display = online ? 'none' : ''
+    q('[data-rquit]').textContent = online ? 'Multiplayer verlaten' : 'Naar het menu'
+  }
+
+  /** Show the pause buttons on the tennis/padel sheet (or the plain start button). */
+  setRacketPaused(paused: boolean): void {
+    const q = (s: string) => this.root.querySelector(s) as HTMLElement
+    q('[data-rresume]').style.display = paused ? '' : 'none'
+    q('[data-rquit]').style.display = paused ? '' : 'none'
+    if (!paused) q('[data-racketstart]').style.display = ''
+    const start = q('[data-racketstart]')
+    start.textContent = paused ? 'Opnieuw beginnen' : 'Start wedstrijd'
+    start.className = paused ? 'secondary' : 'primary'
+  }
+
+  /** The chosen length of a tennis/padel match. */
+  selectRacketLength(games: number): void {
+    this.chosen.games = games
+    this.summarise()
+    for (const el of Array.from(this.root.querySelectorAll('[data-rlen]')) as HTMLElement[]) el.classList.toggle('on', Number(el.dataset.rlen) === games)
   }
 
   hideMenu(): void {

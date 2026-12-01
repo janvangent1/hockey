@@ -314,7 +314,25 @@ function skyDome(v: Venue): THREE.Mesh {
   return new THREE.Mesh(geo, mat)
 }
 
+/**
+ * Where a tennis or padel court lies in the world: its centre and how it is turned. In the
+ * court's own frame (see racket/sim.ts) z runs along the court and the near side is z < 0;
+ * `rotY` turns that frame into the world.
+ */
+export interface CourtSpot {
+  x: number
+  z: number
+  rotY: number
+}
+
+/** The courts of the ground just built (empty in the indoor hall). */
+const COURT_SPOTS: { tennis: CourtSpot[]; padel: CourtSpot[] } = { tennis: [], padel: [] }
+
 export interface World {
+  /** Everything the world put in the scene. */
+  readonly root: THREE.Object3D
+  /** The tennis and padel courts round the ground (none in the hall). */
+  readonly courts: { tennis: CourtSpot[]; padel: CourtSpot[] }
   update(dt: number, match: Match, camera: THREE.Camera): void
   dispose(): void
   /**
@@ -354,6 +372,8 @@ export function buildWorld(scene: THREE.Scene, opponent: OpponentTeam): World {
   OPP_FG = opponent.number
   const root = new THREE.Group()
   scene.add(root)
+  COURT_SPOTS.tennis = []
+  COURT_SPOTS.padel = []
   scene.background = new THREE.Color(v.skyHorizon)
   scene.fog = new THREE.Fog(v.fog, 150, 360)
   root.add(skyDome(v))
@@ -438,6 +458,8 @@ export function buildWorld(scene: THREE.Scene, opponent: OpponentTeam): World {
 
   let simple = false
   return {
+    root,
+    courts: { tennis: [...COURT_SPOTS.tennis], padel: [...COURT_SPOTS.padel] },
     setDetail(level) {
       for (const p of parts) p.setDetail?.(level)
       // Sharper shadows at ultra; the shadow map is made again at the new size.
@@ -1349,16 +1371,23 @@ function addSurroundings(
   clayLine.polygonOffsetUnits = -4
   const fenceGlass = new THREE.MeshStandardMaterial({ color: 0x24412f, transparent: true, opacity: 0.35 })
   const fence = std(0x24412f, 0.8)
-  const netMat = std(0xf2f2ee, 0.7)
+  const courtNet = new THREE.MeshStandardMaterial({ color: 0x15181c, roughness: 0.9, transparent: true, opacity: 0.45 })
+  const courtTape = std(0xf4f4f0, 0.6)
+  const netPost = std(0x2b2f35, 0.5, 0.4)
   /** A clay court (36 x 18 m with its run-off) centred on (cx, cz), length along x. */
   const court = (cx: number, cz: number) => {
+    // Length along x: the court frame's z (along the court) points to world +x.
+    COURT_SPOTS.tennis.push({ x: cx, z: cz, rotY: Math.PI / 2 })
     flat(cx - 18, cx + 18, cz - 9, cz + 9, clay)
     const line = (x0: number, x1: number, z0: number, z1: number) => flat(x0, x1, z0, z1, clayLine, 0.01)
     for (const lz of [-5.49, -4.11, 4.11, 5.49]) line(cx - 11.89, cx + 11.89, cz + lz - 0.05, cz + lz + 0.05)
     for (const lx of [-11.89, 11.89]) line(cx + lx - 0.05, cx + lx + 0.05, cz - 5.49, cz + 5.49)
     for (const lx of [-6.4, 6.4]) line(cx + lx - 0.05, cx + lx + 0.05, cz - 4.11, cz + 4.11)
     line(cx - 6.4, cx + 6.4, cz - 0.05, cz + 0.05)
-    box(0.05, 1, 11, cx, 0.5, cz, netMat)
+    // Net: see-through mesh with a white band on top, and the posts outside the doubles lines.
+    box(0.03, 0.85, 12.8, cx, 0.5, cz, courtNet)
+    box(0.05, 0.07, 12.8, cx, 0.95, cz, courtTape)
+    for (const pz of [-6.4, 6.4]) box(0.08, 1.07, 0.08, cx, 0.53, cz + pz, netPost)
   }
   /** A fenced block of courts: x0..x1, z0..z1. */
   const block = (x0: number, x1: number, z0: number, z1: number) => {
@@ -1635,9 +1664,10 @@ function buildGantoise(root: THREE.Group, fans: Fan[]): Updatable[] {
   // --- Three padel courts beside the clubhouse, side by side along the side-line. Each runs
   // 20 m away from the pitch: blue floor, net across the middle, glass ends and black frames.
   const padelFloor = std(0x2456a8, 0.9)
+  const courtNet = new THREE.MeshStandardMaterial({ color: 0x15181c, roughness: 0.9, transparent: true, opacity: 0.45 })
+  const courtTape = std(0xf4f4f0, 0.6)
   const padelGlass = new THREE.MeshStandardMaterial({ color: 0xd6ecf5, transparent: true, opacity: 0.22, roughness: 0.05 })
   const padelLine = std(0xffffff, 0.6)
-  const padelNet = std(0x111111, 0.7)
   const padelFront = -(PITCH.halfW + 8)
   // Centre of the first court: the three run from just right of the terraces to the corner.
   const PADEL_X = MAIN_X + TC + len / 2 + 6
@@ -1647,14 +1677,19 @@ function buildGantoise(root: THREE.Group, fans: Fan[]): Updatable[] {
     box(20, 0.05, 10, 0, 0.03, 0, padelFloor, g)
     for (const sx of [-6.95, 6.95]) box(0.05, 0.02, 9.6, sx, 0.07, 0, padelLine, g)
     box(13.9, 0.02, 0.05, 0, 0.07, 0, padelLine, g)
-    box(0.05, 0.9, 10, 0, 0.45, 0, padelNet, g)
+    // Net: see-through mesh with a white band on top, between two posts.
+    box(0.03, 0.82, 10, 0, 0.47, 0, courtNet, g)
+    box(0.05, 0.07, 10, 0, 0.88, 0, courtTape, g)
+    for (const ez of [-5, 5]) box(0.07, 0.92, 0.07, 0, 0.46, ez, black, g)
     for (const ex of [-10, 10]) box(0.06, 3, 10, ex, 1.5, 0, padelGlass, g)
     // Side walls: glass for the first 4 m from each end, open (mesh) in between.
     for (const ez of [-5, 5]) for (const sx of [-8, 8]) box(4, 3, 0.06, sx, 1.5, ez, padelGlass, g)
-    for (let p = -10; p <= 10; p += 2) for (const ez of [-5, 5]) box(0.08, 4, 0.08, p, 2, ez, black, g)
+    for (let p = -10; p <= 10; p += 4) for (const ez of [-5, 5]) box(0.07, 4, 0.07, p, 2, ez, black, g)
     for (const ez of [-5, 5]) box(20, 0.08, 0.08, 0, 4, ez, black, g)
     g.rotation.y = Math.PI / 2
     g.position.set(PADEL_X + i * 10.2, 0, padelFront - 10)
+    // Length along z; the near side (court frame z < 0) faces the pitch, at world +z.
+    COURT_SPOTS.padel.push({ x: PADEL_X + i * 10.2, z: padelFront - 10, rotY: Math.PI })
     root.add(g)
   }
 

@@ -23,7 +23,8 @@ export interface RoomMember {
 export interface RoomView {
   id: string
   mode: RoomMode
-  game: 'outdoor' | 'indoor'
+  /** Hockey on the field or in the hall, or tennis or padel. */
+  game: 'outdoor' | 'indoor' | 'tennis' | 'padel'
   difficulty: 'easy' | 'normal' | 'hard'
   opponent: 'leeuwen' | 'draken' | 'panters' | 'zeemeeuwen'
   /** Age category (its rules and squad), chosen by the maker of the room. */
