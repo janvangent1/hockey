@@ -1,4 +1,5 @@
-import { MODE, PITCH } from './pitch'
+import { PITCH } from './pitch'
+import { category, keeperReach } from './category'
 import type { Player, Role, TeamId } from './types'
 import { clamp, hypot } from './math'
 import { OPPONENTS } from './teams'
@@ -41,11 +42,13 @@ const SHAPE: Slot[] = [
 export const TEAM_SIZE = SHAPE.length
 
 /**
- * The user's team (team 0) is always Gantoise: a squad of 10.
- * Each match the line-up is shuffled: a random keeper, and two random players start on the bench.
- * Shirt numbers follow this order (1..10).
+ * The user's team (team 0) is always Gantoise: a squad of 10, named per age category (see
+ * category.ts). Each match the line-up is shuffled: a random keeper, and two random players start
+ * on the bench. Shirt numbers follow the squad's order (1..10).
  */
-export const GANTOISE_SQUAD = ['Jeroom', 'Cas', 'Victor', 'Walt', 'Gustave', 'Kasper', 'Raphaël', 'Leo', 'Aster', 'Alexandre']
+export function gantoiseSquad(): string[] {
+  return category().squad
+}
 
 /** Who wears a shirt: the parts of a Player that change when a substitute comes on. */
 export interface Identity {
@@ -55,7 +58,7 @@ export interface Identity {
 }
 
 export function squadIdentity(i: number): Identity {
-  return { name: GANTOISE_SQUAD[i], number: i + 1, skin: (i * 3 + 1) % 5 }
+  return { name: gantoiseSquad()[i], number: i + 1, skin: (i * 3 + 1) % 5 }
 }
 
 export const HOME_NAME = 'Gantoise'
@@ -88,7 +91,7 @@ function makePlayer(index: number, team: TeamId, slot: Slot, name: string): Play
 export function createRoster(): Player[] {
   const players: Player[] = []
   SHAPE.forEach((slot, i) => {
-    const p = makePlayer(i, 0, slot, GANTOISE_SQUAD[i])
+    const p = makePlayer(i, 0, slot, gantoiseSquad()[i])
     Object.assign(p, squadIdentity(i))
     players.push(p)
   })
@@ -141,8 +144,8 @@ export function clampOutfield(p: Player): void {
 export function clampGoalkeeper(p: Player, team0AttacksPositive: boolean): void {
   const defendsPositive = !attacksPositive(p.team, team0AttacksPositive)
   const goalX = defendsPositive ? PITCH.halfL : -PITCH.halfL
-  // U10 outdoor: the keeper may not leave the circle plus the 5 m dotted line around it.
-  const reach = MODE.indoor ? PITCH.area23 : PITCH.circleR + PITCH.five
+  // The keeper may not leave the circle plus the margin the rules allow (U10 field: the 5 m dotted line).
+  const reach = keeperReach()
   const inner = goalX + (defendsPositive ? -1 : 1) * reach
   const minX = Math.min(goalX - 0.3, inner)
   const maxX = Math.max(goalX - 0.3, inner)

@@ -1,24 +1,46 @@
 /**
- * Which graphics chip the browser draws with, and whether a better one sits unused.
+ * Which graphics card draws the game, and what to do when it is the weak one.
  *
- * A web page cannot choose the graphics card: Windows decides per program, and the browser
- * picks its chip when it starts. The game already asks for the fast one (`powerPreference`), which
- * works on Macs but mostly not on Windows laptops with two chips. So the game looks at what it
- * got, and when that is the chip built into the processor while a separate NVIDIA or AMD card is
- * present (or nothing draws in hardware at all), the menu tells the player how to switch.
+ * A web page cannot pick the graphics card: it can only ask the browser for the strong one (the
+ * game does, see main.ts), and on Windows the browser may ignore that. What a page can do is see
+ * which card it got, ask (through WebGPU) which card the strong one would be, and tell the player
+ * how to switch, with the steps for their operating system. On Windows the same switch can be
+ * made with one PowerShell command, for the browser that is open, without administrator rights.
  */
+export type GpuKind = 'dedicated' | 'integrated' | 'software' | 'mobile' | 'unknown'
+export type Os = 'windows' | 'mac' | 'linux' | 'chromeos' | 'other'
 
-export interface GpuAdvice {
-  /** Short line shown in the menu. */
-  title: string
-  /** Steps to fix it. */
-  steps: string[]
-  /** A PowerShell line that makes the same change, to copy and paste (null when it can't help). */
-  command: string | null
-  /** The browser in use, as the player knows it (e.g. "Edge"), or null when not recognised. */
-  browser: string | null
-  /** What the browser reports drawing with (remembered when the notice is dismissed). */
-  renderer: string
+/** What kind of graphics card a WebGL renderer name is, e.g. "ANGLE (Intel, Intel(R) UHD Graphics 630 ...)". */
+export function gpuKind(renderer: string): GpuKind {
+  const r = renderer.toLowerCase()
+  if (!r) return 'unknown'
+  if (/swiftshader|llvmpipe|software|basic render/.test(r)) return 'software'
+  if (/nvidia|geforce|rtx|gtx|quadro|radeon rx|radeon pro|radeon r[579]|radeon hd [5-9]\d{3}|\barc\b|arc\(tm\)/.test(r)) return 'dedicated'
+  if (/apple|mali|adreno|powervr/.test(r)) return 'mobile'
+  if (/intel|radeon\(tm\) graphics|radeon graphics|radeon vega|vega \d|radeon\(tm\) \d{3}m|radeon \d{3}m/.test(r)) return 'integrated'
+  return 'unknown'
+}
+
+/** A short name for a card: "Intel UHD Graphics 630" from the long ANGLE string. */
+export function gpuShortName(renderer: string): string {
+  const inner = /ANGLE \([^,]*,\s*([^,]+?)(?:\s+Direct3D.*|\s+\(0x.*|,.*)?\)?$/.exec(renderer)
+  const name = (inner ? inner[1] : renderer).replace(/\((R|TM)\)/gi, '').replace(/\s+/g, ' ').trim()
+  return name.length > 40 ? name.slice(0, 40) + '…' : name
+}
+
+export function detectOs(platform: string, userAgent: string): Os {
+  const s = `${platform} ${userAgent}`.toLowerCase()
+  if (s.includes('cros')) return 'chromeos'
+  if (s.includes('win')) return 'windows'
+  if (s.includes('mac')) return 'mac'
+  if (s.includes('linux') || s.includes('x11')) return 'linux'
+  return 'other'
+}
+
+/** What WebGL reports drawing with, e.g. "ANGLE (Intel, Intel(R) UHD Graphics 620 ...)". */
+export function rendererName(gl: WebGLRenderingContext | WebGL2RenderingContext): string {
+  const ext = gl.getExtension('WEBGL_debug_renderer_info')
+  return String(ext ? gl.getParameter(ext.UNMASKED_RENDERER_WEBGL) : gl.getParameter(gl.RENDERER))
 }
 
 /** Where each browser is normally installed on Windows (PowerShell paths). */
@@ -67,76 +89,69 @@ export function gpuCommand(browser: string | null): string | null {
   )
 }
 
-/** What WebGL reports drawing with, e.g. "ANGLE (Intel, Intel(R) UHD Graphics 620 ...)". */
-export function rendererName(gl: WebGLRenderingContext | WebGL2RenderingContext): string {
-  const ext = gl.getExtension('WEBGL_debug_renderer_info')
-  return String(ext ? gl.getParameter(ext.UNMASKED_RENDERER_WEBGL) : gl.getParameter(gl.RENDERER))
-}
-
-const SOFTWARE = /SwiftShader|Basic Render|llvmpipe|softpipe|Software/i
-/** Chips built into the processor (Intel graphics, AMD "Radeon Graphics" / Vega in a Ryzen). */
-const BUILT_IN = /Intel|Radeon\(TM\) Graphics|Radeon Graphics|Vega \d+ Graphics/i
-/** Separate cards, also ones whose names would match the built-in pattern (Intel Arc A-series). */
-const SEPARATE = /NVIDIA|GeForce|Quadro|RTX|Radeon RX|Radeon Pro|Arc\(TM\) A\d|Arc A\d/i
-
-const WINDOWS_STEPS = [
-  'Open in Windows: <b>Instellingen → Systeem → Beeldscherm → Grafische kaart</b>.',
-  'Zoek je browser in de lijst (staat hij er niet bij: <b>Bladeren</b> en kies het programma, bv. <i>C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe</i>).',
-  'Klik erop en kies <b>Hoge prestaties</b>.',
-  'Sluit de browser <b>helemaal</b> af (alle vensters) en open hem opnieuw.',
-]
-
-/**
- * Look for a better graphics chip than the one in use. Windows only (that is where the browser
- * gets the weaker chip); returns null when there is nothing to advise.
- */
-export async function adviseGpu(gl: WebGLRenderingContext | WebGL2RenderingContext): Promise<GpuAdvice | null> {
-  if (!/Windows/i.test(navigator.userAgent)) return null
-  const renderer = rendererName(gl)
-  if (SOFTWARE.test(renderer)) {
-    return {
-      title: 'Je browser tekent het spel zonder grafische kaart: het loopt daardoor veel trager dan nodig.',
-      steps: [
-        'Zet in de browser <b>hardwareversnelling</b> aan: Chrome/Edge → Instellingen → Systeem → "Grafische versnelling gebruiken wanneer beschikbaar"; Firefox → Instellingen → Algemeen → Prestaties.',
-        'Sluit de browser helemaal af en open hem opnieuw.',
-      ],
-      command: null,
-      browser: currentBrowser(),
-      renderer,
-    }
-  }
-  if (!BUILT_IN.test(renderer) || SEPARATE.test(renderer)) return null
-  const card = await separateCard(renderer)
-  if (!card) return null
-  return {
-    title: `Je computer heeft een ${card}-kaart, maar de browser gebruikt de zwakkere chip in de processor.`,
-    steps: WINDOWS_STEPS,
-    command: gpuCommand(currentBrowser()),
-    browser: currentBrowser(),
-    renderer,
-  }
-}
-
-/**
- * The fast graphics card the browser can see through WebGPU, as "NVIDIA" or "AMD", or null.
- * WebGPU may list the high-performance card even when WebGL was given the built-in one.
- */
-async function separateCard(renderer: string): Promise<string | null> {
-  type Info = { vendor?: string; description?: string; architecture?: string }
-  type Adapter = { info?: Info; requestAdapterInfo?: () => Promise<Info> }
-  const gpu = (navigator as Navigator & { gpu?: { requestAdapter(o: object): Promise<Adapter | null> } }).gpu
-  if (!gpu) return null
+/** The strong graphics card of this computer, if the browser tells (through WebGPU), e.g. "nvidia". */
+export async function strongGpuVendor(): Promise<string | null> {
   try {
-    const adapter = await gpu.requestAdapter({ powerPreference: 'high-performance' })
-    if (!adapter) return null
-    const info = adapter.info ?? (await adapter.requestAdapterInfo?.()) ?? {}
-    const text = `${info.vendor ?? ''} ${info.description ?? ''} ${info.architecture ?? ''}`
-    if (/nvidia/i.test(text)) return 'NVIDIA'
-    // AMD makes built-in chips too: an AMD card next to an Intel chip is a separate one; an AMD
-    // next to an AMD chip only when its name says so.
-    if (/amd|ati/i.test(info.vendor ?? '') && (/Intel/i.test(renderer) || /Radeon RX|Radeon Pro/i.test(text))) return 'AMD'
-    return null
+    const gpu = (navigator as Navigator & { gpu?: { requestAdapter(o: { powerPreference: string }): Promise<{ info?: { vendor?: string } } | null> } }).gpu
+    const adapter = await gpu?.requestAdapter({ powerPreference: 'high-performance' })
+    return adapter?.info?.vendor?.toLowerCase() || null
   } catch {
     return null
   }
+}
+
+export interface GpuAdvice {
+  /** One line for the menu. */
+  line: string
+  /** What to do, step by step. */
+  steps: string[]
+  /** A PowerShell line that sets the same Windows choice, or null when it can't help. */
+  command: string | null
+}
+
+/**
+ * Advice when the game is drawn by the processor's built-in chip (or without a card at all).
+ * `strong`: the vendor of the strong card when the browser reports one that is not in use.
+ * Null when nothing needs doing.
+ */
+export function gpuAdvice(renderer: string, os: Os, browser: string, strong: string | null): GpuAdvice | null {
+  const kind = gpuKind(renderer)
+  if (kind !== 'integrated' && kind !== 'software') return null
+  const name = gpuShortName(renderer)
+  const vendor = strong && !renderer.toLowerCase().includes(strong) ? strong : null
+  const vendorName = vendor === 'nvidia' ? 'NVIDIA' : vendor === 'amd' ? 'AMD' : vendor
+  if (kind === 'software') {
+    return {
+      line: 'De browser tekent zonder grafische kaart: het spel loopt daardoor traag.',
+      steps: [
+        `Zet in ${browser} "Hardwareversnelling gebruiken" aan (Instellingen → Systeem) en herstart de browser.`,
+        'Werk het stuurprogramma van je grafische kaart bij.',
+        'Druk in het spel op F om te zien welke kaart gebruikt wordt.',
+      ],
+      command: null,
+    }
+  }
+  const line = vendorName
+    ? `Er zit een ${vendorName}-kaart in deze computer, maar de browser tekent met de zwakkere ingebouwde chip (${name}).`
+    : `De browser tekent met de ingebouwde chip (${name}). Heeft deze computer een aparte grafische kaart, dan wordt die nu niet gebruikt.`
+  const check = 'Start de browser opnieuw en druk in het spel op F: daar staat welke kaart gebruikt wordt.'
+  if (os === 'windows') {
+    const known = currentBrowser() ?? (browser in BROWSER_PATHS ? browser : null)
+    return {
+      line,
+      steps: [
+        'Vaste computer: steek de schermkabel in de grafische kaart (de aansluitingen onderaan de kast), niet in het moederbord.',
+        `Windows: Instellingen → Systeem → Beeldscherm → Grafische instellingen. Voeg ${browser} toe, kies Opties en dan "Hoge prestaties".`,
+        check,
+      ],
+      command: gpuCommand(known),
+    }
+  }
+  if (os === 'mac') {
+    return { line, steps: ['Systeeminstellingen → Batterij: zet "Automatisch schakelen tussen grafische kaarten" uit.', check], command: null }
+  }
+  if (os === 'linux') {
+    return { line, steps: [`Start ${browser} op de sterke kaart, bv. met "prime-run" (NVIDIA) of "DRI_PRIME=1" ervoor.`, check], command: null }
+  }
+  return { line, steps: [check], command: null }
 }

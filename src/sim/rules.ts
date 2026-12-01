@@ -1,5 +1,6 @@
 import { clamp } from './math'
 import { goalXOf, inAttackingHalf, inCircle, inDefensive23, intoField, MODE, PITCH } from './pitch'
+import { rules } from './category'
 import type { Restart, TeamId } from './types'
 import { otherTeam } from './types'
 
@@ -22,11 +23,11 @@ function attacksPos(team: TeamId, team0AttacksPositive: boolean): boolean {
 
 /**
  * Where an attacking free hit may not go straight into the circle: the ball must first roll
- * `PITCH.freeDist` or be touched by another player. Outdoor (5 m) within the attacking 23 m
- * zone; indoor (3 m) on the whole attacking half.
+ * `PITCH.freeDist` or be touched by another player. Per the rules in force: within the attacking
+ * 23 m zone (U10 field, 5 m) or on the whole attacking half (U10 hall, 3 m).
  */
 export function circleRestricted(x: number, z: number, attackGoal: boolean): boolean {
-  return MODE.indoor ? inAttackingHalf(x, attackGoal) : inDefensive23(x, z, attackGoal)
+  return rules().circleRestriction === 'half' ? inAttackingHalf(x, attackGoal) : inDefensive23(x, z, attackGoal)
 }
 
 export function centerRestart(team: TeamId): Restart {
@@ -98,8 +99,8 @@ export function longCorner(team: TeamId, goalPositive: boolean, zAt: number): Re
 
 /**
  * Restart for a foul: a foul by a defender inside their own circle gives a penalty corner, or a
- * penalty stroke when it was deliberate or stopped a probable goal (U10 outdoor; U10 indoor has
- * no stroke). Anywhere else it is a free hit where the foul happened.
+ * penalty stroke when it was deliberate or stopped a probable goal (where the category's rules
+ * have one: U10 indoor has no stroke). Anywhere else it is a free hit where the foul happened.
  */
 export function restartForFoul(
   fouler: TeamId,
@@ -112,7 +113,7 @@ export function restartForFoul(
   const victim = otherTeam(fouler)
   for (const goalPositive of [true, false]) {
     if (inCircle(x, z, goalPositive) && foulerAttacksPos !== goalPositive) {
-      return deliberate && !MODE.indoor ? penaltyStroke(victim, goalPositive) : penaltyCorner(victim, goalPositive, z)
+      return deliberate && rules().penaltyStroke ? penaltyStroke(victim, goalPositive) : penaltyCorner(victim, goalPositive, z)
     }
   }
   return freeHit(victim, x, z, team0AttacksPositive)

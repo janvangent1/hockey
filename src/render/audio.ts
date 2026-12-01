@@ -1,5 +1,5 @@
 import type { SimEvent } from '../sim/match'
-import { MODE } from '../sim/pitch'
+import { rules } from '../sim/category'
 
 /**
  * Game sounds, synthesised live with the Web Audio API (no sound files):
@@ -42,8 +42,8 @@ export class Sound {
     if (!this.ctx) return
     switch (e.kind) {
       case 'shot':
-        // Indoor a shot is a push (no hitting): it sounds like the hardest pass, not a crack.
-        if (MODE.indoor) this.hit(0.65, false)
+        // Without hitting (the hall) a shot is a push: it sounds like the hardest pass, not a crack.
+        if (!rules().hitting) this.hit(0.65, false)
         else this.hit(0.55 + 0.45 * e.power, true)
         break
       case 'pass':

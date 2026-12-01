@@ -3,7 +3,7 @@
 
 - Static files: the site Vite built (the game itself runs in the browser).
 - /ws: a WebSocket for the multiplayer lobby, rooms, chat, and relaying game and voice
-  messages between the two players of a room. One browser (the host) runs the match.
+  messages between the players of a room (two to four). One browser (the host) runs the match.
 - /api/event: the game reports what is played (mode, difficulty, ...) for the statistics.
 - /admin: statistics page, behind a password.
 
@@ -21,6 +21,7 @@ import html
 import json
 import os
 import secrets
+import socket
 import struct
 import threading
 import time
@@ -38,6 +39,8 @@ ADMIN_PASSWORD = os.environ.get("HOCKEY_ADMIN_PASSWORD", "")
 WS_GUID = "258EAFA5-E914-47DA-95CA-C5AB0DC85B11"
 MAX_CLIENTS = 200
 MAX_FRAME = 256 * 1024
+# Age categories the game knows (src/sim/category.ts).
+CATEGORIES = ("u10", "u12")
 
 
 # --------------------------------------------------------------------------- statistics
@@ -106,13 +109,14 @@ def classify_agent(agent: str) -> dict[str, str]:
 class Stats:
     """Counters kept in data/stats.json, written a few seconds after a change."""
 
-    KEYS = ("mode", "difficulty", "opponent", "multiplayer")
+    KEYS = ("mode", "category", "difficulty", "opponent", "multiplayer")
     ALLOWED = {
         "type": {"match_start", "training_start", "mp_start", "match_end", "goal"},
         "mode": {"outdoor", "indoor"},
+        "category": set(CATEGORIES),
         "difficulty": {"easy", "normal", "hard"},
         "opponent": {"leeuwen", "draken", "panters", "zeemeeuwen"},
-        "multiplayer": {"versus", "coop"},
+        "multiplayer": {"versus", "coop", "duo"},
     }
 
     def __init__(self, path: Path):
@@ -121,7 +125,7 @@ class Stats:
         self.salt = secrets.token_hex(16)
         self.seen: dict[str, set[str]] = {}
         self.timer: threading.Timer | None = None
-        self.data = {"visits": {}, "visitors": {}, "bots": {}, "agents": {}, "events": {}, "mode": {}, "difficulty": {}, "opponent": {}, "multiplayer": {}, "since": date.today().isoformat()}
+        self.data = {"visits": {}, "visitors": {}, "bots": {}, "agents": {}, "events": {}, "mode": {}, "category": {}, "difficulty": {}, "opponent": {}, "multiplayer": {}, "since": date.today().isoformat()}
         try:
             loaded = json.loads(path.read_text(encoding="utf-8"))
             if isinstance(loaded, dict):
@@ -205,6 +209,8 @@ class Client:
         self.id = secrets.token_hex(4)
         self.handler = handler
         self.name = "Speler"
+        # Has this browser given its name yet (only then is it listed as online)?
+        self.named = False
         self.room: str | None = None
         self.send_lock = threading.Lock()
         self.alive = True
@@ -221,8 +227,17 @@ class Client:
             self.alive = False
 
 
+# Room modes and how many players each one holds: "versus" is 1 against 1, "duo" teams of up to
+# two (2 against 1 or 2 against 2), "coop" 2 to 4 players together against the computer.
+ROOM_SIZE = {"versus": 2, "coop": 4, "duo": 4}
+
+
 class Hub:
-    """Lobby, rooms of two players, chat, and message relay between room members."""
+    """Lobby, rooms of two to four players, chat, and message relay between room members.
+
+    A room's members are in join order; the first is the host, who runs the match. Each member
+    has a team (0 = Gantoise, 1 = the other team). The host is always on team 0.
+    """
 
     def __init__(self):
         self.lock = threading.Lock()
@@ -231,26 +246,49 @@ class Hub:
 
     # -- helpers (call with lock held)
     def _room_view(self, room: dict) -> dict:
-        host = self.clients.get(room["host"])
-        guest = self.clients.get(room["guest"]) if room["guest"] else None
+        members = []
+        for cid in room["members"]:
+            m = self.clients.get(cid)
+            if m:
+                members.append({"id": m.id, "name": m.name, "team": room["teams"].get(cid, 0)})
         return {
             "id": room["id"],
             "mode": room["mode"],
             "game": room["game"],
             "difficulty": room["difficulty"],
             "opponent": room["opponent"],
+            "category": room["category"],
             "started": room["started"],
-            "host": {"id": host.id, "name": host.name} if host else None,
-            "guest": {"id": guest.id, "name": guest.name} if guest else None,
+            "size": room["size"],
+            "host": members[0] if members else None,
+            "members": members,
         }
 
     def _in_lobby(self, c: Client) -> bool:
         room = self.rooms.get(c.room or "")
-        return room is None or not room["guest"]
+        return room is None or len(room["members"]) < 2
+
+    def _team_count(self, room: dict, team: int) -> int:
+        return sum(1 for cid in room["members"] if room["teams"].get(cid) == team)
+
+    def _build(self) -> str:
+        """The number of the game build being served (site/version.json); "" when there is none."""
+        try:
+            return str(json.loads((SITE / "version.json").read_text(encoding="utf-8")).get("build") or "")
+        except (OSError, ValueError, AttributeError):
+            return ""
 
     def _lobby(self) -> dict:
         rooms = [self._room_view(r) for r in self.rooms.values()]
-        return {"t": "lobby", "rooms": rooms, "online": len(self.clients)}
+        # Everyone online by name, with what they are doing: "" (in the lobby), "room" (waiting in
+        # a room) or "playing".
+        players = []
+        for c in self.clients.values():
+            if not c.named:
+                continue
+            room = self.rooms.get(c.room or "")
+            players.append({"id": c.id, "name": c.name, "state": "" if room is None else "playing" if room["started"] else "room"})
+        return {"t": "lobby", "rooms": rooms, "online": len(self.clients), "players": players, "build": self._build()}
 
     def _broadcast_lobby(self) -> None:
         msg = self._lobby()
@@ -258,13 +296,13 @@ class Hub:
             if not c.room:
                 c.send(msg)
 
-    def _send_room(self, room: dict) -> None:
+    def _send_room(self, room: dict, kind: str = "room") -> None:
+        """Tell every member about the room: `you` is host or guest, `seat` their place in it."""
         view = self._room_view(room)
-        for role in ("host", "guest"):
-            cid = room[role]
-            c = self.clients.get(cid) if cid else None
+        for seat, cid in enumerate(room["members"]):
+            c = self.clients.get(cid)
             if c:
-                c.send({"t": "room", "room": view, "you": role})
+                c.send({"t": kind, "room": view, "you": "host" if seat == 0 else "guest", "seat": seat})
 
     def _leave(self, c: Client) -> None:
         rid = c.room
@@ -273,19 +311,34 @@ class Hub:
         if not room:
             return
         if room["host"] == c.id:
-            # Host left: the room closes and the guest goes back to the lobby.
-            other = self.clients.get(room["guest"]) if room["guest"] else None
+            # Host left: the room closes and everyone else goes back to the lobby.
             del self.rooms[rid]
-            if other:
-                other.room = None
-                other.send({"t": "closed", "reason": f"{c.name} heeft de kamer verlaten."})
+            for cid in room["members"]:
+                other = self.clients.get(cid) if cid != c.id else None
+                if other:
+                    other.room = None
+                    other.send({"t": "closed", "reason": f"{c.name} heeft de kamer verlaten."})
         else:
-            room["guest"] = None
-            room["started"] = False
-            host = self.clients.get(room["host"])
-            if host:
-                host.send({"t": "peer_left", "name": c.name})
+            if c.id in room["members"]:
+                room["members"].remove(c.id)
+            room["teams"].pop(c.id, None)
+            # Alone in the room: the match is over. With three or four the others play on, and the
+            # computer takes over the player who left.
+            if len(room["members"]) < 2:
+                room["started"] = False
+            for cid in room["members"]:
+                other = self.clients.get(cid)
+                if other:
+                    other.send({"t": "peer_left", "name": c.name, "id": c.id})
             self._send_room(room)
+
+    def _can_start(self, room: dict) -> bool:
+        """1 against 1: both there. Teams: someone on each team. Together: at least two."""
+        if room["mode"] == "duo":
+            return self._team_count(room, 0) >= 1 and self._team_count(room, 1) >= 1
+        if room["mode"] == "coop":
+            return len(room["members"]) >= 2
+        return len(room["members"]) == room["size"]
 
     # -- public
     def add(self, c: Client) -> bool:
@@ -313,7 +366,10 @@ class Hub:
             if t == "hello":
                 name = str(msg.get("name") or "Speler").strip()[:16] or "Speler"
                 c.name = name
+                c.named = True
+                # Everyone in the lobby sees the new name straight away.
                 c.send(self._lobby())
+                self._broadcast_lobby()
             elif t == "chat":
                 text = str(msg.get("text") or "").strip()[:200]
                 now = time.time()
@@ -322,9 +378,9 @@ class Hub:
                 c.last_chat = now
                 out = {"t": "chat", "from": c.name, "text": text}
                 room = self.rooms.get(c.room or "")
-                if room and room["guest"]:
-                    for cid in (room["host"], room["guest"]):
-                        other = self.clients.get(cid) if cid else None
+                if room and len(room["members"]) >= 2:
+                    for cid in room["members"]:
+                        other = self.clients.get(cid)
                         if other:
                             other.send({**out, "scope": "room"})
                 else:
@@ -335,22 +391,46 @@ class Hub:
             elif t == "create":
                 self._leave(c)
                 rid = secrets.token_hex(3)
-                mode = msg.get("mode") if msg.get("mode") in ("versus", "coop") else "versus"
+                mode = msg.get("mode") if msg.get("mode") in ROOM_SIZE else "versus"
                 game = msg.get("game") if msg.get("game") in ("outdoor", "indoor") else "outdoor"
                 difficulty = msg.get("difficulty") if msg.get("difficulty") in ("easy", "normal", "hard") else "normal"
                 opponent = msg.get("opponent") if msg.get("opponent") in ("leeuwen", "draken", "panters", "zeemeeuwen") else "leeuwen"
-                self.rooms[rid] = {"id": rid, "host": c.id, "guest": None, "mode": mode, "game": game, "difficulty": difficulty, "opponent": opponent, "started": False}
+                category = msg.get("category") if msg.get("category") in CATEGORIES else "u10"
+                self.rooms[rid] = {
+                    "id": rid, "host": c.id, "members": [c.id], "teams": {c.id: 0}, "size": ROOM_SIZE[mode],
+                    "mode": mode, "game": game, "difficulty": difficulty, "opponent": opponent, "category": category, "started": False,
+                }
                 c.room = rid
                 self._send_room(self.rooms[rid])
                 self._broadcast_lobby()
             elif t == "join":
                 room = self.rooms.get(str(msg.get("room")))
-                if not room or room["guest"] or room["host"] == c.id:
+                if not room or room["started"] or len(room["members"]) >= room["size"] or c.id in room["members"]:
                     c.send({"t": "error", "text": "Deze kamer is vol of bestaat niet meer."})
                     return
                 self._leave(c)
-                room["guest"] = c.id
+                if room["mode"] == "coop":
+                    team = 0
+                elif room["mode"] == "versus":
+                    team = 1
+                else:
+                    # 2 against 2: the team with fewer players (each team holds two).
+                    team = 1 if self._team_count(room, 1) < self._team_count(room, 0) else 0
+                room["members"].append(c.id)
+                room["teams"][c.id] = team
                 c.room = room["id"]
+                self._send_room(room)
+                self._broadcast_lobby()
+            elif t == "team":
+                # 2 against 2, before the start: a guest moves to the other team if it has room.
+                room = self.rooms.get(c.room or "")
+                if not room or room["mode"] != "duo" or room["started"] or room["host"] == c.id:
+                    return
+                other = 1 - room["teams"].get(c.id, 0)
+                if self._team_count(room, other) >= 2:
+                    c.send({"t": "error", "text": "Die ploeg is al vol."})
+                    return
+                room["teams"][c.id] = other
                 self._send_room(room)
                 self._broadcast_lobby()
             elif t == "leave":
@@ -359,25 +439,32 @@ class Hub:
                 self._broadcast_lobby()
             elif t == "start":
                 room = self.rooms.get(c.room or "")
-                if not room or room["host"] != c.id or not room["guest"]:
+                if not room or room["host"] != c.id or not self._can_start(room):
                     return
                 room["started"] = True
-                view = self._room_view(room)
-                for role in ("host", "guest"):
-                    other = self.clients.get(room[role])
-                    if other:
-                        other.send({"t": "started", "room": view, "you": role})
+                self._send_room(room, "started")
                 self._broadcast_lobby()
             elif t == "relay":
+                # The host's messages go to everyone else, a guest's to the host; with `to`, only
+                # to that member (voice set-up between two players).
                 room = self.rooms.get(c.room or "")
-                if not room:
+                if not room or c.id not in room["members"]:
                     return
-                target = room["guest"] if room["host"] == c.id else room["host"]
-                other = self.clients.get(target) if target else None
-                if other:
-                    other.send({"t": "relay", "data": msg.get("data")})
+                to = msg.get("to")
+                if isinstance(to, str):
+                    targets = [to] if to in room["members"] and to != c.id else []
+                elif c.id == room["host"]:
+                    targets = [cid for cid in room["members"] if cid != c.id]
+                else:
+                    targets = [room["host"]]
+                out = {"t": "relay", "from": c.id, "data": msg.get("data")}
+                for cid in targets:
+                    other = self.clients.get(cid)
+                    if other:
+                        other.send(out)
             elif t == "ping":
-                c.send({"t": "pong"})
+                # The number is sent back as it came, so the browser can time the round trip.
+                c.send({"t": "pong", "n": msg.get("n")})
 
 
 HUB = Hub()
@@ -497,6 +584,9 @@ class Handler(SimpleHTTPRequestHandler):
         self.send_header("Sec-WebSocket-Accept", accept)
         super().end_headers()
         self.wfile.flush()
+        # Send every message at once. By default small messages are held back to be bundled
+        # (Nagle), which adds tens of milliseconds and makes 20 pictures a second arrive in jolts.
+        self.connection.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
         self.close_connection = True
         self.ws_lock = threading.Lock()
         self.connection.settimeout(90)
@@ -586,7 +676,8 @@ LABELS = {
     "match_end": "Wedstrijden uitgespeeld", "goal": "Doelpunten",
     "outdoor": "Veldhockey", "indoor": "Zaalhockey", "easy": "Makkelijk", "normal": "Normaal", "hard": "Moeilijk",
     "leeuwen": "Rode Leeuwen", "draken": "Groene Draken", "panters": "Zwarte Panters", "zeemeeuwen": "Oranje Zeemeeuwen",
-    "versus": "Tegen elkaar", "coop": "Samen",
+    "u10": "U10", "u12": "U12",
+    "versus": "Tegen elkaar", "coop": "Samen", "duo": "Ploegen",
     "phone": "Telefoon", "tablet": "Tablet", "desktop": "Computer", "tv": "Tv", "bot": "Bots", "other": "Anders",
 }
 
@@ -658,7 +749,7 @@ def stats_html(s: dict, online: int, rooms: int) -> str:
 <p class="muted">Bezoekers = unieke bezoekers per dag. Bots en linkvoorbeelden (WhatsApp, ...) tellen niet mee als bezoeker.</p></div>
 <div class="card"><p class="muted">Unieke bezoekers, laatste 30 dagen. iPads tonen zich meestal als Mac (computer).</p>
 {table('Toestel', agent_totals(agents, month, 'device'))}{table('Browser', agent_totals(agents, month, 'browser'))}{table('Besturingssysteem', agent_totals(agents, month, 'os'))}</div>
-<div class="card">{table('Spelvorm', s.get('mode', {}))}{table('Moeilijkheid', s.get('difficulty', {}))}</div>
+<div class="card">{table('Spelvorm', s.get('mode', {}))}{table('Leeftijd', s.get('category', {}))}{table('Moeilijkheid', s.get('difficulty', {}))}</div>
 <div class="card">{table('Tegenstander', s.get('opponent', {}))}{table('Multiplayer', s.get('multiplayer', {}))}{table('Gebeurtenissen', ev)}</div>
 </body></html>"""
 

@@ -1,4 +1,5 @@
 import * as THREE from 'three'
+import { GFX } from './gfx'
 import type { Match } from '../sim/match'
 import { MODE, PITCH } from '../sim/pitch'
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js'
@@ -275,6 +276,17 @@ function turfNormalMap(): THREE.CanvasTexture {
 
 function skyDome(v: Venue): THREE.Mesh {
   const geo = new THREE.SphereGeometry(360, 32, 16)
+  if (GFX.webgpu && GFX.gpu && GFX.tsl) {
+    // WebGPU: the same gradient as nodes. The GLSL version writes its mix to the screen as it is;
+    // here the renderer converts colours for the screen, so the mix is converted back first.
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    const T = GFX.tsl as any
+    const m = new GFX.gpu.MeshBasicNodeMaterial({ side: THREE.BackSide, depthWrite: false, fog: false })
+    m.toneMapped = false
+    const h = T.normalize(T.positionWorld).y
+    m.colorNode = T.sRGBTransferEOTF(T.mix(T.uniform(new THREE.Color(v.skyHorizon)), T.uniform(new THREE.Color(v.skyTop)), T.pow(T.clamp(h, 0, 1), 0.55)))
+    return new THREE.Mesh(geo, m)
+  }
   const mat = new THREE.ShaderMaterial({
     side: THREE.BackSide,
     depthWrite: false,
@@ -848,8 +860,24 @@ function addCrowd(root: THREE.Group, fans: Fan[]): Updatable {
   }
   bodyGeo.setAttribute('aInvH', new THREE.InstancedBufferAttribute(invH, 1))
   headGeo.setAttribute('aInvH', new THREE.InstancedBufferAttribute(new Float32Array(n).fill(1), 1))
-  const uniforms = { uTime: { value: 0 }, uExcite: { value: 0 }, uCheer: { value: -1 } }
-  const crowdMaterial = (roughness: number) => {
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  const T = GFX.webgpu ? (GFX.tsl as any) : null
+  // The same three numbers drive both versions of the material (GLSL uniforms or WebGPU nodes).
+  const uniforms: Record<'uTime' | 'uExcite' | 'uCheer', { value: number }> = T
+    ? { uTime: T.uniform(0), uExcite: T.uniform(0), uCheer: T.uniform(-1) }
+    : { uTime: { value: 0 }, uExcite: { value: 0 }, uCheer: { value: -1 } }
+  const crowdMaterial = (roughness: number): THREE.Material => {
+    if (T && GFX.gpu) {
+      // WebGPU: the bobbing as nodes. It is added after the spectator is put in their seat, so
+      // in metres (the GLSL version works before that, and divides by the spectator's height).
+      const m = new GFX.gpu.MeshStandardNodeMaterial({ color: 0xffffff, roughness, metalness: 0 })
+      const cheering = T.abs(T.attribute('aTeam', 'float').sub(uniforms.uCheer)).lessThan(0.5)
+      const amp = T.select(cheering, T.float(0.32).mul(uniforms.uExcite), 0.025)
+      const speed = T.select(cheering, 9, 1.6)
+      const wave = T.max(0, T.sin(T.float(uniforms.uTime).mul(speed).add(T.attribute('aPhase', 'float')))).mul(amp)
+      m.positionNode = T.positionLocal.add(T.vec3(0, wave, 0))
+      return m
+    }
     const m = std(0xffffff, roughness)
     m.onBeforeCompile = (shader) => {
       Object.assign(shader.uniforms, uniforms)

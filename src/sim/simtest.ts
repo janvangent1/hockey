@@ -4,7 +4,12 @@ import { DIFFICULTIES } from './difficulty'
 import { inCircle, MODE, PITCH, setGameMode } from './pitch'
 import { centerRestart, evaluateBallOut, freeHit, penaltyCorner, restartForFoul } from './rules'
 import { clampGoalkeeper } from './player'
-import { BASIS_EAST, emptyActions, type InputActions } from './types'
+import { CATEGORIES, category, setCategory } from './category'
+import { chooseStrike, desireFor, pressersOf } from './ai'
+import { skillsOf, specialityOf } from './skills'
+import { levelOf } from './difficulty'
+import { detectOs, gpuAdvice, gpuKind } from '../render/gpu'
+import { BASIS_EAST, emptyActions, type InputActions, type Player } from './types'
 
 function check(name: string, ok: boolean, failures: string[], detail = ''): void {
   if (!ok) failures.push(detail ? `${name} (${detail})` : name)
@@ -20,13 +25,16 @@ function step(match: Match, n: number, actions: InputActions = emptyActions()): 
 }
 
 export function runSimTests(): string[] {
-  // The checks are written for the outdoor field; run them there and restore the player's choice.
+  // The checks are written for U10 on the outdoor field; run them there and restore the player's choice.
   const wasIndoor = MODE.indoor
+  const wasCategory = category().id
   setGameMode('outdoor')
+  setCategory('u10')
   try {
     return runChecks()
   } finally {
     setGameMode(wasIndoor ? 'indoor' : 'outdoor')
+    setCategory(wasCategory)
   }
 }
 
@@ -407,6 +415,134 @@ function runChecks(): string[] {
   const angleErr = (a: number, b: number) => Math.abs(Math.atan2(Math.sin(a - b), Math.cos(a - b)))
   check('keyboard: a pass bends towards a team-mate', angleErr(Math.atan2(passR.z, passR.x), mateAngle) < angleErr(Math.atan2(towardMate.z, towardMate.x), mateAngle), failures)
 
+  // Aiming with the mouse (computer): the pass goes exactly where it points, without the keyboard's
+  // bend towards a team-mate; without the mouse the bend is still there.
+  const mouseAim = (aimed: boolean) => {
+    const m = new Match()
+    m.debugForcePlay()
+    const me = m.playerByRole(0, 'CM')
+    for (const q of m.players) if (q !== me && q.role !== 'GK') q.z = -25
+    me.x = 0
+    me.z = 0
+    me.facing = 0
+    const mateQ = m.playerByRole(0, 'ST')
+    mateQ.x = 15
+    mateQ.z = -4
+    ;(m as unknown as { giveBall: (p: unknown) => void }).giveBall(me)
+    m.ball.x = 0.82
+    m.ball.z = 0
+    m.controlled = me.index
+    // Pointing east (BASIS_EAST: forward = +x), the team-mate is ~15° off to the side.
+    const aim = aimed ? { aimActive: true, aimX: 0, aimY: 1, device: 'keyboard' as const } : { device: 'keyboard' as const }
+    m.step(1 / 60, { ...emptyActions(), ...aim, pass: true, passHeld: true }, BASIS_EAST)
+    mateQ.x = 15
+    mateQ.z = -4
+    m.step(1 / 60, { ...emptyActions(), ...aim, passReleased: true }, BASIS_EAST)
+    return (Math.atan2(m.ball.vz, m.ball.vx) * 180) / Math.PI
+  }
+  // Running while aiming sideways: with the mouse the body keeps facing where it runs (only the stick
+  // shows the aim); with the right stick the player turns towards the aim, as before.
+  const facingWhileAiming = (device: 'keyboard' | 'gamepad') => {
+    const m = new Match()
+    m.debugForcePlay()
+    const me = m.playerByRole(0, 'CM')
+    for (const q of m.players) if (q !== me && q.role !== 'GK') q.z = -25
+    me.x = -10
+    me.z = 0
+    me.facing = 0
+    ;(m as unknown as { giveBall: (p: unknown) => void }).giveBall(me)
+    m.controlled = me.index
+    // Run "forward" (east), aim to the side (BASIS_EAST: right = -z).
+    const act = { ...emptyActions(), device, moveY: 1, aimActive: true, aimX: 1, aimY: 0 }
+    m.step(1 / 60, { ...act, pass: true, passHeld: true }, BASIS_EAST)
+    for (let i = 0; i < 40; i++) m.step(1 / 60, { ...act, passHeld: true }, BASIS_EAST)
+    return (me.facing * 180) / Math.PI
+  }
+  const mouseFacing = facingWhileAiming('keyboard')
+  const stickFacing = facingWhileAiming('gamepad')
+  check('mouse aim: the body keeps facing where it runs (no gliding)', Math.abs(mouseFacing) < 5, failures, `${mouseFacing.toFixed(0)}°`)
+  check('right stick: the player still turns towards the aim', Math.abs(stickFacing) > 60, failures, `${stickFacing.toFixed(0)}°`)
+
+  const withMouse = mouseAim(true)
+  const withKeys = mouseAim(false)
+  check('mouse: the pass goes where the mouse points', Math.abs(withMouse) < 1.5, failures, `${withMouse.toFixed(1)}°`)
+  check('keyboard (no mouse): the pass still bends towards the team-mate', withKeys < -5, failures, `${withKeys.toFixed(1)}°`)
+
+  // The computer players (team-mates: full vision, movement and cover).
+  const aiSetup = () => {
+    const m = new Match()
+    m.debugForcePlay()
+    m.spectate = true
+    for (const q of m.players) if (q.role !== 'GK') { q.x = (q.team === 0 ? -1 : 1) * 38; q.z = q.team === 0 ? -24 : 24 }
+    const view = () => (m as unknown as { snapshot: () => Parameters<typeof chooseStrike>[1] }).snapshot()
+    const give = (q: Player) => (m as unknown as { giveBall: (p: Player) => void }).giveBall(q)
+    const put = (q: Player, x: number, z: number) => { q.x = x; q.z = z; q.vx = 0; q.vz = 0; return q }
+    return { m, view, give, put }
+  }
+  // A pass goes to the open team-mate, not through an opponent to the one further up.
+  const ai1 = aiSetup()
+  const a1Carrier = ai1.put(ai1.m.playerByRole(0, 'CM'), 0, 0)
+  ai1.put(ai1.m.playerByRole(0, 'ST'), 13, 0)
+  ai1.put(ai1.m.playerByRole(0, 'RM'), 9, 8)
+  ai1.put(ai1.m.playerByRole(1, 'CM'), 6.5, 0.3)
+  ai1.give(a1Carrier)
+  const a1 = chooseStrike(a1Carrier, ai1.view(), true)
+  check('computer: passes round an opponent in the lane', !!a1 && !a1.shot && a1.dirZ > 0.4, failures, a1 ? a1.dirZ.toFixed(2) : 'none')
+  // A shot goes to the side of the goal the keeper is not on.
+  for (const keeperZ of [1.2, -1.2]) {
+    const ai2 = aiSetup()
+    const a2Carrier = ai2.put(ai2.m.playerByRole(0, 'ST'), PITCH.halfL - 8, 0)
+    ai2.put(ai2.m.playerByRole(1, 'GK'), PITCH.halfL - 0.5, keeperZ)
+    ai2.give(a2Carrier)
+    const a2 = chooseStrike(a2Carrier, ai2.view())
+    check('computer: shoots away from the keeper', !!a2 && a2.shot && Math.sign(a2.dirZ) === -Math.sign(keeperZ), failures, a2 ? a2.dirZ.toFixed(2) : 'none')
+  }
+  // A pass is met by a team-mate near its path; the passer doesn't run after it.
+  const ai3 = aiSetup()
+  const a3Passer = ai3.put(ai3.m.playerByRole(0, 'CM'), 0, 0)
+  const a3Mate = ai3.put(ai3.m.playerByRole(0, 'RM'), 9, 2.5)
+  a3Passer.facing = 0
+  ai3.give(a3Passer)
+  ai3.m.strike(a3Passer, 1, 0, 0.3, false)
+  const a3 = pressersOf(ai3.view())
+  check('computer: the receiver goes to meet the pass', a3.has(a3Mate.index) && !a3.has(a3Passer.index), failures)
+  const a3Run = desireFor(a3Mate, ai3.view(), a3)
+  check('computer: ...to where the ball will be, not where it is', a3Run.x > ai3.m.ball.x + 2 && Math.abs(a3Run.z) < 1.2, failures, a3Run.x.toFixed(1) + ',' + a3Run.z.toFixed(1))
+  // Defending: one goes for the ball, a second covers a few metres behind on the way to goal.
+  const ai4 = aiSetup()
+  const a4Carrier = ai4.put(ai4.m.playerByRole(1, 'CM'), -10, 4)
+  ai4.put(ai4.m.playerByRole(0, 'CM'), -12, 4)
+  const a4Back = ai4.put(ai4.m.playerByRole(0, 'LCB'), -22, 0)
+  ai4.give(a4Carrier)
+  const a4Press = pressersOf(ai4.view())
+  const a4Cover = desireFor(a4Back, ai4.view(), a4Press)
+  const a4Goal = { x: -PITCH.halfL, z: 0 }
+  const a4Line = Math.hypot(a4Goal.x - a4Carrier.x, a4Goal.z - a4Carrier.z)
+  const a4Want = { x: ai4.m.ball.x + ((a4Goal.x - ai4.m.ball.x) / a4Line) * 5, z: ai4.m.ball.z + ((a4Goal.z - ai4.m.ball.z) / a4Line) * 5 }
+  check('computer: a second defender covers behind the first', a4Press.has(ai4.m.playerByRole(0, 'CM').index) && Math.hypot(a4Cover.x - a4Want.x, a4Cover.z - a4Want.z) < 1.5, failures, a4Cover.x.toFixed(1) + ',' + a4Cover.z.toFixed(1))
+  check('levels: each one reads the game better than the one below', DIFFICULTIES.easy.vision < DIFFICULTIES.normal.vision && DIFFICULTIES.normal.vision < DIFFICULTIES.hard.vision && DIFFICULTIES.easy.cover < DIFFICULTIES.normal.cover && DIFFICULTIES.normal.cover < DIFFICULTIES.hard.cover && DIFFICULTIES.easy.movement < DIFFICULTIES.hard.movement, failures)
+
+  // Every player is their own person: one clear strength, nobody weak, the same every time.
+  const squadA = new Match().players.filter((q) => q.role !== 'GK')
+  const everyone = squadA.map((q) => ({ q, s: skillsOf(q), l: levelOf(q, DIFFICULTIES.hard) }))
+  check('players: everyone has a speciality and no weak skill', everyone.every(({ s }) => Math.max(...Object.values(s)) > 1.07 && Math.min(...Object.values(s)) > 0.95), failures)
+  check('players: they differ from each other', new Set(everyone.map(({ s }) => Object.values(s).map((v) => v.toFixed(3)).join())).size === everyone.length, failures)
+  const again = new Match().players.find((q) => q.name === squadA[0].name && q.number === squadA[0].number)
+  check('players: the same person has the same skills in every match', !!again && again.role !== 'GK' ? JSON.stringify(skillsOf({ ...again, role: squadA[0].role })) === JSON.stringify(skillsOf(squadA[0])) : true, failures)
+  const opps = everyone.filter(({ q }) => q.team === 1)
+  check('players: skills change how each opponent plays', new Set(opps.map(({ l }) => l.speed.toFixed(3))).size > 3 && new Set(opps.map(({ l }) => l.tackleChance.toFixed(3))).size > 3, failures)
+  check('players: a speciality shows on the card', squadA.every((q) => specialityOf(q).length > 3), failures)
+
+  // Graphics card: which one draws, and advice only when it is the weak one.
+  const intel = 'ANGLE (Intel, Intel(R) UHD Graphics 630 (0x00003E92) Direct3D11 vs_5_0 ps_5_0, D3D11)'
+  const nvidia = 'ANGLE (NVIDIA, NVIDIA GeForce RTX 3060 (0x00002503) Direct3D11 vs_5_0 ps_5_0, D3D11)'
+  check('gpu: tells the built-in chip from a real card', gpuKind(intel) === 'integrated' && gpuKind(nvidia) === 'dedicated' && gpuKind('ANGLE (AMD, AMD Radeon(TM) Graphics Direct3D11)') === 'integrated' && gpuKind('ANGLE (AMD, AMD Radeon RX 6600 Direct3D11)') === 'dedicated' && gpuKind('ANGLE (Intel, Intel(R) Arc(TM) A750 Graphics Direct3D11)') === 'dedicated' && gpuKind('ANGLE (Google, Vulkan 1.3.0 (SwiftShader Device))') === 'software' && gpuKind('Apple M2') === 'mobile', failures)
+  check('gpu: no advice on a real card', gpuAdvice(nvidia, 'windows', 'Chrome', 'nvidia') === null, failures)
+  const adv = gpuAdvice(intel, 'windows', 'Edge', 'nvidia')
+  check('gpu: built-in chip on Windows with an NVIDIA card: says so, with the Windows steps', !!adv && adv.line.includes('NVIDIA') && adv.line.includes('Intel UHD Graphics 630') && adv.steps.some((x) => x.includes('Grafische instellingen') && x.includes('Edge')), failures, adv?.line)
+  check('gpu: other systems get their own steps', !!gpuAdvice(intel, 'mac', 'Chrome', null)?.steps[0].includes('Batterij') && !!gpuAdvice(intel, 'linux', 'Firefox', null)?.steps[0].includes('prime-run'), failures)
+  check('gpu: finds the operating system', detectOs('Win32', '') === 'windows' && detectOs('MacIntel', '') === 'mac' && detectOs('Linux x86_64', '') === 'linux' && detectOs('', 'Mozilla/5.0 (X11; CrOS x86_64)') === 'chromeos', failures)
+
   // Penalty corner: set-up, nobody moves before the injection, and the ball must leave the circle.
   const pc = new Match()
   pc.debugForcePlay()
@@ -416,8 +552,32 @@ function runChecks(): string[] {
   const behind = pc.players.filter((q) => q.team === 1 && q.role !== 'GK' && Math.abs(q.x) > PITCH.halfL)
   const attackersOut = pc.players.filter((q) => q.team === 0 && q.role !== 'GK' && !inCircle(q.x, q.z, pcGoalPos))
   check('corner (U10): 3 defenders behind the back-line', behind.length === 3, failures)
+  check('corner (U10): those 3 stand on the goal line, between the posts', behind.every((q) => Math.abs(q.z) < PITCH.post && Math.abs(q.x) - PITCH.halfL < 0.2), failures)
+  check('corner (U10): and only they wear a face mask', pc.players.every((q) => pc.isMasked(q.index) === behind.includes(q)), failures)
   const farCircle = pc.players.filter((q) => q.team === 1 && q.role !== 'GK' && inCircle(q.x, q.z, !pcGoalPos))
   check('corner (U10): the other defenders wait in the other circle', farCircle.length === 4, failures)
+  // U12 (KBHB: "4 verdedigers + keeper in de goal (U11/U12)"), on the field and in the hall.
+  setCategory('u12')
+  for (const mode of ['outdoor', 'indoor'] as const) {
+    setGameMode(mode)
+    const u12 = new Match()
+    u12.debugForcePlay()
+    const u12Goal = u12.team0AttacksPositive
+    u12.applyRestart(penaltyCorner(0, u12Goal, 1))
+    const u12Behind = u12.players.filter((q) => q.team === 1 && q.role !== 'GK' && !u12.isParked(q.index) && Math.abs(q.x) > PITCH.halfL)
+    const u12Ball = { x: u12.ball.x, z: u12.ball.z }
+    const u12Injector = u12.players[u12.controlled]
+    check(`corner (U12, ${mode}): 4 defenders behind the back-line`, u12Behind.length === 4, failures, String(u12Behind.length))
+    check(`corner (U12, ${mode}): all 4 in the goal with a mask, not on top of each other`, u12Behind.every((q) => Math.abs(q.z) < PITCH.post && u12.isMasked(q.index) && u12Behind.every((o) => o === q || Math.abs(o.z - q.z) > 0.6)), failures)
+    // Field 5 m; hall 3 m (where U10's third defender already stands 3.9 m from the injector).
+    const keep = mode === 'outdoor' ? 5 : PITCH.freeDist
+    check(`corner (U12, ${mode}): still nobody within ${keep} m of the injector`, u12.players.every((q) => q === u12Injector || u12.isParked(q.index) || Math.hypot(q.x - u12Ball.x, q.z - u12Ball.z) >= keep - 0.01), failures)
+    check(`U12 (${mode}): the U12 squad plays, not the U10-B4`, u12.players.filter((q) => q.team === 0).every((q) => !CATEGORIES.u10.squad.includes(q.name)) && u12.bench.every((b) => CATEGORIES.u12.squad.includes(b.name)), failures)
+  }
+  setGameMode('outdoor')
+  setCategory('u10')
+  check('U10: the U10-B4 squad', new Match().players.filter((q) => q.team === 0).every((q) => CATEGORIES.u10.squad.includes(q.name)), failures)
+
   const pcInjector = pc.players[pc.controlled]
   const pcBall = { x: pc.ball.x, z: pc.ball.z }
   check('corner: attackers start outside the circle', attackersOut.length === pc.players.filter((q) => q.team === 0 && q.role !== 'GK').length, failures)
@@ -428,6 +588,45 @@ function runChecks(): string[] {
   for (let i = 0; i < 30; i++) pc.step(1 / 60, emptyActions(), BASIS_EAST)
   const moved = pc.players.filter((q, i) => q.index !== pc.controlled && Math.hypot(q.x - pcStart[i][0], q.z - pcStart[i][1]) > 0.05 && q.role !== 'GK' && q.team === 1)
   check('corner: defenders wait for the injection', moved.length === 0 && pc.phase === 'set', failures)
+  // With the keys alone the injector can aim: a direction turns them on the spot, the ball stays.
+  {
+    const km = new Match()
+    km.debugForcePlay()
+    km.applyRestart(penaltyCorner(0, km.team0AttacksPositive, 1))
+    const basis = { fwdX: 1, fwdZ: 0, rightX: 0, rightZ: 1 }
+    const taker = km.players[km.controlled]
+    for (let k = 0; k < 6; k++) km.step(1 / 60, emptyActions(), basis)
+    const before = taker.facing
+    const ballAt = [km.ball.x, km.ball.z]
+    for (let k = 0; k < 30; k++) km.step(1 / 60, { ...emptyActions(), moveX: -Math.sign(km.ball.z || 1), moveY: 0 }, basis)
+    check('corner: the direction keys turn the injector', km.isTaking(taker.index) && Math.abs(taker.facing - before) > 0.5, failures, String(taker.facing - before))
+    check('corner: the ball stays on its spot meanwhile', km.phase === 'set' && Math.hypot(km.ball.x - ballAt[0], km.ball.z - ballAt[1]) < 0.01, failures)
+  }
+  // Free hit with the keys: a short press aims, the pass goes that way; holding on is a self-pass.
+  {
+    const basis = { fwdX: 1, fwdZ: 0, rightX: 0, rightZ: 1 }
+    const side = { ...emptyActions(), moveX: 1, moveY: 0 }
+    const fh = new Match()
+    fh.debugForcePlay()
+    fh.applyRestart(freeHit(0, 0, 0, fh.team0AttacksPositive))
+    for (let k = 0; k < 6; k++) fh.step(1 / 60, emptyActions(), basis)
+    const taker = fh.players[fh.controlled]
+    const before = taker.facing
+    for (let k = 0; k < 12; k++) fh.step(1 / 60, side, basis)
+    check('free hit: a short press on a direction key turns the taker, the ball waits', fh.phase === 'set' && Math.abs(taker.facing - before) > 0.3, failures, String(taker.facing - before))
+    for (let k = 0; k < 40; k++) fh.step(1 / 60, emptyActions(), basis)
+    // Turn all the way to the side (holding the pass button, so it stays a pass), then let go.
+    fh.step(1 / 60, { ...side, pass: true, passHeld: true }, basis)
+    for (let k = 0; k < 50; k++) fh.step(1 / 60, { ...side, passHeld: true }, basis)
+    fh.step(1 / 60, { ...side, passReleased: true }, basis)
+    check('free hit: the pass goes the way the taker was turned', fh.phase === 'play' && fh.ball.vz > 3 && Math.abs(fh.ball.vx) < Math.abs(fh.ball.vz), failures, fh.ball.vx.toFixed(1) + ',' + fh.ball.vz.toFixed(1))
+    const sp = new Match()
+    sp.debugForcePlay()
+    sp.applyRestart(freeHit(0, 0, 0, sp.team0AttacksPositive))
+    for (let k = 0; k < 6; k++) sp.step(1 / 60, emptyActions(), basis)
+    for (let k = 0; k < 40; k++) sp.step(1 / 60, side, basis)
+    check('free hit: holding a direction still runs off with the ball (self-pass)', sp.phase === 'play' && sp.players[sp.controlled].hasBall, failures, sp.phase)
+  }
   // A shot straight after the injection, without the ball leaving the circle, does not count.
   const pc2 = new Match()
   pc2.debugForcePlay()
@@ -690,16 +889,18 @@ function runChecks(): string[] {
 
   // Multiplayer, against each other: the second human steers an opponent with their own input.
   const human = (controlled: number, team: 0 | 1) => ({ controlled, team, charging: false, shotPower: 0, passCharging: false, passPower: 0, lift: 0 })
+  const input = (actions: InputActions = emptyActions()) => ({ actions, basis: BASIS_EAST })
   const vs = new Match()
   vs.debugForcePlay()
   const rival = vs.playerByRole(1, 'CM')
-  vs.human2 = human(rival.index, 1)
+  const vsHuman = human(rival.index, 1)
+  vs.others = [vsHuman]
   rival.x = 10
   rival.z = 0
   const goRight = { ...emptyActions(), moveX: 1 }
   for (let i = 0; i < 30; i++) {
-    vs.human2.controlled = rival.index
-    vs.step(1 / 60, emptyActions(), BASIS_EAST, goRight, BASIS_EAST)
+    vsHuman.controlled = rival.index
+    vs.step(1 / 60, emptyActions(), BASIS_EAST, [input(goRight)])
   }
   check('versus: player 2 moves their own player', rival.z < -1 && Math.abs(rival.x - 10) < 1.5, failures)
   // ...and can pass: tap the ground button with the ball.
@@ -708,33 +909,206 @@ function runChecks(): string[] {
   vs.ball.x = rival.x + Math.cos(rival.facing) * 0.82
   vs.ball.z = rival.z + Math.sin(rival.facing) * 0.82
   ;(vs as unknown as { giveBall: (p: unknown) => void }).giveBall(rival)
-  vs.human2.controlled = rival.index
-  vs.step(1 / 60, emptyActions(), BASIS_EAST, { ...emptyActions(), pass: true, passHeld: true }, BASIS_EAST)
-  vs.step(1 / 60, emptyActions(), BASIS_EAST, { ...emptyActions(), passReleased: true }, BASIS_EAST)
+  vsHuman.controlled = rival.index
+  vs.step(1 / 60, emptyActions(), BASIS_EAST, [input({ ...emptyActions(), pass: true, passHeld: true })])
+  vs.step(1 / 60, emptyActions(), BASIS_EAST, [input({ ...emptyActions(), passReleased: true })])
   check('versus: player 2 can pass', vs.ball.carrier !== rival.index && Math.hypot(vs.ball.vx, vs.ball.vz) > 5, failures)
 
   // Together: two humans on Gantoise never steer the same player.
   const co = new Match()
   co.debugForcePlay()
-  co.human2 = human(co.playerByRole(0, 'ST').index, 0)
+  const coHuman = human(co.playerByRole(0, 'ST').index, 0)
+  co.others = [coHuman]
   let clash = false
   for (let i = 0; i < 60 * 20; i++) {
-    co.step(1 / 60, emptyActions(), BASIS_EAST, emptyActions(), BASIS_EAST)
-    if (co.human2 && co.controlled === co.human2.controlled) clash = true
+    co.step(1 / 60, emptyActions(), BASIS_EAST, [input()])
+    if (co.controlled === coHuman.controlled) clash = true
   }
   check('co-op: the two humans never share a player', !clash, failures)
 
   // Snapshot from host to guest: same positions, and the guest steers their own player.
   const host = new Match()
   host.debugForcePlay()
-  host.human2 = human(host.playerByRole(1, 'ST').index, 1)
-  for (let i = 0; i < 90; i++) host.step(1 / 60, emptyActions(), BASIS_EAST, emptyActions(), BASIS_EAST)
+  const hostGuest = human(host.playerByRole(1, 'ST').index, 1)
+  host.others = [hostGuest]
+  for (let i = 0; i < 90; i++) host.step(1 / 60, emptyActions(), BASIS_EAST, [input()])
   const guest = new Match()
-  guest.human2 = human(0, 0)
-  guest.applySnapshot(JSON.parse(JSON.stringify(host.makeSnapshot([]))))
+  guest.applySnapshot(JSON.parse(JSON.stringify(host.makeSnapshot([]))), 1)
   const samePos = host.players.every((q, i) => Math.abs(q.x - guest.players[i].x) < 0.02 && Math.abs(q.z - guest.players[i].z) < 0.02 && q.name === guest.players[i].name)
   check('snapshot: guest sees the host match', samePos && guest.score.join() === host.score.join() && Math.abs(guest.ball.x - host.ball.x) < 0.02, failures)
-  check('snapshot: guest controls player 2', guest.controlled === host.human2.controlled, failures)
+  check('snapshot: guest controls player 2', guest.controlled === hostGuest.controlled, failures)
+  check('snapshot: guest sees the host as the other human', guest.others.length === 1 && guest.others[0].controlled === host.controlled && guest.others[0].team === 0, failures)
+
+  // 2 against 2: four humans, two per team, never steer the same player, through restarts too.
+  const duo = new Match()
+  duo.debugForcePlay()
+  const duoMate = human(duo.playerByRole(0, 'ST').index, 0)
+  const duoA = human(duo.playerByRole(1, 'CM').index, 1)
+  const duoB = human(duo.playerByRole(1, 'ST').index, 1)
+  duo.others = [duoMate, duoA, duoB]
+  const fourDistinct = () => {
+    const ids = [duo.controlled, duoMate.controlled, duoA.controlled, duoB.controlled]
+    return new Set(ids).size === 4 && duo.players[duo.controlled].team === 0 && duo.players[duoMate.controlled].team === 0 && duo.players[duoA.controlled].team === 1 && duo.players[duoB.controlled].team === 1
+  }
+  let duoClash = false
+  for (let i = 0; i < 60 * 30; i++) {
+    duo.step(1 / 60, emptyActions(), BASIS_EAST, [input(), input(), input()])
+    if (!fourDistinct()) duoClash = true
+  }
+  for (const r of [freeHit(1, -10, 5, duo.team0AttacksPositive), freeHit(0, 10, -5, duo.team0AttacksPositive), centerRestart(1)]) {
+    duo.applyRestart(r)
+    if (!fourDistinct()) duoClash = true
+  }
+  check('2 against 2: the four humans never share a player, each on their own team', !duoClash, failures)
+  duo.applyRestart(freeHit(1, -10, 5, duo.team0AttacksPositive))
+  const duoTaker = duo.players.filter((q) => q.team === 1).sort((a, b) => Math.hypot(a.x - duo.ball.x, a.z - duo.ball.z) - Math.hypot(b.x - duo.ball.x, b.z - duo.ball.z))[0]
+  check('2 against 2: one of the restart team’s humans takes the free hit', duoTaker.index === duoA.controlled || duoTaker.index === duoB.controlled, failures)
+
+  // Three and four people: together (all on Gantoise), and 2 against 1. Nobody shares a player,
+  // during play and through restarts for either team.
+  const lineupCheck = (label: string, teams: (0 | 1)[]) => {
+    const m = new Match()
+    m.debugForcePlay()
+    const hs = teams.map((t, k) => human(m.players.filter((q) => q.team === t && q.role !== 'GK')[k + 1].index, t))
+    m.others = hs
+    const ok = () => {
+      const ids = [m.controlled, ...hs.map((h) => h.controlled)]
+      return new Set(ids).size === ids.length && m.players[m.controlled].team === 0 && hs.every((h) => m.players[h.controlled].team === h.team)
+    }
+    let good = true
+    for (let i = 0; i < 60 * 20; i++) {
+      m.step(1 / 60, emptyActions(), BASIS_EAST, hs.map(() => input()))
+      if (!ok()) good = false
+    }
+    for (const r of [freeHit(0, 10, -5, m.team0AttacksPositive), freeHit(1, -10, 5, m.team0AttacksPositive), centerRestart(1), centerRestart(0)]) {
+      m.applyRestart(r)
+      if (!ok()) good = false
+    }
+    check(`${label}: every human steers their own player`, good, failures)
+  }
+  lineupCheck('together with 3', [0, 0])
+  lineupCheck('together with 4', [0, 0, 0])
+  lineupCheck('2 against 1', [1, 0])
+
+  // 2 against 2: after one human wins the ball, their team-mate's tackle in the same step can't take it off them.
+  const steal = new Match()
+  steal.debugForcePlay()
+  const stA = steal.playerByRole(0, 'CM')
+  const stB = steal.playerByRole(0, 'ST')
+  const stCarrier = steal.playerByRole(1, 'CM')
+  for (const q of steal.players) if (q !== stA && q !== stB && q !== stCarrier && q.role !== 'GK') q.z = -25
+  stCarrier.x = 0
+  stCarrier.z = 0
+  stCarrier.facing = Math.PI
+  ;(steal as unknown as { giveBall: (p: unknown) => void }).giveBall(stCarrier)
+  steal.ball.x = stCarrier.x - 0.82
+  steal.ball.z = 0
+  stA.x = -1.6
+  stA.z = 0
+  stA.facing = 0
+  stB.x = -1.6
+  stB.z = 0.3
+  stB.facing = 0
+  steal.controlled = stA.index
+  const stMate = human(stB.index, 0)
+  steal.others = [stMate]
+  steal.step(1 / 60, { ...emptyActions(), tackle: true }, BASIS_EAST, [input({ ...emptyActions(), tackle: true })])
+  const partnerSteal = steal.events.some((e) => e.kind === 'steal' && e.victim === stA.index)
+  check('2 against 2: a tackle wins the ball, and the team-mate does not take it off their partner', steal.ball.carrier === stA.index && !partnerSteal, failures, `carrier=${steal.ball.carrier}`)
+
+  // A guest's tackle (multiplayer): their screen runs ~0.2 s behind the host. A tackle that hit on
+  // their screen is sent along (tackleClaim) and the host gives them the ball, even though on the
+  // host the stick is beside the ball by now.
+  const guestTackle = (place: (me: Player, carrier: Player) => void) => {
+    const m = new Match()
+    m.debugForcePlay()
+    const carrier = m.playerByRole(1, 'CM')
+    const me = m.playerByRole(0, 'CM')
+    for (const q of m.players) if (q !== carrier && q !== me && q.role !== 'GK') q.z = -25
+    carrier.x = 0
+    carrier.z = 0
+    carrier.facing = 0
+    ;(m as unknown as { giveBall: (p: unknown) => void }).giveBall(carrier)
+    m.ball.x = carrier.x + 0.82
+    m.ball.z = carrier.z
+    place(me, carrier)
+    const g = human(me.index, 0)
+    m.others = [g]
+    m.controlled = m.playerByRole(0, 'GK').index
+    return { m, me, carrier, g, press: (tackle: boolean, tackleClaim = -1) => m.step(1 / 60, emptyActions(), BASIS_EAST, [{ actions: { ...emptyActions(), tackle }, basis: BASIS_EAST, tackleClaim }]) }
+  }
+  // Right behind the carrier: on the host the stick can't reach the ball.
+  const behindCarrier = (me: Player, c: Player) => {
+    me.x = c.x - 1.5
+    me.z = 0
+    me.facing = 0
+  }
+  const t1 = guestTackle(behindCarrier)
+  check('guest tackle: out of reach on the host itself', t1.m.tackleTarget(t1.me.index) === -1, failures)
+  t1.press(true, t1.carrier.index)
+  check('guest tackle: a hit on the guest screen takes the ball', t1.m.ball.carrier === t1.me.index, failures, `carrier=${t1.m.ball.carrier}`)
+  const t2 = guestTackle((me, c) => {
+    me.x = c.x - 5
+    me.z = 0
+  })
+  t2.press(true, t2.carrier.index)
+  check('guest tackle: not from far away', t2.m.ball.carrier === t2.carrier.index, failures)
+  const t3 = guestTackle(behindCarrier)
+  t3.press(true, t3.m.playerByRole(1, 'ST').index)
+  check('guest tackle: not when that player no longer has the ball', t3.m.ball.carrier === t3.carrier.index, failures)
+  // A tackle pressed a moment early still counts when the stick reaches the ball just after.
+  const t4 = guestTackle((me, c) => {
+    me.x = c.x + 3.5
+    me.z = 0
+    me.facing = Math.PI
+  })
+  t4.press(true)
+  check('guest tackle: early press misses at first', t4.m.ball.carrier === t4.carrier.index, failures)
+  for (let i = 0; i < 6; i++) t4.press(false)
+  const ballAt = { x: t4.m.ball.x, z: t4.m.ball.z }
+  t4.me.x = ballAt.x + 0.85
+  t4.me.z = ballAt.z
+  t4.me.facing = Math.PI
+  t4.press(false)
+  check('guest tackle: ...and takes the ball once in reach within the window', t4.m.ball.carrier === t4.me.index, failures, `carrier=${t4.m.ball.carrier}`)
+  const t5 = guestTackle((me, c) => {
+    me.x = c.x + 3.5
+    me.z = 0
+    me.facing = Math.PI
+  })
+  t5.press(true)
+  // 0.45 s later: past the window (0.35 s), before the computer passes the ball on.
+  for (let i = 0; i < 26; i++) t5.press(false)
+  t5.me.x = t5.m.ball.x + 0.85
+  t5.me.z = t5.m.ball.z
+  t5.me.facing = Math.PI
+  t5.press(false)
+  // (The computer may have passed the ball on by now; what matters is that the old press steals nothing.)
+  check('guest tackle: but not long after the press', !t5.m.events.some((e) => e.kind === 'steal' && e.player === t5.me.index), failures)
+  // The guest's own screen: in reach in front of the carrier's stick.
+  const t6 = guestTackle((me, c) => {
+    me.x = c.x + 1.65
+    me.z = 0
+    me.facing = Math.PI
+  })
+  check('guest screen: a tackle in reach is reported as a hit', t6.m.tackleTarget(t6.me.index) === t6.carrier.index, failures)
+
+  // 2 against 2 snapshot: each guest gets their own player, and sees the three others.
+  const duoSnap = JSON.parse(JSON.stringify(duo.makeSnapshot([])))
+  for (const [seat, h] of [[1, duoMate], [2, duoA], [3, duoB]] as const) {
+    const g = new Match()
+    g.applySnapshot(duoSnap, seat)
+    check(`2 against 2 snapshot: seat ${seat} steers their own player`, g.controlled === h.controlled && g.others.length === 3 && !g.others.some((o) => o.controlled === h.controlled), failures)
+  }
+  // A human who leaves during the match: the computer takes over their player, the rest plays on.
+  duoA.controlled = -1
+  let afterLeave = true
+  for (let i = 0; i < 60 * 5; i++) {
+    duo.step(1 / 60, emptyActions(), BASIS_EAST, [input(), null, input()])
+    if (duo.isHuman(-1) || duoB.controlled < 0 || duoA.controlled !== -1) afterLeave = false
+  }
+  const leftSnap = duo.makeSnapshot([])
+  check('2 against 2: a player who left is played by the computer', afterLeave && leftSnap.h[2].length === 0 && leftSnap.h[3].length > 0, failures)
 
   // The opponent's centre pass goes to a team-mate, not straight to the other team.
   let ownFirst = 0

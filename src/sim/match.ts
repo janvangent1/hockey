@@ -1,7 +1,7 @@
 import { aiSpeed, chooseStrike, desireFor, pressersOf, type AiSnapshot, type StrikeChoice } from './ai'
 import { Ball } from './ball'
 import { OPPONENTS, type OpponentTeam } from './teams'
-import { FULL_STRENGTH, settingsFor, type Difficulty } from './difficulty'
+import { FULL_STRENGTH, levelOf, settingsFor, type Difficulty } from './difficulty'
 import { clamp, hypot } from './math'
 import {
   accelerate,
@@ -13,7 +13,7 @@ import {
   RECOVER_SECONDS,
   SPRINT_SECONDS,
   TIRED,
-  GANTOISE_SQUAD,
+  gantoiseSquad,
   squadIdentity,
   type Identity,
   JOG,
@@ -24,6 +24,7 @@ import {
   turnToward,
 } from './player'
 import { goalXOf, inAttackingHalf, inCircle, inPitch, intoField, MODE, PITCH } from './pitch'
+import { rules } from './category'
 import {
   centerRestart,
   evaluateBallOut,
@@ -106,7 +107,10 @@ export interface NetSnapshot {
   st: string
   sd: string
   stop: number
-  /** Humans: controlled, charging, shotPower, passCharging, passPower, lift. */
+  /**
+   * Humans in seat order (the host first): controlled, charging, shotPower, passCharging,
+   * passPower, lift, team. An empty entry is a seat whose player left during the match.
+   */
   h: number[][]
   gt: TeamId
   sc: string
@@ -118,11 +122,22 @@ export interface NetSnapshot {
   subAt: number
   time: number
   ev: SimEvent[]
+  /** Players wearing a face mask (defending a penalty corner from the goal). */
+  mk?: number[]
   /** AI shot wind-ups: player index, progress 0..1, ... (so the backswing shows on the other end). */
   w?: number[]
 }
 
+/** One remote human's input for a simulation step (multiplayer host). */
+export interface RemoteInput {
+  actions: InputActions
+  basis: Basis
+  /** The player the guest's tackle took the ball from on their own screen (see `tackleTarget`). */
+  tackleClaim?: number
+}
+
 export interface HumanState {
+  /** The player this human steers; -1 when they left during the match (the computer takes over). */
   controlled: number
   team: TeamId
   charging: boolean
@@ -130,6 +145,28 @@ export interface HumanState {
   passCharging: boolean
   passPower: number
   lift: number
+  /** Match time until which this human's last tackle press still counts (see REMOTE_TACKLE_WINDOW). */
+  tackleUntil?: number
+}
+
+/**
+ * A remote human (a multiplayer guest) sees the match about 0.1 s late and their buttons reach the
+ * host about 0.1 s later. Checked only in the step it arrives, a tackle pressed when the opponent
+ * looked close then finds the stick beside the ball and almost always misses. So a guest's tackle
+ * stays active this long: it takes the ball as soon as the stick reaches it. The host's own human
+ * has no delay and keeps the single-step tackle.
+ */
+const REMOTE_TACKLE_WINDOW = 0.35
+/**
+ * A guest's tackle that hit on their screen is accepted while their player is still this close to
+ * the opponent with the ball (by then both have moved on for a moment).
+ */
+const CLAIM_REACH = 2.6
+
+/** A remote human still in the match, with their input for this step. */
+interface LiveHuman {
+  h: HumanState
+  input: RemoteInput
 }
 
 interface Windup {
@@ -167,6 +204,16 @@ export class Match {
   passCharging = false
   /** Lift dialled in by the user, 0..1. Builds while Space / LT is held. */
   lift = 0
+  /**
+   * Where this screen's player aims with the mouse while charging (world angle), or null. Only for
+   * drawing: the stick and the arrow point there while the body keeps facing where it runs.
+   */
+  mouseAim: number | null = null
+  /**
+   * Nobody plays on this screen: the computer steers every player, also the one that is
+   * `controlled`. For measuring the computer players against each other (and a demo).
+   */
+  spectate = false
   difficulty: Difficulty = FULL_STRENGTH
   readonly events: SimEvent[] = []
   private windups = new Map<number, Windup>()
@@ -174,10 +221,11 @@ export class Match {
   private shownWindups = new Map<number, number>()
   time = 0
   /**
-   * Multiplayer: the second human (team 1 when playing against each other, team 0 together).
-   * The first human uses the fields `controlled`, `charging`, `shotPower`, ... as before.
+   * Multiplayer: the other humans, in seat order (1 against 1 or together: one; 2 against 2:
+   * three). The first human (the host, always on team 0; on a guest, the guest themselves) uses
+   * the fields `controlled`, `charging`, `shotPower`, ... as before.
    */
-  human2: HumanState | null = null
+  others: HumanState[] = []
   /** Team of the human currently being processed (0 for the first human). */
   private userTeam: TeamId = 0
   /*
@@ -202,6 +250,12 @@ export class Match {
   private readonly parked = new Set<number>()
   /** Penalty corner set-up: where each player waits until the ball is injected. */
   private readonly cornerHold = new Map<number, { x: number; z: number; face: number }>()
+  /**
+   * The field players who defend a penalty corner from the goal wear a face mask: from the set-up
+   * until the ball is well away from that goal (or the next stop in play).
+   */
+  private readonly masked = new Set<number>()
+  private maskGoalX = 0
   /** After a corner injection: the goal (+1 / -1) where the ball must leave the circle before a goal counts. */
   private cornerExit = 0
   /** Computer players sprinting this step (they don't recover stamina meanwhile). */
@@ -237,6 +291,16 @@ export class Match {
 
   private restart: Restart | null = null
   private taker = 0
+  /**
+   * Where a human taker points a free hit, penalty corner or stroke (null = the usual direction),
+   * and how long they have been holding a direction. With the keys a short press turns the taker;
+   * holding on (SELF_PASS_HOLD) starts a self-pass at a free hit.
+   */
+  private takerAim: number | null = null
+  private takerHold = 0
+  static readonly SELF_PASS_HOLD = 0.3
+  /** How fast the taker turns (rad/s): slow enough to aim between the eight key directions. */
+  static readonly TAKER_TURN = 2.8
   private restrict: Restrict | null = null
   private whistleCool = 0.4
   private lastTouch: TeamId = 0
@@ -323,7 +387,8 @@ export class Match {
     return { x: this.restart.x, z: this.restart.z }
   }
 
-  step(dt: number, actions: InputActions, basis: Basis, actions2: InputActions | null = null, basis2: Basis | null = null): void {
+  /** `remote`: the input of each of `others` (multiplayer host), in the same order; null = none this step. */
+  step(dt: number, actions: InputActions, basis: Basis, remote: readonly (RemoteInput | null)[] = []): void {
     this.inputDevice = actions.device
     this.time += dt
     if (actions.toggleCamera && this.phase !== 'full') {
@@ -372,9 +437,16 @@ export class Match {
     if (!this.training && actions.switchPlayer && (this.phase === 'play' || (this.phase === 'set' && this.taker !== this.controlled))) {
       this.switchControl()
     }
-    const a2 = this.human2 && actions2 && basis2 ? actions2 : null
-    if (a2 && a2.switchPlayer && (this.phase === 'play' || (this.phase === 'set' && this.taker !== this.human2?.controlled))) {
-      this.asHuman2(() => this.switchControl())
+    // The other humans who are still playing and sent input for this step.
+    const live: LiveHuman[] = []
+    this.others.forEach((h, k) => {
+      const input = remote[k]
+      if (h.controlled >= 0 && input) live.push({ h, input })
+    })
+    for (const { h, input } of live) {
+      if (input.actions.switchPlayer && (this.phase === 'play' || (this.phase === 'set' && this.taker !== h.controlled))) {
+        this.asHuman(h, () => this.switchControl())
+      }
     }
 
     const prevX = this.ball.x
@@ -382,15 +454,18 @@ export class Match {
     const prevZ = this.ball.z
 
     this.handleUserStrike(dt, actions, basis)
-    if (a2 && basis2) this.asHuman2(() => this.handleUserStrike(dt, a2, basis2))
+    for (const { h, input } of live) this.asHuman(h, () => this.handleUserStrike(dt, input.actions, input.basis))
     if (this.phase === 'set') this.phaseTime += dt
     this.handleAiStrike(dt)
 
+    // Only the taker can self-pass, so at most one human wants to.
+    this.aimTaker(dt, actions, basis)
+    for (const { h, input } of live) this.asHuman(h, () => this.aimTaker(dt, input.actions, input.basis))
     const selfPass = this.wantsSelfPass(actions, basis)
-    const selfPass2 = a2 && basis2 ? this.asHuman2(() => this.wantsSelfPass(a2, basis2)) : false
-    this.movePlayers(dt, actions, basis, selfPass || selfPass2, a2, basis2)
+    const selfPasser = selfPass ? null : live.find(({ h, input }) => this.asHuman(h, () => this.wantsSelfPass(input.actions, input.basis)))
+    this.movePlayers(dt, actions, basis, selfPass || !!selfPasser, live)
     if (selfPass) this.giveBall(this.players[this.controlled])
-    else if (selfPass2 && this.human2) this.giveBall(this.players[this.human2.controlled])
+    else if (selfPasser) this.giveBall(this.players[selfPasser.h.controlled])
 
     if (this.phase === 'set') {
       this.pinTaker()
@@ -409,7 +484,7 @@ export class Match {
     // How long the carrier has been standing (almost) still: a ball that isn't moving is easy to win.
     const holder = this.ball.carrier !== null ? this.players[this.ball.carrier] : null
     this.carrierStill = holder && this.phase === 'play' && hypot(holder.vx, holder.vz) < 1.2 ? this.carrierStill + dt : 0
-    this.tackles(actions, a2)
+    this.tackles(actions, live)
 
     if (this.phase !== 'play' && this.phase !== 'set') return
 
@@ -478,6 +553,16 @@ export class Match {
       if (this.clock <= 0) this.endQuarter()
     }
     this.followPossession()
+  }
+
+  /** Is this player about to take a free hit, penalty corner or stroke? */
+  isTaking(index: number): boolean {
+    return this.phase === 'set' && this.taker === index
+  }
+
+  /** Does this player wear a face mask now (defending a penalty corner from the goal)? */
+  isMasked(index: number): boolean {
+    return this.masked.has(index)
   }
 
   /** Is this player sitting out a training session? */
@@ -740,6 +825,42 @@ export class Match {
     }
   }
 
+  /**
+   * Guest: put players and ball between two of the maker's pictures for drawing (`pa`/`pb` are
+   * the `p` lists of two snapshots, `ba`/`bb` their balls). Alpha above 1 carries the movement
+   * on a little past the newest picture, for when the next one is late.
+   */
+  beginRenderBetween(pa: number[], ba: number[], pb: number[], bb: number[], alpha: number): void {
+    if (this.rendering) return
+    this.rendering = true
+    const a = Math.max(0, Math.min(1.6, alpha))
+    this.players.forEach((p, i) => {
+      this.saved[i * 3] = p.x
+      this.saved[i * 3 + 1] = p.z
+      this.saved[i * 3 + 2] = p.facing
+      const o = i * 9
+      if (pb[o] === undefined || pa[o] === undefined) return
+      // Teleported (a restart): show the new place at once, no smearing across the pitch.
+      const jump = Math.abs(pb[o] - pa[o]) + Math.abs(pb[o + 1] - pa[o + 1]) > 3
+      const k = jump ? 1 : a
+      p.x = pa[o] + (pb[o] - pa[o]) * k
+      p.z = pa[o + 1] + (pb[o + 1] - pa[o + 1]) * k
+      let d = pb[o + 2] - pa[o + 2]
+      while (d > Math.PI) d -= Math.PI * 2
+      while (d < -Math.PI) d += Math.PI * 2
+      p.facing = pa[o + 2] + d * Math.min(1, k)
+    })
+    const b = this.ball
+    const o = 32 * 3
+    this.saved[o] = b.x
+    this.saved[o + 1] = b.y
+    this.saved[o + 2] = b.z
+    const k = Math.abs(bb[0] - ba[0]) + Math.abs(bb[2] - ba[2]) > 3 ? 1 : a
+    b.x = ba[0] + (bb[0] - ba[0]) * k
+    b.y = Math.max(0, ba[1] + (bb[1] - ba[1]) * k)
+    b.z = ba[2] + (bb[2] - ba[2]) * k
+  }
+
   /** Restore the real simulation state after drawing. */
   endRender(): void {
     if (!this.rendering) return
@@ -815,6 +936,7 @@ export class Match {
    * passCharging/passPower track the ground button, charging/shotPower the lifted one.
    */
   private handleUserStrike(dt: number, actions: InputActions, basis: Basis): void {
+    if (this.spectate) return
     const me = this.players[this.controlled]
     const can = me.hasBall || (this.phase === 'set' && this.taker === me.index && me.team === this.userTeam)
     if (!can) {
@@ -830,7 +952,7 @@ export class Match {
     this.lift = this.charging ? 1 : 0
     if (this.charging && (actions.shootReleased || (actions.shoot && !actions.shootHeld))) {
       const dir = this.aimVector(me, actions, basis)
-      const aimed = this.assistAim(me, dir.x, dir.z, this.shotPower >= SHOT_FROM, actions.device)
+      const aimed = this.assistAim(me, dir.x, dir.z, this.shotPower >= SHOT_FROM, actions.device, actions.aimActive)
       this.hit(me, aimed.x, aimed.z, this.shotPower, true)
       this.resetCharge()
       return
@@ -844,7 +966,7 @@ export class Match {
     if (this.passCharging && actions.passHeld) this.passPower = Math.min(1, this.passPower + dt / CHARGE_TIME)
     if (this.passCharging && (actions.passReleased || (actions.pass && !actions.passHeld))) {
       const dir = this.aimVector(me, actions, basis)
-      const aimed = this.assistAim(me, dir.x, dir.z, this.passPower >= SHOT_FROM, actions.device)
+      const aimed = this.assistAim(me, dir.x, dir.z, this.passPower >= SHOT_FROM, actions.device, actions.aimActive)
       this.hit(me, aimed.x, aimed.z, this.passPower, false)
       this.resetCharge()
     }
@@ -855,10 +977,11 @@ export class Match {
    * Aim assist for keyboard and touch, which only have 8 directions. A shot roughly towards
    * goal bends part of the way towards a random spot inside the goal; a pass roughly towards
    * a team-mate bends part of the way towards where they are running. Directions far off are
-   * left alone, and the bend is partial, so aiming still matters. No assist on a gamepad.
+   * left alone, and the bend is partial, so aiming still matters. No assist on a gamepad, nor
+   * when aiming precisely (right stick or the mouse: `aimed`).
    */
-  private assistAim(p: Player, dx: number, dz: number, shot: boolean, device: InputActions['device']): { x: number; z: number } {
-    if (device === 'gamepad') return { x: dx, z: dz }
+  private assistAim(p: Player, dx: number, dz: number, shot: boolean, device: InputActions['device'], aimed = false): { x: number; z: number } {
+    if (device === 'gamepad' || aimed) return { x: dx, z: dz }
     const facing = Math.atan2(dz, dx)
     const bend = (target: number, maxAngle: number, strength: number): { x: number; z: number } | null => {
       let d = target - facing
@@ -960,7 +1083,7 @@ export class Match {
     if (this.isHuman(carrier.index)) return
     // Penalty corner: first take the ball out of the circle (it dribbles out, see the movement).
     if (this.waitsOutsideCircle(carrier)) return
-    const level = settingsFor(carrier.team, this.difficulty)
+    const level = levelOf(carrier, this.difficulty)
     // A shot is telegraphed by a short backswing; the ball can still be tackled away meanwhile.
     const pending = this.windups.get(carrier.index)
     if (pending) {
@@ -997,13 +1120,38 @@ export class Match {
   }
 
   private wantsSelfPass(actions: InputActions, basis: Basis): boolean {
-    if (this.phase !== 'set' || this.taker !== this.controlled || this.restart?.kind === 'corner' || this.restart?.kind === 'stroke') return false
+    if (this.spectate || this.phase !== 'set' || this.taker !== this.controlled || this.restart?.kind === 'corner' || this.restart?.kind === 'stroke') return false
     if (this.players[this.controlled].team !== this.userTeam || this.charging || this.passCharging) return false
     const wish = this.wish(actions, basis)
+    // With the keys a direction first turns the taker (to aim the pass); holding on runs off with the ball.
+    if (actions.device === 'keyboard' && this.takerHold < Match.SELF_PASS_HOLD) return false
     return wish.mag > 0.45
   }
 
-  private movePlayers(dt: number, actions: InputActions, basis: Basis, selfPass: boolean, actions2: InputActions | null = null, basis2: Basis | null = null): void {
+  /**
+   * A human taking a set piece turns on the spot to aim it: with the direction keys or left
+   * stick, the right stick, or the mouse. (Called once for each human; only the taker's counts.)
+   */
+  private aimTaker(dt: number, actions: InputActions, basis: Basis): void {
+    if (this.spectate || this.phase !== 'set' || this.taker !== this.controlled) return
+    const p = this.players[this.taker]
+    if (!p || p.team !== this.userTeam) return
+    const wish = this.wish(actions, basis)
+    this.takerHold = wish.mag > 0.45 ? this.takerHold + dt : 0
+    let target: number | null = null
+    if (actions.aimActive) {
+      const aim = this.aimVector(p, actions, basis)
+      target = Math.atan2(aim.z, aim.x)
+    } else if (wish.mag > 0.2) target = Math.atan2(wish.z, wish.x)
+    if (target === null) return
+    let d = target - (this.takerAim ?? p.facing)
+    while (d > Math.PI) d -= Math.PI * 2
+    while (d < -Math.PI) d += Math.PI * 2
+    const max = Match.TAKER_TURN * dt
+    this.takerAim = (this.takerAim ?? p.facing) + Math.max(-max, Math.min(max, d))
+  }
+
+  private movePlayers(dt: number, actions: InputActions, basis: Basis, selfPass: boolean, live: readonly LiveHuman[] = []): void {
     const view = this.snapshot()
     const pressing = pressersOf(view)
     const wish = this.wish(actions, basis)
@@ -1011,8 +1159,9 @@ export class Match {
     const humans: { index: number; team: TeamId; actions: InputActions; basis: Basis; wish: { x: number; z: number; mag: number } }[] = [
       { index: this.controlled, team: this.players[this.controlled]?.team ?? 0, actions, basis, wish },
     ]
-    if (this.human2 && actions2 && basis2) {
-      humans.push({ index: this.human2.controlled, team: this.human2.team, actions: actions2, basis: basis2, wish: this.wish(actions2, basis2) })
+    if (this.spectate) humans.length = 0
+    for (const { h, input } of live) {
+      humans.push({ index: h.controlled, team: h.team, actions: input.actions, basis: input.basis, wish: this.wish(input.actions, input.basis) })
     }
     // A loose ball rolling towards a player: they turn to face it so the stick, not the feet, takes it.
     const ball = this.ball
@@ -1027,6 +1176,8 @@ export class Match {
     }
     const faceBall = (p: Player) => turnToward(p, Math.atan2(ball.z - p.z, ball.x - p.x), dt)
     const cornerSet = this.cornerHold.size > 0 && (this.phase === 'set' || this.strokeLive !== null)
+    // The corner is over once the ball is well out of the circle: masks off.
+    if (this.masked.size && this.phase === 'play' && Math.abs(ball.x - this.maskGoalX) > PITCH.circleR + 6) this.masked.clear()
     const attackingTeam = this.restart?.team
     for (const p of this.players) {
       if (this.parked.has(p.index)) continue
@@ -1057,7 +1208,10 @@ export class Match {
         const base = p.exhausted > 0 ? TIRED : sprinting ? SPRINT : JOG
         const speed = base * (p.hasBall ? 0.94 : 1)
         accelerate(p, wish.x * speed * Math.min(1, wish.mag), wish.z * speed * Math.min(1, wish.mag), dt)
-        if (actions.aimActive) {
+        // The right stick turns the player towards the aim. The mouse doesn't: the player keeps
+        // facing where they run and only the stick shows the aim (see Actors), so running with
+        // the keys while aiming doesn't make them glide sideways.
+        if (actions.aimActive && actions.device !== 'keyboard') {
           const aim = this.aimVector(p, actions, basis)
           turnToward(p, Math.atan2(aim.z, aim.x), dt)
         } else if (wish.mag > 0.2) {
@@ -1095,7 +1249,7 @@ export class Match {
           // Arrived (e.g. right next to the ball): still turn to face it, or the stick never gets there.
           if (desire.face !== null) turnToward(p, desire.face, dt)
         } else {
-          const level = settingsFor(p.team, this.difficulty)
+          const level = levelOf(p, this.difficulty)
           // Computer players have the same sprint energy as the user: they save it when low,
           // unless they are on the ball or pressing it, and slow down when they run out.
           const wants = desire.sprint || d > 10
@@ -1285,7 +1439,7 @@ export class Match {
     if (!best) return
     const speed = hypot(this.ball.vx, this.ball.vz)
     // On easier levels opponents often fail to stop a fast ball going past them.
-    const level = this.isHuman(best.index) ? FULL_STRENGTH : settingsFor(best.team, this.difficulty)
+    const level = this.isHuman(best.index) ? FULL_STRENGTH : levelOf(best, this.difficulty)
     const stopChance = best.role === 'GK' ? level.keeperSaveChance : level.interceptChance
     if (speed > 12 && stopChance < 1 && Math.random() > stopChance) {
       best.retrap = 0.3
@@ -1303,29 +1457,24 @@ export class Match {
     }
   }
 
-  private tackles(actions: InputActions, actions2: InputActions | null = null): void {
+  private tackles(actions: InputActions, live: readonly LiveHuman[] = []): void {
     if (actions.tackle && this.phase === 'play' && this.ball.carrier !== this.controlled) {
       this.emit({ kind: 'tackle', player: this.controlled, power: 0 })
     }
-    if (actions2?.tackle && this.human2 && this.phase === 'play' && this.ball.carrier !== this.human2.controlled) {
-      this.emit({ kind: 'tackle', player: this.human2.controlled, power: 0 })
+    for (const { h, input } of live) {
+      if (input.actions.tackle && this.phase === 'play' && this.ball.carrier !== h.controlled) {
+        this.emit({ kind: 'tackle', player: h.controlled, power: 0 })
+        h.tackleUntil = this.time + REMOTE_TACKLE_WINDOW
+      }
     }
     if (this.phase !== 'play' || this.ball.carrier === null) return
-    const carrier = this.players[this.ball.carrier]
     const trySteal = (p: Player, user: boolean): boolean => {
+      // The carrier now: an earlier tackle this step may have won the ball already.
+      if (this.ball.carrier === null) return false
+      const carrier = this.players[this.ball.carrier]
       if (p.team === carrier.team || p.retrap > 0) return false
-      const level = user ? FULL_STRENGTH : settingsFor(p.team, this.difficulty)
-      const stick = stickPoint(p)
-      const stickD = hypot(stick.x - this.ball.x, stick.z - this.ball.z)
-      const body = hypot(p.x - carrier.x, p.z - carrier.z)
-      const faceX = Math.cos(p.facing)
-      const faceZ = Math.sin(p.facing)
-      const toX = this.ball.x - p.x
-      const toZ = this.ball.z - p.z
-      const toLen = hypot(toX, toZ) || 1
-      const facingBall = (faceX * toX + faceZ * toZ) / toLen > 0.15
-      // Face to face with the stick on the ball, the bodies are about 1.6 m apart.
-      if (body < 1.9 && stickD < level.tackleReach && facingBall) {
+      const level = user ? FULL_STRENGTH : levelOf(p, this.difficulty)
+      if (this.inTackleRange(p, carrier, level.tackleReach)) {
         // Standing still with the ball: after a second or so every tackle gets more likely,
         // also on easy, so the ball can't be kept forever by not moving.
         const chance = level.tackleChance + (1 - level.tackleChance) * clamp((this.carrierStill - 1.2) / 3, 0, 1)
@@ -1334,15 +1483,28 @@ export class Match {
           this.emit({ kind: 'tackle', player: p.index, power: 0 })
           return false
         }
-        this.emit({ kind: 'steal', player: p.index, power: 1, victim: carrier.index })
-        this.giveBall(p)
-        p.think = 0.7
+        this.takeBall(p, carrier)
         return true
       }
       return false
     }
     if (actions.tackle) trySteal(this.players[this.controlled], true)
-    if (this.ball.carrier !== null && actions2?.tackle && this.human2) trySteal(this.players[this.human2.controlled], true)
+    // Remote humans whose screen showed the tackle hitting (see `tackleTarget`): the host accepts
+    // it while that opponent still has the ball and is still close.
+    for (const { h, input } of live) {
+      const claim = input.tackleClaim ?? -1
+      if (claim < 0 || this.ball.carrier !== claim) continue
+      const p = this.players[h.controlled]
+      const carrier = this.players[claim]
+      if (carrier.team === h.team || hypot(p.x - carrier.x, p.z - carrier.z) > CLAIM_REACH) continue
+      this.takeBall(p, carrier)
+      h.tackleUntil = 0
+    }
+    // Remote humans: a tackle pressed in the last REMOTE_TACKLE_WINDOW seconds still counts.
+    for (const h of this.others) {
+      if (h.controlled < 0 || (h.tackleUntil ?? 0) <= this.time || this.ball.carrier === null) continue
+      if (trySteal(this.players[h.controlled], true)) h.tackleUntil = 0
+    }
     if (this.ball.carrier === null) return
     const view = this.snapshot()
     for (const index of pressersOf(view)) {
@@ -1350,6 +1512,41 @@ export class Match {
       if (p.think > 0) continue
       if (trySteal(p, false)) break
     }
+  }
+
+  /**
+   * Would a tackle by `p` reach the carrier's ball right now? Face to face with the stick on the
+   * ball, the bodies are about 1.6 m apart.
+   */
+  private inTackleRange(p: Player, carrier: Player, reach: number): boolean {
+    const stick = stickPoint(p)
+    const stickD = hypot(stick.x - this.ball.x, stick.z - this.ball.z)
+    const body = hypot(p.x - carrier.x, p.z - carrier.z)
+    const toX = this.ball.x - p.x
+    const toZ = this.ball.z - p.z
+    const toLen = hypot(toX, toZ) || 1
+    const facingBall = (Math.cos(p.facing) * toX + Math.sin(p.facing) * toZ) / toLen > 0.15
+    return body < 1.9 && stickD < reach && facingBall
+  }
+
+  private takeBall(p: Player, carrier: Player): void {
+    this.emit({ kind: 'steal', player: p.index, power: 1, victim: carrier.index })
+    this.giveBall(p)
+    p.think = 0.7
+  }
+
+  /**
+   * Guest: does a tackle by this player hit, as the match looks on this screen? Returns the
+   * player it takes the ball from, or -1. The guest sends this with the button, and the host
+   * accepts it (a guest's screen runs about 0.2 s behind the host; judged on the host the same
+   * tackle would find the stick beside the ball).
+   */
+  tackleTarget(index: number): number {
+    if (this.phase !== 'play' || this.ball.carrier === null || index < 0) return -1
+    const p = this.players[index]
+    const carrier = this.players[this.ball.carrier]
+    if (p.team === carrier.team || p.retrap > 0) return -1
+    return this.inTackleRange(p, carrier, FULL_STRENGTH.tackleReach) ? carrier.index : -1
   }
 
   private fouls(): void {
@@ -1400,21 +1597,23 @@ export class Match {
     const humans = this.humanList()
     for (const h of humans) {
       if (carrier && carrier.team === h.team) {
-        // Our team won the ball: steer the carrier (in co-op, the human whose player is nearer).
-        const other = humans.find((o) => o !== h && o.team === h.team)
+        // Our team won the ball: steer the carrier (with two humans on the team, the one whose
+        // player is nearer).
         if (this.isHuman(carrier.index)) continue
         // The keeper clears the ball by themselves; the human takes over whoever receives it.
         if (carrier.role === 'GK') continue
-        if (other) {
-          const mine = this.players[h.get()]
-          const theirs = this.players[other.get()]
-          if (Math.hypot(theirs.x - carrier.x, theirs.z - carrier.z) < Math.hypot(mine.x - carrier.x, mine.z - carrier.z)) continue
-        }
+        const mine = this.players[h.get()]
+        const myDist = Math.hypot(mine.x - carrier.x, mine.z - carrier.z)
+        const nearer = humans.some((o) => {
+          if (o === h || o.team !== h.team) return false
+          const theirs = this.players[o.get()]
+          return Math.hypot(theirs.x - carrier.x, theirs.z - carrier.z) < myDist
+        })
+        if (nearer) continue
         h.set(carrier.index)
       } else if (carrier && (lastTeam === null || lastTeam === h.team)) {
-        // The other team won it: take the defender nearest the ball (not the other human's).
-        const other = humans.find((o) => o !== h)
-        h.set(this.nearestField(h.team, h.get(), other ? other.get() : -1))
+        // The other team won it: take the defender nearest the ball (not another human's).
+        h.set(this.nearestField(h.team, h.get(), humans.filter((o) => o !== h).map((o) => o.get())))
       }
     }
     this.lastCarrier = this.ball.carrier
@@ -1426,7 +1625,8 @@ export class Match {
     this.ball.carrier = p.index
     this.highBall = null
     p.hasBall = true
-    p.think = 0.55
+    // A moment to control the ball before deciding; a player with vision plays it on sooner.
+    p.think = this.isHuman(p.index) ? 0.55 : 0.25 + 0.3 * (1 - levelOf(p, this.difficulty).vision)
     this.onPlay(p, false)
     if (this.phase === 'set') {
       this.phase = 'play'
@@ -1449,7 +1649,7 @@ export class Match {
     this.ball.y = 0.16
     // Indoor (U10) hitting is not allowed, only pushing: a shot leaves the stick no faster than the
     // hardest push and stays on the floor unless it is lifted on purpose (allowed at goal).
-    const push = shot && MODE.indoor
+    const push = shot && !rules().hitting
     const hitSpeed = 11 + power * 21
     const base = shot ? (push ? Math.min(hitSpeed, PASS_MAX_SPEED) : hitSpeed) : PASS_MIN_SPEED + power * (PASS_MAX_SPEED - PASS_MIN_SPEED)
     const speed = base * (1 - (shot ? 0.25 : 0.3) * lift)
@@ -1544,21 +1744,30 @@ export class Match {
         }
       : null
     this.taker = this.pickTaker(restart)
+    this.takerAim = null
+    this.takerHold = 0
     this.cornerExit = 0
     this.cornerHold.clear()
+    this.masked.clear()
     if (restart.kind === 'corner') this.setupCorner(restart)
     if (restart.kind === 'stroke') this.setupStroke(restart)
     this.pinTaker()
     this.pushOpponents()
-    // Each human gets the taker if it's their restart, otherwise the player nearest the ball.
-    this.controlled = restart.team === 0 ? this.taker : this.nearestField(0, -1, this.human2 && this.human2.team === 0 ? this.human2.controlled : -1)
-    if (this.human2) {
-      const h2 = this.human2
-      h2.controlled = restart.team === h2.team && !(h2.team === 0) ? this.taker : this.nearestField(h2.team, -1, this.controlled)
-      h2.charging = false
-      h2.passCharging = false
-      h2.shotPower = 0
-      h2.passPower = 0
+    // Each human gets the taker if it's their restart (the first human of that team), otherwise
+    // the player nearest the ball that no other human steers.
+    const humans = this.humanList()
+    const assigned: number[] = []
+    humans.forEach((h, k) => {
+      if (restart.team === h.team && !assigned.includes(this.taker)) h.set(this.taker)
+      else h.set(this.nearestField(h.team, -1, [...assigned, ...humans.slice(k + 1).map((o) => o.get())]))
+      assigned.push(h.get())
+    })
+    for (const h of this.others) {
+      h.charging = false
+      h.passCharging = false
+      h.shotPower = 0
+      h.passPower = 0
+      h.tackleUntil = 0
     }
     this.lastCarrier = null
     this.message = RESTART_LABEL[restart.kind]
@@ -1593,6 +1802,8 @@ export class Match {
       const topX = (goalPositive ? PITCH.halfL : -PITCH.halfL) + (goalPositive ? -1 : 1) * (PITCH.circleR + 0.8)
       face = Math.atan2(-this.restart.z, topX - this.restart.x)
     }
+    // A human taker who has aimed: that way (the taker steps round the ball).
+    if (this.takerAim !== null && this.isHuman(this.taker)) face = this.takerAim
     p.facing = face
     p.x = this.restart.x - Math.cos(face) * 0.78
     p.z = this.restart.z - Math.sin(face) * 0.78
@@ -1609,7 +1820,7 @@ export class Match {
   /**
    * Penalty corner, U10 rules (KBHB / ARBH 2025-26): the ball on the back-line at least 10 m from
    * the post, the injector with a foot outside the field. Defending: the keeper in the goal and
-   * 3 defenders behind the back-line; all other defenders wait in the other circle (indoor: near
+   * 3 defenders (U12: 4, see category.ts) behind the back-line; all other defenders wait in the other circle (indoor: near
    * the far back-line) until the ball is played. Everyone except the injector stays outside the
    * circle and 5 m from the injector. The striker waits at the top of the circle to take the ball
    * outside it (a goal only counts once the ball has been out), two attackers wait at the sides
@@ -1656,20 +1867,26 @@ export class Match {
 
     const def = otherTeam(att)
     const keeper = this.players.find((p) => p.team === def && p.role === 'GK')
-    if (keeper) hold(keeper, goalX + into * 0.3, 0, r.x, r.z)
+    // The keeper and the defenders stand in one row on the goal line, between the posts.
+    if (keeper) hold(keeper, goalX + into * 0.05, 0, r.x, r.z)
     const defenders = this.players
       .filter((p) => p.team === def && p.role !== 'GK' && active(p))
       .sort((a, b) => Math.abs(a.x - goalX) - Math.abs(b.x - goalX))
-    const scale = PITCH.post / 1.83
-    const lineZ = [-2.7 * scale, 2.7 * scale, side * 4.6 * scale]
+    // On the goal line beside the keeper, with a face mask on: U10 three, U11/U12 four. Two by
+    // the posts, the others either side of the keeper (feet just behind the line, as the rule asks).
+    const lineZ = [-0.86 * PITCH.post, 0.86 * PITCH.post, side * 0.43 * PITCH.post, -side * 0.43 * PITCH.post]
+    this.maskGoalX = goalX
+    const onLine = Math.min(rules().cornerDefenders, lineZ.length)
     // The rest of the defenders: in the other circle (indoor: within 9 m of the far back-line).
     const farX = -goalX
     const farInto = -into
     let k = 0
-    const rest = defenders.length - 3
+    const rest = defenders.length - onLine
     defenders.forEach((p, i) => {
-      if (i < 3) hold(p, goalX - into * 0.8, lineZ[i], r.x, r.z)
-      else {
+      if (i < onLine) {
+        hold(p, goalX - into * 0.05, lineZ[i], r.x, r.z)
+        this.masked.add(p.index)
+      } else {
         hold(p, farX + farInto * (3.5 + (k % 2) * 2.5), (k - (rest - 1) / 2) * 3, goalX, 0)
         k++
       }
@@ -1755,7 +1972,7 @@ export class Match {
     if (r.kind === 'corner' || r.kind === 'stroke') return false
     if (p.team !== r.team) return true
     const everyone = r.kind === 'free' || r.kind === 'sideline' || r.kind === 'longcorner'
-    return everyone && !MODE.indoor && inAttackingHalf(r.x, attacksPositive(r.team, this.team0AttacksPositive))
+    return everyone && rules().everyoneAwayInAttackingHalf && inAttackingHalf(r.x, attacksPositive(r.team, this.team0AttacksPositive))
   }
 
   /** A computer team-mate of the taker at a free hit: not required, but stays out of the circle. */
@@ -1813,7 +2030,7 @@ export class Match {
         takerGuess = p.index
       }
     }
-    const everyone = (r.kind === 'free' || r.kind === 'sideline' || r.kind === 'longcorner') && !MODE.indoor && inAttackingHalf(r.x, attacksPositive(r.team, this.team0AttacksPositive))
+    const everyone = (r.kind === 'free' || r.kind === 'sideline' || r.kind === 'longcorner') && rules().everyoneAwayInAttackingHalf && inAttackingHalf(r.x, attacksPositive(r.team, this.team0AttacksPositive))
     for (const p of this.players) {
       if (this.parked.has(p.index) || p.index === takerGuess || r.kind === 'corner' || r.kind === 'stroke' || r.kind === 'center') continue
       if (p.team === r.team && !everyone) continue
@@ -1964,7 +2181,7 @@ export class Match {
   private resetSquad(): void {
     this.bench = []
     this.parkForMode()
-    const order = GANTOISE_SQUAD.map((_, i) => i)
+    const order = gantoiseSquad().map((_, i) => i)
     for (let i = order.length - 1; i > 0; i--) {
       const j = Math.floor(Math.random() * (i + 1))
       ;[order[i], order[j]] = [order[j], order[i]]
@@ -2053,14 +2270,14 @@ export class Match {
     this.controlled = this.switchOrder[0]
   }
 
-  private nearestField(team: TeamId, current = -1, exclude = -1): number {
+  private nearestField(team: TeamId, current = -1, exclude: readonly number[] = []): number {
     const defendsPositive = !attacksPositive(team, this.team0AttacksPositive)
     const gkOk = inCircle(this.ball.x, this.ball.z, defendsPositive)
     let best = current >= 0 ? current : team === 0 ? 0 : TEAM_SIZE
     let bestD = Infinity
     for (const p of this.players) {
-      // `exclude`: the other human's player, which must not be taken over.
-      if (p.team !== team || p.index === exclude || this.parked.has(p.index)) continue
+      // `exclude`: other humans' players, which must not be taken over.
+      if (p.team !== team || exclude.includes(p.index) || this.parked.has(p.index)) continue
       if (p.role === 'GK' && !gkOk) continue
       const d = hypot(p.x - this.ball.x, p.z - this.ball.z)
       if (d < bestD) {
@@ -2081,8 +2298,7 @@ export class Match {
       id.push(q.name, q.number, q.skin)
     }
     const b = this.ball
-    const hum = (c: number, ch: boolean, sp: number, pc: boolean, pp: number, l: number) => [c, ch ? 1 : 0, r(sp), pc ? 1 : 0, r(pp), r(l)]
-    const h2 = this.human2
+    const hum = (c: number, ch: boolean, sp: number, pc: boolean, pp: number, l: number, team: TeamId) => [c, ch ? 1 : 0, r(sp), pc ? 1 : 0, r(pp), r(l), team]
     return {
       p,
       id,
@@ -2097,7 +2313,10 @@ export class Match {
       st: this.stopTitle,
       sd: this.stopDetail,
       stop: r(this.stopTime),
-      h: [hum(this.controlled, this.charging, this.shotPower, this.passCharging, this.passPower, this.lift), h2 ? hum(h2.controlled, h2.charging, h2.shotPower, h2.passCharging, h2.passPower, h2.lift) : []],
+      h: [
+        hum(this.controlled, this.charging, this.shotPower, this.passCharging, this.passPower, this.lift, 0),
+        ...this.others.map((o) => (o.controlled >= 0 ? hum(o.controlled, o.charging, o.shotPower, o.passCharging, o.passPower, o.lift, o.team) : [])),
+      ],
       gt: this.goalTeam,
       sc: this.scorer,
       t0: this.team0AttacksPositive,
@@ -2108,16 +2327,18 @@ export class Match {
       subAt: r(this.subNoticeAt),
       time: r(this.time),
       ev: events,
+      mk: [...this.masked],
       w: [...this.windups].flatMap(([i, w]) => [i, r(1 - w.left / w.total)]),
     }
   }
 
   /**
-   * Guest: take over the host's state. The guest's own human (the second one) is put in the
-   * fields the HUD and camera read (`controlled`, `charging`, ...). Returns the players whose
-   * identity changed (a substitute came on), so their models can be rebuilt.
+   * Guest: take over the host's state. The guest's own human (seat `seat`, 1 or more) is put in
+   * the fields the HUD and camera read (`controlled`, `charging`, ...); the other humans go in
+   * `others`. Returns the players whose identity changed (a substitute came on), so their models
+   * can be rebuilt.
    */
-  applySnapshot(s: NetSnapshot): number[] {
+  applySnapshot(s: NetSnapshot, seat = 1): number[] {
     const changed: number[] = []
     this.players.forEach((q, i) => {
       const o = i * 9
@@ -2142,6 +2363,8 @@ export class Match {
     })
     this.parked.clear()
     for (const i of s.pk ?? []) this.parked.add(i)
+    this.masked.clear()
+    for (const i of s.mk ?? []) this.masked.add(i)
     const b = this.ball
     ;[b.x, b.y, b.z, b.vx, b.vy, b.vz] = s.b
     b.carrier = s.b[6] < 0 ? null : s.b[6]
@@ -2155,7 +2378,7 @@ export class Match {
     this.stopTitle = s.st
     this.stopDetail = s.sd
     this.stopTime = s.stop
-    const [mine, host] = [s.h[1], s.h[0]]
+    const mine = s.h[seat]
     if (mine && mine.length) {
       this.controlled = mine[0]
       this.charging = mine[1] === 1
@@ -2164,7 +2387,13 @@ export class Match {
       this.passPower = mine[4]
       this.lift = mine[5]
     }
-    if (this.human2 && host) this.human2.controlled = host[0]
+    this.others = []
+    s.h.forEach((e, k) => {
+      if (k === seat || !e || !e.length) return
+      // The host is always on team 0 (older snapshots have no team field).
+      const team: TeamId = e[6] === 1 ? 1 : 0
+      this.others.push({ controlled: e[0], team, charging: e[1] === 1, shotPower: e[2], passCharging: e[3] === 1, passPower: e[4], lift: e[5] })
+    })
     this.goalTeam = s.gt
     this.scorer = s.sc
     this.team0AttacksPositive = s.t0
@@ -2181,26 +2410,33 @@ export class Match {
     return changed
   }
 
-  /** Is this player steered by a human (either one)? */
+  /** Is this player steered by a human (any of them)? */
   isHuman(index: number): boolean {
-    return index === this.controlled || (this.human2 !== null && index === this.human2.controlled)
+    if (index < 0) return false
+    return (!this.spectate && index === this.controlled) || this.others.some((h) => h.controlled === index)
   }
 
-  /** Both humans as getter/setter pairs for their controlled player. */
+  /** The humans still in the match (the first human first), as getter/setter pairs for their player. */
   private humanList(): { team: TeamId; get: () => number; set: (i: number) => void }[] {
-    const list = [{ team: 0 as TeamId, get: () => this.controlled, set: (i: number) => (this.controlled = i) }]
-    const h2 = this.human2
-    if (h2) list.push({ team: h2.team, get: () => h2.controlled, set: (i: number) => (h2.controlled = i) })
+    const list = this.spectate ? [] : [{ team: 0 as TeamId, get: () => this.controlled, set: (i: number) => (this.controlled = i) }]
+    for (const h of this.others) {
+      if (h.controlled >= 0) list.push({ team: h.team, get: () => h.controlled, set: (i: number) => (h.controlled = i) })
+    }
+    return list
+  }
+
+  /** Players steered by a human, for the computer players to leave alone. */
+  private humanPlayers(): number[] {
+    const list = this.spectate ? [] : [this.controlled]
+    for (const h of this.others) if (h.controlled >= 0) list.push(h.controlled)
     return list
   }
 
   /**
-   * Run some per-human logic for the second human: their controlled player and charge state
-   * are swapped into the fields the first human uses, then swapped back.
+   * Run some per-human logic for another human: their controlled player and charge state are
+   * swapped into the fields the first human uses, then swapped back.
    */
-  private asHuman2<T>(fn: () => T): T {
-    const h = this.human2
-    if (!h) return fn()
+  private asHuman<T>(h: HumanState, fn: () => T): T {
     const swap = () => {
       ;[this.controlled, h.controlled] = [h.controlled, this.controlled]
       ;[this.charging, h.charging] = [h.charging, this.charging]
@@ -2246,8 +2482,8 @@ export class Match {
       ballVx: this.ball.vx,
       ballVz: this.ball.vz,
       carrier: this.ball.carrier,
-      controlled: this.controlled,
-      controlled2: this.human2 ? this.human2.controlled : -1,
+      humans: this.humanPlayers(),
+      struckBy: this.lastTouchBy[this.lastTouch],
       parked: this.parked,
       possession: this.ball.carrier !== null ? this.players[this.ball.carrier].team : this.lastTouch,
       team0AttacksPositive: this.team0AttacksPositive,

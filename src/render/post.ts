@@ -1,5 +1,6 @@
 import * as THREE from 'three'
 import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js'
+import { GFX } from './gfx'
 
 /**
  * Rendering: straight to the screen (no post-processing passes, which were too heavy),
@@ -7,14 +8,24 @@ import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment
  * reflections at almost no cost.
  */
 export class Post {
+  /** `ready`: resolves when the renderer can draw (WebGPU starts up in the background). */
   constructor(
     private readonly renderer: THREE.WebGLRenderer,
     private readonly scene: THREE.Scene,
     private readonly camera: THREE.PerspectiveCamera,
+    ready: Promise<unknown> = Promise.resolve(),
   ) {
+    scene.environmentIntensity = 0.2
+    if (GFX.webgpu && GFX.gpu) {
+      const gpu = GFX.gpu
+      void ready.then(() => {
+        const pmrem = new gpu.PMREMGenerator(renderer as unknown as InstanceType<typeof gpu.WebGPURenderer>)
+        scene.environment = pmrem.fromScene(new RoomEnvironment(), 0.04).texture
+      })
+      return
+    }
     const pmrem = new THREE.PMREMGenerator(renderer)
     scene.environment = pmrem.fromScene(new RoomEnvironment(), 0.04).texture
-    scene.environmentIntensity = 0.2
     pmrem.dispose()
   }
 

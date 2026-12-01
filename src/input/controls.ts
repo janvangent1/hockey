@@ -140,6 +140,13 @@ export class Controls {
     target.addEventListener('mousedown', (event) => {
       if (event.button === 0) this.mousePass = true
       if (event.button === 2) this.mouseShoot = true
+      this.pointerAt = performance.now()
+    })
+    // Where the mouse points (for aiming with the mouse) and when it last moved.
+    target.addEventListener('mousemove', (event) => {
+      this.pointerX = event.clientX
+      this.pointerY = event.clientY
+      this.pointerAt = performance.now()
     })
     target.addEventListener('mouseup', (event) => {
       if (event.button === 0) this.mousePass = false
@@ -255,6 +262,19 @@ export class Controls {
 
   private keyWasShoot = false
   private keyWasPass = false
+  private pointerX = 0
+  private pointerY = 0
+  private pointerAt = -Infinity
+
+  /**
+   * The mouse pointer (window coordinates) when the mouse is in use for aiming: it moved in the
+   * last 3 seconds, or a mouse button is down. Null otherwise, so keyboard-only play stays as it was.
+   */
+  aimPointer(): { x: number; y: number } | null {
+    if (this.lastDevice !== 'keyboard') return null
+    const recent = performance.now() - this.pointerAt < 3000
+    return recent || this.mousePass || this.mouseShoot ? { x: this.pointerX, y: this.pointerY } : null
+  }
 
   private passKeyDown(): boolean {
     return this.keys.has('Space') || this.keys.has('KeyK')
