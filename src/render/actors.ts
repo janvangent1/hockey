@@ -1,6 +1,7 @@
 import * as THREE from 'three'
 import { Match, type SimEvent, type UmpireSignal } from '../sim/match'
 import { MODE, PITCH } from '../sim/pitch'
+import { rules } from '../sim/category'
 import { attacksPositive, stickPoint } from '../sim/player'
 import type { Player } from '../sim/types'
 import type { OpponentTeam } from '../sim/teams'
@@ -96,6 +97,14 @@ function ik(a: THREE.Vector3, target: THREE.Vector3, l1: number, l2: number, pol
 }
 
 /* ---------------------------------------------------------------- poses */
+
+/** Fastest the body is drawn turning (rad/s); the sim turns players at most 11 rad/s. */
+const SHOWN_TURN = 18
+
+/** An angle difference brought to -π..π. */
+function wrapAngle(a: number): number {
+  return Math.atan2(Math.sin(a), Math.cos(a))
+}
 
 interface Pose {
   /** Stick heel (bottom of the shaft) in local space. */
@@ -343,6 +352,12 @@ interface Limb {
 }
 
 class Rig {
+  /** Face mask on or off (field players defending a penalty corner). */
+  setMask(on: boolean): void {
+    if (this.mask) this.mask.visible = on
+    this.body?.setMask(on)
+  }
+
   readonly root = new THREE.Group()
   readonly spine = new THREE.Group()
   readonly head = new THREE.Group()
@@ -356,6 +371,8 @@ class Rig {
   readonly team: number
   /** The rigged 3D body, once the model has loaded (otherwise the simple shapes are shown). */
   readonly body: ModelBody | null = null
+  /** The face mask on the simple shapes (field players only). */
+  private mask: THREE.Object3D | null = null
   private readonly hipH: number
   private readonly handT = [new THREE.Vector3(), new THREE.Vector3()] as [THREE.Vector3, THREE.Vector3]
   private readonly shaftT = new THREE.Vector3()
@@ -374,6 +391,15 @@ class Rig {
   private mvx = 0
   private mvz = 0
   private lastX = NaN
+  /** The facing the body is drawn with (follows the sim's, see `update`). */
+  private shownFacing = NaN
+
+  /** The aim arrow: straight ahead, or towards a world angle (aiming with the mouse). */
+  pointAim(angle: number | null): void {
+    const rel = angle === null || !Number.isFinite(this.shownFacing) ? 0 : wrapAngle(angle - this.shownFacing)
+    this.aim.position.set(1.05 * Math.cos(rel), 0.035, 1.05 * Math.sin(rel))
+    this.aim.rotation.y = -rel
+  }
   private lastZ = NaN
   dribble = Math.random() * 6
   oneHand = 0
@@ -504,6 +530,17 @@ class Rig {
       cage.rotation.y = Math.PI / 2
       this.head.add(cage)
     } else {
+      // Face mask for defending a penalty corner (shown only then); the face looks along +x here.
+      const mask = new THREE.Group()
+      const shell = part(new THREE.SphereGeometry(0.13, 16, 10, Math.PI - Math.PI / 2.7, Math.PI / 1.35, Math.PI * 0.3, Math.PI * 0.42), new THREE.MeshStandardMaterial({ color: 0xf2f2f2, roughness: 0.35, side: THREE.DoubleSide }), false)
+      shell.position.y = 0.1
+      mask.add(shell)
+      const slit = part(new THREE.BoxGeometry(0.02, 0.02, 0.15), mat(0x15171c, 0.5), false)
+      slit.position.set(0.125, 0.12, 0)
+      mask.add(slit)
+      mask.visible = false
+      this.head.add(mask)
+      this.mask = mask
       const hairMat = mat(HAIR[(p.number + p.team * 3) % HAIR.length], 0.9)
       const cap = part(new THREE.SphereGeometry(0.122, 14, 10, 0, Math.PI * 2, 0, Math.PI * 0.52), hairMat, false)
       cap.position.set(-0.012, 0.115, 0)
@@ -612,8 +649,8 @@ class Rig {
   start(kind: Action['kind'], power: number, side: number, lift = 0): void {
     const now = copyPose(this.pose)
     let keys: Action['keys']
-    // Indoor there is no hitting, only pushing: shots are drawn as a push, the stick stays low.
-    if (kind === 'shot' && MODE.indoor) kind = 'pass'
+    // Where hitting isn't allowed (the hall), shots are drawn as a push: the stick stays low.
+    if (kind === 'shot' && !rules().hitting) kind = 'pass'
     switch (kind) {
       case 'shot': {
         const follow = mix(IMPACT, FOLLOW, 0.45 + 0.55 * power, pose({}))
@@ -631,8 +668,8 @@ class Rig {
         break
       }
       case 'pass': {
-        // Indoor every pass is a push that ends low, without the follow-through of a hit.
-        const hard = power > 0.45 && !MODE.indoor
+        // Without hitting (the hall) every pass is a push that ends low, without the follow-through of a hit.
+        const hard = power > 0.45 && rules().hitting
         const out = hard ? mix(PUSH_OUT, FOLLOW, (power - 0.45) * 1.2, pose({})) : copyPose(PUSH_OUT)
         // Scoop / aerial: blade opens and the stick lifts the ball up and away.
         if (lift > 0.05) {
@@ -706,16 +743,26 @@ class Rig {
     if (isMe && (match.charging || match.passCharging)) {
       // Backswing grows with the charge, whichever button is held.
       const power = match.charging ? match.shotPower : match.passPower
-      // Indoor a push has no real backswing: the stick only draws back a little.
-      mix(ADDRESS, BACK_TOP, 0.1 + (MODE.indoor ? 0.2 : 0.9) * power, out)
+      // A push (no hitting, the hall) has no real backswing: the stick only draws back a little.
+      mix(ADDRESS, BACK_TOP, 0.1 + (rules().hitting ? 0.9 : 0.2) * power, out)
       // Dialling in lift opens the blade and drops the hips to get under the ball.
       out.roll -= match.lift * 0.9
       out.crouch += match.lift * 0.08
       out.lean += match.lift * 0.08
+      // Aiming with the mouse: the body keeps facing where it runs; the stick turns towards the
+      // aim (up to about 95° either way) and the chest turns a third of the way with it.
+      if (match.mouseAim !== null) {
+        const rel = Math.max(-1.65, Math.min(1.65, wrapAngle(match.mouseAim - p.facing)))
+        const c = Math.cos(rel)
+        const s = Math.sin(rel)
+        ;[out.hx, out.hz] = [out.hx * c - out.hz * s, out.hx * s + out.hz * c]
+        ;[out.gx, out.gz] = [out.gx * c - out.gz * s, out.gx * s + out.gz * c]
+        out.yaw -= rel * 0.35
+      }
       return out
     }
     const windup = match.windupOf(p.index)
-    if (windup !== null) return mix(ADDRESS, BACK_TOP, MODE.indoor ? 0.1 + 0.2 * smooth(windup) : 0.3 + 0.7 * smooth(windup), out)
+    if (windup !== null) return mix(ADDRESS, BACK_TOP, rules().hitting ? 0.3 + 0.7 * smooth(windup) : 0.1 + 0.2 * smooth(windup), out)
     if (p.hasBall) {
       // Indian dribble: the blade sweeps across the ball and flips between forehand and reverse.
       const s = Math.sin(this.dribble)
@@ -742,8 +789,18 @@ class Rig {
   }
 
   update(p: Player, match: Match, dt: number, ballLocal: THREE.Vector3): void {
+    const jumped = !Number.isFinite(this.lastX) || Math.hypot(p.x - this.lastX, p.z - this.lastZ) > 3
+    // The body is drawn turning at most SHOWN_TURN rad/s. Normal turns in the sim are slower and
+    // pass straight through; a sudden snap (the strike turns the player into the hit, e.g. a pass
+    // aimed sideways with the mouse) becomes a quick turn instead of a jump. Teleports snap.
+    if (jumped || dt <= 0 || !Number.isFinite(this.shownFacing)) this.shownFacing = p.facing
+    else {
+      const d = wrapAngle(p.facing - this.shownFacing)
+      const max = SHOWN_TURN * dt
+      this.shownFacing += Math.max(-max, Math.min(max, d))
+    }
     this.root.position.set(p.x, 0, p.z)
-    this.root.rotation.y = -p.facing
+    this.root.rotation.y = -this.shownFacing
     this.root.updateMatrix()
 
     // Animate from real movement, not the sim's velocity: during goals, breaks and pauses
@@ -1086,7 +1143,11 @@ class Umpire {
     private readonly minF: number,
     private readonly maxF: number,
   ) {
-    const blank = new THREE.CanvasTexture(document.createElement('canvas'))
+    // An empty shirt number. The canvas gets a (cleared) drawing: WebGPU can't read one that was never drawn on.
+    const empty = document.createElement('canvas')
+    empty.width = empty.height = 4
+    empty.getContext('2d')?.clearRect(0, 0, 4, 4)
+    const blank = new THREE.CanvasTexture(empty)
     this.body = new ModelBody(template, {
       shirt: 0xe2408a,
       shorts: 0x151515,
@@ -1289,8 +1350,8 @@ export class Actors {
   /** The umpire nearest the ball when the whistle went: the camera zooms in on them. */
   private focus: Umpire | null = null
   private readonly ring: THREE.Mesh
-  /** Multiplayer: ring under the other human's player (blue when on your team, red when against). */
-  private readonly ring2: THREE.Mesh
+  /** Multiplayer: a ring under each other human's player (blue when on your team, red when against). */
+  private readonly otherRings: THREE.Mesh[] = []
   private readonly marker: THREE.Mesh
   private readonly five: THREE.Mesh
   private readonly ball: THREE.Mesh
@@ -1318,14 +1379,19 @@ export class Actors {
     this.ring.rotation.x = -Math.PI / 2
     this.ring.renderOrder = 1
     scene.add(this.ring)
-    this.ring2 = new THREE.Mesh(
-      new THREE.RingGeometry(0.6, 0.74, 40),
-      new THREE.MeshBasicMaterial({ color: 0x7fd0ff, side: THREE.DoubleSide, transparent: true, opacity: 0.85, depthWrite: false, toneMapped: false }),
-    )
-    this.ring2.rotation.x = -Math.PI / 2
-    this.ring2.renderOrder = 1
-    this.ring2.visible = false
-    scene.add(this.ring2)
+    // Up to three other humans (2 against 2).
+    const otherRing = new THREE.RingGeometry(0.6, 0.74, 40)
+    for (let k = 0; k < 3; k++) {
+      const ring = new THREE.Mesh(
+        otherRing,
+        new THREE.MeshBasicMaterial({ color: 0x7fd0ff, side: THREE.DoubleSide, transparent: true, opacity: 0.85, depthWrite: false, toneMapped: false }),
+      )
+      ring.rotation.x = -Math.PI / 2
+      ring.renderOrder = 1
+      ring.visible = false
+      scene.add(ring)
+      this.otherRings.push(ring)
+    }
 
     const cone = new THREE.ConeGeometry(0.17, 0.32, 3)
     cone.rotateX(Math.PI)
@@ -1529,12 +1595,15 @@ export class Actors {
       rig.root.visible = !match.isParked(i)
       if (!rig.root.visible) return
       rig.update(p, match, dt, this.ballLocal)
+      rig.setMask(match.isMasked(i))
       rig.body?.setDetail(this.camPos.distanceToSquared(rig.root.position) < this.detailRange * this.detailRange)
 
       const isMe = p.index === match.controlled
       const charging = isMe && (match.charging || match.passCharging)
-      rig.aim.visible = isMe && (p.hasBall || charging)
+      // The arrow shows where the ball will go: with the ball, while charging, and when taking a set piece.
+      rig.aim.visible = isMe && (p.hasBall || charging || match.isTaking(i))
       if (rig.aim.visible) {
+        rig.pointAim(charging ? match.mouseAim : null)
         const power = match.charging ? match.shotPower : match.passCharging ? match.passPower : 0
         rig.aim.scale.set(1 + power * 2.6, 1, 1 + power * 0.4)
         ;(rig.aim.material as THREE.MeshBasicMaterial).color.setHex(match.charging ? 0xff6b3d : 0xffe08a)
@@ -1547,13 +1616,15 @@ export class Actors {
     this.ring.scale.setScalar(pulse)
     this.marker.position.set(me.x, 2.3 + Math.sin(this.t * 4) * 0.07, me.z)
     this.marker.rotation.y += dt * 2
-    const other = match.human2
-    this.ring2.visible = other !== null && other.controlled >= 0
-    if (other && this.ring2.visible) {
+    const others = match.others.filter((h) => h.controlled >= 0)
+    this.otherRings.forEach((ring, k) => {
+      const other = others[k]
+      ring.visible = other !== undefined
+      if (!other) return
       const o = match.players[other.controlled]
-      this.ring2.position.set(o.x, 0.04, o.z)
-      ;(this.ring2.material as THREE.MeshBasicMaterial).color.setHex(o.team === me.team ? 0x7fd0ff : 0xff5a5a)
-    }
+      ring.position.set(o.x, 0.04, o.z)
+      ;(ring.material as THREE.MeshBasicMaterial).color.setHex(o.team === me.team ? 0x7fd0ff : 0xff5a5a)
+    })
 
     // The distance to keep: 5 m outdoors, 3 m indoors; 5 m from the injector at a penalty corner.
     const mark = match.restartKind() === 'stroke' ? null : match.setPieceMark()

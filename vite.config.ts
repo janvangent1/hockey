@@ -50,8 +50,25 @@ function browserLog(): Plugin {
   }
 }
 
+/**
+ * Every build gets its own number. It is baked into the game (__BUILD__) and written next to it
+ * as version.json, which the game server reads: a browser still running an older build is told to
+ * reload, so everyone in the lobby plays the same version.
+ */
+const BUILD = Date.now().toString(36)
+function buildNumber(): Plugin {
+  return {
+    name: 'build-number',
+    apply: 'build',
+    generateBundle() {
+      this.emitFile({ type: 'asset', fileName: 'version.json', source: JSON.stringify({ build: BUILD }) })
+    },
+  }
+}
+
 export default defineConfig({
-  plugins: [browserLog()],
+  plugins: [browserLog(), buildNumber()],
+  define: { __BUILD__: JSON.stringify(BUILD) },
   server: {
     port: 5173,
     strictPort: true,

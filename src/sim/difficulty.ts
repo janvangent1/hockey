@@ -1,9 +1,12 @@
 /**
- * Difficulty only changes the opponent (team 1). The user's computer team-mates always play at
- * full strength (FULL_STRENGTH, the original game). The three levels soften the opponent AI:
+ * Difficulty only changes the opponent (team 1). The user's computer team-mates always play as
+ * TEAMMATE; the humans themselves at FULL_STRENGTH. The three levels soften the opponent AI:
  * 'hard' is what used to be 'normal'; the new 'normal' is a little harder than 'easy' (about a third
  * of the way from 'easy' to 'hard').
  */
+import type { Player } from './types'
+import { skillsOf } from './skills'
+
 export type DifficultyId = 'easy' | 'normal' | 'hard'
 
 export interface Difficulty {
@@ -40,6 +43,16 @@ export interface Difficulty {
   shotWindup: number
   /** 0..1: how keenly defenders pick up free attackers (0 = only hold their place in the shape). */
   marking: number
+  /**
+   * 0..1: how well a player reads the game on the ball: open passing lanes, passes into the run and
+   * into space, a cut-back instead of a blocked shot, shots placed away from the keeper, and how
+   * quickly they decide after receiving.
+   */
+  vision: number
+  /** 0..1: movement without the ball: offering for a pass, runs into the circle, the far post. */
+  movement: number
+  /** 0..1: defending as a team: cover behind the first defender, reading and cutting out passes. */
+  cover: number
   /** Also applies to the computer players of team 0 (two people against each other). */
   bothTeams?: boolean
 }
@@ -64,6 +77,9 @@ export const DIFFICULTIES: Record<DifficultyId, Difficulty> = {
     interceptChance: 0.35,
     shotWindup: 0.4,
     marking: 0,
+    vision: 0.2,
+    movement: 0.3,
+    cover: 0,
   },
   normal: {
     id: 'normal',
@@ -84,6 +100,9 @@ export const DIFFICULTIES: Record<DifficultyId, Difficulty> = {
     interceptChance: 0.47,
     shotWindup: 0.37,
     marking: 0.2,
+    vision: 0.45,
+    movement: 0.55,
+    cover: 0.3,
   },
   hard: {
     id: 'hard',
@@ -104,11 +123,14 @@ export const DIFFICULTIES: Record<DifficultyId, Difficulty> = {
     interceptChance: 0.7,
     shotWindup: 0.3,
     marking: 0.6,
+    vision: 0.75,
+    movement: 0.8,
+    cover: 0.65,
   },
 }
 
 /**
- * Full strength: the user's computer team-mates, and the humans themselves. Not offered in the menu.
+ * Full strength: the humans themselves (their tackles, traps). Not offered in the menu.
  */
 export const FULL_STRENGTH: Difficulty = {
   id: 'hard',
@@ -129,6 +151,26 @@ export const FULL_STRENGTH: Difficulty = {
   interceptChance: 1,
   shotWindup: 0.2,
   marking: 1,
+  vision: 1,
+  movement: 1,
+  cover: 1,
+}
+
+/**
+ * The user's computer team-mates: as clever as it gets (passing, running free, covering), but in a
+ * duel they are ordinary players, a notch above the hard opponent. They don't win every ball by
+ * themselves any more: the user makes the difference.
+ */
+export const TEAMMATE: Difficulty = {
+  ...FULL_STRENGTH,
+  label: 'Ploegmaat',
+  tackleReach: 0.98,
+  tackleChance: 0.6,
+  tackleCooldown: 0.45,
+  decisionDelay: 0.6,
+  shotError: 0.9,
+  keeperSaveChance: 0.85,
+  interceptChance: 0.85,
 }
 
 /**
@@ -145,9 +187,45 @@ export const VERSUS: Difficulty = {
   bothTeams: true,
 }
 
+const personal = new WeakMap<Difficulty, Map<string, Difficulty>>()
+
+/**
+ * The settings for one computer player: the level of their team, shaped by their own skills
+ * (skills.ts). A quick player runs a little faster, a playmaker sees and decides more, a
+ * ball-winner tackles and intercepts better, a marksman shoots harder and straighter.
+ */
+export function levelOf(p: Player, d: Difficulty): Difficulty {
+  const base = settingsFor(p.team, d)
+  let byPlayer = personal.get(base)
+  if (!byPlayer) personal.set(base, (byPlayer = new Map()))
+  const key = p.name + '#' + p.number + '#' + p.role
+  let made = byPlayer.get(key)
+  if (!made) {
+    const s = skillsOf(p)
+    const cap = (v: number) => Math.min(1, v)
+    made = {
+      ...base,
+      speed: base.speed * s.pace,
+      vision: cap(base.vision * s.passing),
+      passError: base.passError / s.passing,
+      decisionDelay: base.decisionDelay / s.passing,
+      recheckDelay: base.recheckDelay / s.passing,
+      movement: cap(base.movement * s.movement),
+      cover: cap(base.cover * s.defending),
+      tackleChance: cap(base.tackleChance * s.defending),
+      tackleReach: base.tackleReach * (1 + (s.defending - 1) * 0.3),
+      interceptChance: cap(base.interceptChance * s.defending),
+      shotError: base.shotError / s.shooting,
+      shotPower: cap(base.shotPower * s.shooting),
+    }
+    byPlayer.set(key, made)
+  }
+  return made
+}
+
 export const DIFFICULTY_ORDER: DifficultyId[] = ['easy', 'normal', 'hard']
 
-/** The settings that apply to a computer player: the user's team-mates play at full strength. */
+/** The settings that apply to a computer player: the user's team-mates play as TEAMMATE. */
 export function settingsFor(team: number, d: Difficulty): Difficulty {
-  return team === 1 || d.bothTeams ? d : FULL_STRENGTH
+  return team === 1 || d.bothTeams ? d : TEAMMATE
 }

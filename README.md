@@ -1,6 +1,6 @@
-# Gantoise Hockey — U10-B4
+# Gantoise Hockey
 
-Een 3D-hockeyspel voor in de browser, gemaakt voor de U10-B4 van Hockey club Gantoise. Je speelt altijd met Gantoise, 8 tegen 8 op het veld of 6 tegen 6 in de zaal, met de Belgische U10-regels.
+Een 3D-hockeyspel voor in de browser, oorspronkelijk gemaakt voor de U10-B4 van Hockey club Gantoise. Je speelt altijd met Gantoise, 8 tegen 8 op het veld of 6 tegen 6 in de zaal, met de Belgische jeugdregels van je leeftijdscategorie: kies **U10** of **U12** in het menu. In U10 speel je met de spelers van de U10-B4.
 
 Online te spelen op **https://hockey.jbouquet.be**.
 
@@ -8,12 +8,17 @@ Online te spelen op **https://hockey.jbouquet.be**.
 
 ## Wat zit erin
 
-- **Wedstrijd** tegen een computerploeg, in 3 moeilijkheden (makkelijk, normaal, moeilijk). Je eigen computerploegmaats spelen altijd op volle sterkte; de keeper speelt de bal na een redding zelf weg.
+- **Wedstrijd** tegen een computerploeg, in 3 moeilijkheden (makkelijk, normaal, moeilijk). De keeper speelt de bal na een redding zelf weg.
+- **Slimme computerspelers:** ze passen langs een tegenstander in plaats van erdoor, spelen de bal in de loop of in de ruimte, lopen vrij (twee ploegmaats bieden zich aan, de spits wacht voor doel, de verre middenvelder duikt naar de tweede paal), schieten naar de hoek waar de keeper niet staat en verdedigen samen: één gaat naar de bal, een tweede geeft rugdekking, en een pass wordt onderschept door wie hem leest. Hoe goed de tegenstander dat doet, hangt af van het niveau. Je eigen ploegmaats lezen het spel altijd op hun best.
+- **Elke speler is anders:** iedere speler heeft vijf eigenschappen (snelheid, passen, vrijlopen, verdedigen, schieten) en één specialiteit waarin hij duidelijk beter is: *Snel*, *Spelverdeler*, *Loopt slim vrij*, *Balafpakker* of *Scherpschutter*. De specialiteit staat op de spelerskaart naast de positie. Ze hangt vast aan de naam en het rugnummer, dus een speler is in elke wedstrijd dezelfde. Niemand is zwak: de andere eigenschappen blijven dicht bij het niveau van de ploeg. De eigenschappen tellen wanneer de computer de speler bestuurt; bestuur je hem zelf, dan loopt en schiet iedereen even goed.
 - **Veldhockey** in het Gantoise-stadion, of **zaalhockey** in een blaashal met boarding en een snellere bal.
 - **Training:** dribbel door 5 poortjes en scoor zo snel mogelijk. Gemist poortje = +2 s, je beste tijd wordt onthouden (apart voor veld en zaal).
-- **Multiplayer** met z'n tweeën via internet: een lobby met chat, kamers, en spraak met een microfoonknop.
-  - *Tegen elkaar:* de maker van de kamer speelt in de kleuren van Gantoise, de tweede speler in die van de Rode Leeuwen. Elke ploeg heet naar zijn speler (bv. "Team Lotte").
-  - *Samen:* allebei bij Gantoise, tegen een computerploeg.
+- **Multiplayer** met 2 tot en met 4 spelers via internet: een lobby met chat, kamers, en spraak met een microfoonknop. De andere spelers van elke ploeg speelt de computer.
+  - *Tegen elkaar (1 tegen 1):* de maker van de kamer speelt in de kleuren van Gantoise, de tweede speler in die van de Rode Leeuwen. Elke ploeg heet naar zijn speler (bv. "Team Lotte").
+  - *Ploegen (2 tegen 1 of 2 tegen 2):* met drie of vier, twee per ploeg. In de kamer kies je je ploeg met *Wissel van ploeg* (de maker blijft bij de Gantoise-kleuren). Starten kan zodra er in elke ploeg iemand zit.
+  - *Samen tegen de computer (2 tot en met 4):* iedereen bij Gantoise, tegen een computerploeg naar keuze. Starten kan vanaf twee spelers.
+  - Valt iemand weg tijdens een wedstrijd met drie of vier, dan neemt de computer die speler over en spelen de anderen verder.
+  - Een tackle telt zoals je hem op je eigen scherm ziet: is hij daar raak, dan krijg je de bal, ook al loopt je scherm als gast een fractie achter.
 - **Spelersnamen en wissels:** de ploeg van 10 wordt elke wedstrijd door elkaar gezet (ook de keeper), en de bank wisselt vanzelf bij een onderbreking. De tegenstander heeft ook conditie en wissels.
 - **Conditiebalk:** sprinten is beperkt; wie uitgeput is, loopt even trager.
 - **Scheidsrechters** fluiten met de echte FIH-gebaren (vrije slag, voetfout, gevaarlijk spel, strafcorner, strafbal, goal, …). De camera zoomt kort op de scheids.
@@ -22,8 +27,8 @@ Online te spelen op **https://hockey.jbouquet.be**.
 - **Geluid:** stick op bal, fluitje, juichend publiek. Alles wordt live gemaakt, er zijn geen geluidsbestanden. Met `M` zet je het geluid aan of uit.
 - **Tablets:** joystick en knoppen op het scherm.
 - **Oude computers en tablets:** het spel meet tijdens het spelen voortdurend hoe vlot het loopt. Hapert het, dan schakelt het stap voor stap grafische details uit (schaduwen, resolutie, publiek, belichting, en tot slot 30 beelden per seconde). Loopt het weer vlot, dan zet het ze stap voor stap terug aan. De stand wordt per toestel onthouden. Wordt het beeld niet vlotter door details uit te zetten, dan ligt de grens bij de browser zelf (bv. energiebesparing op batterij beperkt tot 30 beelden per seconde). Dan zet het spel de details terug aan, want lagere kwaliteit helpt dan toch niet. Een scherm of browser die minder dan 60 beelden per seconde toont (bv. 44), geldt als vlot zolang het spel dat ritme bijhoudt; losse haperingen tellen niet mee. Haalt het spel het ritme van het scherm niet, maar is het ook niet echt traag, dan probeert het af en toe een hogere stand. Loopt die ongeveer even vlot, dan blijft ze: de vertraging zat dan niet in het tekenen. Was een hogere stand te zwaar, dan probeert het spel die na 20 seconden en na 1 minuut opnieuw; lukt het twee keer niet, dan blijft het die stand tijdens dat bezoek met rust laten.
-- **Sterke grafische kaart:** op een computer vraagt het spel de browser om de aparte grafische kaart te gebruiken in plaats van de zuinige chip in de processor. Loopt het spel op de hoogste stand vlot aan het volle ritme van het scherm, dan schakelt het naar **ultra**: scherper beeld (meer pixels dan het scherm zelf) en schaduwen met dubbele resolutie. Wordt het daardoor merkbaar trager, dan gaat het terug (na twee pogingen niet meer). Tablets en gsm's krijgen geen ultra.
-- **Kwaliteit nakijken:** druk tijdens het spelen op **F**. Dan verschijnt een regel met de beelden per seconde, de huidige kwaliteitsstand (ultra, 0 = alles aan, 5 = laagst) en waarom die gekozen werd, het gemeten ritme van het scherm, de resolutie en de grafische kaart. Met `?kwaliteit=0` achter het adres (bv. `hockey.jbouquet.be/?kwaliteit=0`) staat de kwaliteit vast op die stand (`?kwaliteit=ultra` voor ultra), handig om te testen. Met `?simpel` speelt het spel met eenvoudige spelers in plaats van de 3D-spelermodellen (voor heel trage toestellen, of om te vergelijken).
+- **Sterke grafische kaart:** op een computer vraagt het spel de browser om de aparte grafische kaart te gebruiken in plaats van de zuinige chip in de processor. Loopt het spel op de hoogste stand vlot aan het volle ritme van het scherm, dan schakelt het naar **ultra**: scherper beeld (meer pixels dan het scherm zelf) en schaduwen met dubbele resolutie. Wordt het daardoor merkbaar trager, dan gaat het terug (na twee pogingen niet meer). Tablets en gsm's krijgen geen ultra. Op een computer met een recente browser tekent het spel met **WebGPU**, de opvolger van WebGL; op tablets, gsm's en oudere browsers blijft het WebGL, en start WebGPU niet, dan schakelt het spel vanzelf terug. Met `?renderer=webgl` of `?renderer=webgpu` achter het adres kies je zelf; met **F** zie je welke techniek en welke kaart gebruikt worden. Een website kan de grafische kaart niet zelf kiezen: ze kan er alleen om vragen. Tekent de browser toch met de ingebouwde chip van de processor (of zonder kaart), dan staat dat onderaan het menu, met de stappen voor jouw besturingssysteem (Windows, macOS, Linux) om de sterke kaart te gebruiken.
+- **Kwaliteit nakijken:** druk tijdens het spelen op **F**. Dan verschijnt een regel met de beelden per seconde, de huidige kwaliteitsstand (ultra, 0 = alles aan, 5 = laagst) en waarom die gekozen werd, het gemeten ritme van het scherm, de resolutie en de grafische kaart. Met `?kwaliteit=0` achter het adres (bv. `hockey.jbouquet.be/?kwaliteit=0`) staat de kwaliteit vast op die stand (`?kwaliteit=ultra` voor ultra), handig om te testen. Ben je online verbonden, dan staat er een regel **netwerk** bij: de heen-en-terugtijd naar de server en via welk Cloudflare-knooppunt, de tijd naar elke andere speler met erbij of dat **rechtstreeks** gaat of **via de server**, en bij een gast hoe regelmatig de beelden van de maker binnenkomen (met het aantal haperingen in de laatste 5 seconden). Met `?simpel` speelt het spel met eenvoudige spelers in plaats van de 3D-spelermodellen (voor heel trage toestellen, of om te vergelijken).
 
 | Zaalhockey | Training | Multiplayer-lobby |
 |---|---|---|
@@ -37,12 +42,15 @@ Online te spelen op **https://hockey.jbouquet.be**.
 | Sprinten | `Shift` | RT |
 | Pass / schot over de grond | `K` of linkermuisknop (tikken = pass, inhouden = schot) | A |
 | Door de lucht | `J` of rechtermuisknop | B |
+| Richten | muis: wijs de plek aan, de bal gaat naar de muis | rechterstick |
 | Tackelen | `L` | X |
 | Andere speler | `A` of `Tab` | LB |
 | Camera | `C` | RB |
 | In- en uitzoomen | `+` / `-` of muiswiel | kruisje ↑ / ↓ |
 | Menu | `Esc` | Start |
 | Chatten (multiplayer) | `Enter` | |
+
+Richten met de muis: zolang je een pass of schot oplaadt, draait je speler naar de muis en gaat de bal naar de plek die je aanwijst (hou de linkermuisknop op een ploegmaat en laat los). Lopen blijft op de toetsen. Raak je de muis niet aan, dan gaat de bal zoals vroeger in de richting waarin je speler kijkt, met een beetje hulp richting ploegmaat of goal.
 
 In het menu: `←` `→` of `1` `2` `3` kiest de moeilijkheid, `T` de tegenstander, `Enter` of spatie start. In het pauzemenu begint `R` de wedstrijd opnieuw.
 
@@ -54,9 +62,9 @@ Op een tablet of gsm zoom je met twee vingers op het veld (uit elkaar = inzoomen
 
 **Trillen:** bij een goal (drie korte trillingen als je scoort, één doffe als je tegen krijgt), een eigen schot, balverlies of balwinst, een redding van de keeper van de tegenstander en het eindsignaal. Dat werkt op Android-gsm's en met een Xbox-controller in Chrome of Edge. Alleen het toestel waarmee je speelt, trilt. Een iPhone laat websites niet trillen.
 
-## Regels (U10, België)
+## Regels (U10 en U12, België)
 
-Het spel volgt de U10-regels van de KBHB/ARBH (seizoen 2025-26). Bronnen:
+Het spel volgt de jeugdregels van de KBHB/ARBH. De tabel hieronder is U10. **U12** speelt volgens de 8×8-regels U10–U12 hetzelfde, op één verschil na: bij een strafcorner staan er **4 verdedigers** + keeper in de goal (veld en zaal). De tabel 2025-26 (eerste link) is niet meer online; als er voor U12 nog iets anders veranderde, staat dat er nog niet in. Bronnen:
 
 - [Tabel spelregels U7–U12](https://hockey.be/wp-content/uploads/2025/07/Table-des-regles-du-jeu-U7-U12-saison-2025-2026.pdf)
 - [Spelregels 8×8 U10–U12](https://hockey.be/wp-content/uploads/2019/12/2019-017-KBHB-spelregels-U10-U12-NL.pdf)
@@ -105,7 +113,7 @@ python deploy/serve.py --port 8766 --site dist --data deploy/data-local
 
 ## Online zetten (Raspberry Pi)
 
-Het spel is een statische site plus het kleine Python-servertje voor de lobby en de statistieken. Het draait op een Raspberry Pi achter een Cloudflare-tunnel. Alle spellogica draait in de browser; bij multiplayer rekent de browser van de kamermaker de wedstrijd uit. De Pi geeft alleen berichten door.
+Het spel is een statische site plus het kleine Python-servertje voor de lobby en de statistieken. Het draait op een Raspberry Pi achter een Cloudflare-tunnel. Alle spellogica draait in de browser; bij multiplayer rekent de browser van de kamermaker de wedstrijd uit. De wedstrijd zelf gaat rechtstreeks van browser naar browser (WebRTC), zodat ze niet langs Cloudflare en de server om moet; de server brengt de spelers alleen samen. Lukt een rechtstreekse verbinding niet (sommige school- of bedrijfsnetwerken), dan geeft de server de berichten door zoals vroeger.
 
 Zie [deploy/SETUP.md](deploy/SETUP.md) voor de installatie en het deployvenster (`deploy/deploy_hockey.py`).
 
@@ -127,7 +135,8 @@ src/
     match.ts    de wedstrijd: bal, spelers, fouten, spelhervattingen, multiplayer-snapshots
     rules.ts    bal uit, vrije slag, strafcorner, strafbal
     ai.ts       de computerspelers
-    pitch.ts    afmetingen veld en zaal, U10-instellingen
+    pitch.ts    afmetingen veld en zaal
+    category.ts leeftijdscategorieën: regels per categorie (veld en zaal) en de spelersnamen
     simtest.ts  spelregeltests
   render/     Three.js-weergave: stadion, spelers, scheidsrechters, HUD, geluid, kwaliteit
   camera/     camerastandpunten

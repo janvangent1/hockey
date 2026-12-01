@@ -1,9 +1,11 @@
 import { SHOT_FROM, type Match } from '../sim/match'
 import { MODE, PITCH } from '../sim/pitch'
 import type { Device } from '../sim/types'
+import { specialityOf } from '../sim/skills'
 import { DIFFICULTIES, DIFFICULTY_ORDER, type DifficultyId } from '../sim/difficulty'
 import { css, OPPONENTS, OPPONENT_ORDER, type OpponentId } from '../sim/teams'
 import type { GameMode } from '../sim/pitch'
+import { CATEGORIES, CATEGORY_ORDER, rules, type CategoryId } from '../sim/category'
 
 /**
  * Key labels by physical key (event.code). The game is played mostly in Belgium, so the
@@ -63,10 +65,14 @@ const PAD = [
 
 export type MenuMode = 'start' | 'pause'
 
+/** The sheets of the menu. */
+export type MenuTab = 'match' | 'training' | 'online'
+
 export interface MenuHandlers {
   onSelect(id: DifficultyId): void
   onOpponent(id: OpponentId): void
   onMode(mode: GameMode): void
+  onCategory(id: CategoryId): void
   onTraining(): void
   onPause(): void
   onStart(): void
@@ -101,6 +107,10 @@ export class Hud {
   private readonly options: HTMLElement[]
   private readonly opps: HTMLElement[]
   private readonly modes: HTMLElement[]
+  private readonly catSelect: HTMLSelectElement
+  private readonly card: HTMLElement
+  /** What the menu's choices are now, for the summary under the two crests. */
+  private readonly chosen = { level: '', mode: 'outdoor' as GameMode, cat: 'u10' as CategoryId }
   private readonly awayName: HTMLElement
   private readonly homeName: HTMLElement
   private readonly scorer: HTMLElement
@@ -118,11 +128,11 @@ export class Hud {
   constructor(parent: HTMLElement, handlers: MenuHandlers) {
     const cards = DIFFICULTY_ORDER.map((id) => {
       const d = DIFFICULTIES[id]
-      return `<button class="seg" data-diff="${id}" title="${d.blurb}">${d.label}</button>`
+      return `<button class="mopt" data-diff="${id}" title="${d.blurb}">${d.label}</button>`
     }).join('')
     const opponents = OPPONENT_ORDER.map((id) => {
       const o = OPPONENTS[id]
-      return `<button class="seg" data-opp="${id}"><span class="kit" style="background:${css(o.shirt)};border-color:${css(o.trim)}"></span>${o.name}</button>`
+      return `<button class="mopt" data-opp="${id}"><span class="kit" style="background:${css(o.shirt)};border-color:${css(o.trim)}"></span>${o.name}</button>`
     }).join('')
     parent.innerHTML = `
       <canvas class="view"></canvas>
@@ -162,39 +172,66 @@ export class Hud {
         <div class="banner" data-banner><div class="stripe"></div><span data-banner-text></span><em data-scorer></em></div>
       </div>
       <div id="menu">
-        <div class="card">
-          <h1>GANTOISE HOCKEY</h1>
-          <div class="choices">
-            <span class="pick">Niveau</span>
-            <div class="segs">${cards}</div>
-            <span class="pick">Spelvorm</span>
-            <div class="segs">
-              <button class="seg" data-mode="outdoor" title="Buiten in het Gantoise-stadion">Veld</button>
-              <button class="seg" data-mode="indoor" title="In de blaashal — boarding, snelle bal">Zaal</button>
+        <div class="card menuA" data-tab="match">
+          <header class="mhead">
+            <h1>GANTOISE HOCKEY</h1>
+            <div class="mtabs">
+              <button data-tabbtn="match">Wedstrijd<small>tegen de computer</small></button>
+              <button data-tabbtn="training">Training<small>poortjes op tijd</small></button>
+              <button data-tabbtn="online">Online<small>2 tot en met 4 spelers</small></button>
             </div>
-            <span class="pick">Tegen</span>
-            <div class="segs opps">${opponents}</div>
+            <button class="mq" data-helpbtn title="Besturing &amp; regels">?</button>
+          </header>
+          <div class="mbody">
+            <div class="mhero">
+              <div class="mtab mtab-match">
+                <div class="versus">
+                  <div><div class="crest home" data-cresthome>GAN</div><div class="team" data-teamhome>Gantoise</div></div>
+                  <i>tegen</i>
+                  <div><div class="crest away" data-crestaway></div><div class="team" data-teamaway></div></div>
+                </div>
+                <div class="mchips" data-chips></div>
+                <div class="loading" data-loading><div class="lbar"><div class="lfill2"></div></div><span data-loadtext>Spelers laden… 0%</span></div>
+                <div class="actions">
+                  <button class="primary" data-resume>Verder spelen</button>
+                  <button class="primary" data-start>Start wedstrijd</button>
+                  <button class="secondary" data-mpleave>Multiplayer verlaten</button>
+                </div>
+              </div>
+              <div class="mtab mtab-training">
+                <h2>Training</h2>
+                <p>Dribbel door de <b>5 poortjes</b> en scoor zo snel mogelijk. Een gemist poortje kost <b>2 seconden</b>. Je beste tijd wordt apart onthouden voor veld en zaal.</p>
+                <div class="actions"><button class="primary" data-training>Start training</button></div>
+              </div>
+            </div>
+            <div class="mset">
+              <label class="mrow"><span class="pick">Leeftijd</span>
+                <select data-catsel>${CATEGORY_ORDER.map((id) => `<option value="${id}">${CATEGORIES[id].label} · strafcorner met ${CATEGORIES[id].outdoor.cornerDefenders} verdedigers</option>`).join('')}</select>
+              </label>
+              <div class="mrow"><span class="pick">Spelvorm</span>
+                <div class="mopts">
+                  <button class="mopt" data-mode="outdoor" title="Buiten in het Gantoise-stadion">Veld</button>
+                  <button class="mopt" data-mode="indoor" title="In de blaashal — boarding, snelle bal">Zaal</button>
+                </div>
+              </div>
+              <div class="mrow matchonly"><span class="pick">Niveau</span><div class="mopts">${cards}</div></div>
+              <div class="mrow matchonly"><span class="pick">Tegenstander</span><div class="mopts two">${opponents}</div></div>
+            </div>
           </div>
-          <div class="loading" data-loading><div class="lbar"><div class="lfill2"></div></div><span data-loadtext>Spelers laden… 0%</span></div>
-          <div class="actions">
-            <button class="primary" data-resume>Verder spelen</button>
-            <button class="primary" data-start>Start wedstrijd</button>
+          <button class="mgpu" data-gpunote></button>
+          <div class="mscrim" data-helpclose></div>
+          <div class="mhelp">
+            <h2>Besturing &amp; regels <button class="secondary" data-helpclose>Sluiten</button></h2>
+          <div class="mgpusteps" data-gpusteps></div>
+          <p class="help">← → of 1 / 2 / 3 moeilijkheid · <span data-key="KeyT">T</span> tegenstander · Enter om te starten · Controller: stick + A</p>
+          <p class="help">Lopen: <b><span data-key="KeyW">Z</span> <span data-key="KeyA">Q</span> <span data-key="KeyS">S</span> <span data-key="KeyD">D</span></b> of de <b>pijltjestoetsen</b>, sprinten met <b>Shift</b>.</p>
+          <p class="help"><b><span data-key="KeyK">K</span></b> / <b>A</b> speelt de bal <b>over de grond</b>, <b><span data-key="KeyJ">J</span></b> / <b>B</b> <b>door de lucht</b>. Tik voor een zachte pass, houd langer in voor een harde pass; helemaal opladen (voorbij het streepje) is een <b>schot</b>. Tackelen: <b><span data-key="KeyL">L</span></b> / <b>X</b>.</p>
+          <p class="help"><b>Muis</b>: wijs een plek aan en hou de <b>linkermuisknop</b> in (rechts = door de lucht): de stick en de pijl draaien mee, de bal gaat naar de muis.</p>
+          <p class="help">Andere speler: <b><span data-key="KeyQ">A</span></b> / <b>Tab</b> / <b>LB</b> — nog eens drukken voor de volgende ploegmaat.</p>
+          <p class="help">Wissels gebeuren vanzelf bij een onderbreking (na een goal, bal uit, …).</p>
+          <p class="help" data-rulehelp></p>
+          <a class="adminlink" href="/admin" target="_blank" rel="noopener">Beheer (statistieken)</a>
           </div>
-          <div class="more">
-            <button class="link" data-training>Training</button>
-            <button class="link" data-mp>Multiplayer</button>
-            <button class="link" data-mpleave>Multiplayer verlaten</button>
-          </div>
-          <details class="howto">
-            <summary>Besturing &amp; regels</summary>
-            <p class="help">← → of 1 / 2 / 3 moeilijkheid · <span data-key="KeyT">T</span> tegenstander · Enter om te starten · Controller: stick + A</p>
-            <p class="help">Lopen: <b><span data-key="KeyW">Z</span> <span data-key="KeyA">Q</span> <span data-key="KeyS">S</span> <span data-key="KeyD">D</span></b> of de <b>pijltjestoetsen</b>, sprinten met <b>Shift</b>.</p>
-            <p class="help"><b><span data-key="KeyK">K</span></b> / <b>A</b> speelt de bal <b>over de grond</b>, <b><span data-key="KeyJ">J</span></b> / <b>B</b> <b>door de lucht</b>. Tik voor een zachte pass, houd langer in voor een harde pass; helemaal opladen (voorbij het streepje) is een <b>schot</b>. Tackelen: <b><span data-key="KeyL">L</span></b> / <b>X</b>.</p>
-            <p class="help">Andere speler: <b><span data-key="KeyQ">A</span></b> / <b>Tab</b> / <b>LB</b> — nog eens drukken voor de volgende ploegmaat.</p>
-            <p class="help">Wissels gebeuren vanzelf bij een onderbreking (na een goal, bal uit, …).</p>
-            <p class="help">U10-regels (KBHB): vrije slag op 5 m (zaal 3 m), hoge bal enkel op doel, strafcorner met 3 verdedigers + keeper.</p>
-            <a class="adminlink" href="/admin" target="_blank" rel="noopener">Beheer (statistieken)</a>
-          </details>
         </div>
       </div>`
     this.root = parent
@@ -249,6 +286,19 @@ export class Hud {
     }
     this.modes = Array.from(parent.querySelectorAll('[data-mode]')) as HTMLElement[]
     for (const el of this.modes) el.addEventListener('click', () => handlers.onMode(el.dataset.mode as GameMode))
+    this.catSelect = q('[data-catsel]') as HTMLSelectElement
+    this.catSelect.addEventListener('change', () => handlers.onCategory(this.catSelect.value as CategoryId))
+    // Arrow keys in the list pick an age; they must not also change the level behind it.
+    this.catSelect.addEventListener('keydown', (e) => e.stopPropagation())
+    this.card = q('.menuA')
+    for (const el of Array.from(parent.querySelectorAll('[data-tabbtn]')) as HTMLElement[]) el.addEventListener('click', () => {
+      // Online has no sheet of its own: the button goes straight to the lobby.
+      if (el.dataset.tabbtn === 'online') handlers.onMultiplayer()
+      else this.setTab(el.dataset.tabbtn as MenuTab)
+    })
+    q('[data-helpbtn]').addEventListener('click', () => this.card.classList.toggle('help'))
+    for (const el of Array.from(parent.querySelectorAll('[data-helpclose]')) as HTMLElement[]) el.addEventListener('click', () => this.card.classList.remove('help'))
+    this.setTab('match')
     this.opps = Array.from(parent.querySelectorAll('[data-opp]')) as HTMLElement[]
     for (const el of this.opps) el.addEventListener('click', () => handlers.onOpponent(el.dataset.opp as OpponentId))
     this.awayName = q('[data-awayname]')
@@ -260,7 +310,6 @@ export class Hud {
     this.startBtn.addEventListener('click', () => handlers.onStart())
     q('[data-training]').addEventListener('click', () => handlers.onTraining())
     this.resume.addEventListener('click', () => handlers.onResume())
-    q('[data-mp]').addEventListener('click', () => handlers.onMultiplayer())
     q('[data-mpleave]').addEventListener('click', () => handlers.onLeaveMultiplayer())
     const mic = q('[data-gmic]')
     mic.addEventListener('mousedown', (e) => e.stopPropagation())
@@ -289,13 +338,15 @@ export class Hud {
   setMultiplayer(on: boolean): void {
     this.multiplayer = on
     const show = (sel: string, visible: boolean) => ((this.root.querySelector(sel) as HTMLElement).style.display = visible ? '' : 'none')
-    show('[data-mp]', !on)
     show('[data-mpleave]', on)
     show('[data-training]', !on)
     show('[data-start]', !on)
     show('[data-gmic]', on)
     show('[data-gchat]', on)
     document.body.classList.toggle('mp', on)
+    // Online the room decides: no sheets to switch, only carrying on or leaving.
+    this.card.classList.toggle('mp', on)
+    if (on) this.setTab('match')
     if (!on) this.chatMsgs.innerHTML = ''
   }
 
@@ -367,6 +418,55 @@ export class Hud {
 
   selectMode(mode: GameMode): void {
     for (const el of this.modes) el.classList.toggle('on', el.dataset.mode === mode)
+    this.chosen.mode = mode
+    this.summarise()
+  }
+
+  /**
+   * The weak graphics card is drawing the game: a line at the bottom of the menu, and the steps to
+   * switch at the top of the help panel (which the line opens). Null: nothing to say.
+   */
+  setGpuAdvice(advice: { line: string; steps: string[] } | null): void {
+    const note = this.root.querySelector('[data-gpunote]') as HTMLElement
+    const steps = this.root.querySelector('[data-gpusteps]') as HTMLElement
+    this.card.classList.toggle('gpu', advice !== null)
+    note.textContent = advice ? `⚠ ${advice.line} Hoe los ik dat op?` : ''
+    steps.replaceChildren()
+    if (!advice) return
+    const title = document.createElement('b')
+    title.textContent = 'Sterke grafische kaart gebruiken'
+    const list = document.createElement('ol')
+    for (const s of advice.steps) list.appendChild(Object.assign(document.createElement('li'), { textContent: s }))
+    steps.append(title, list)
+    note.onclick = () => this.card.classList.add('help')
+  }
+
+  /** The menu's three sheets: a match against the computer, the training, playing online. */
+  get tab(): MenuTab {
+    return (this.card.dataset.tab as MenuTab) ?? 'match'
+  }
+
+  setTab(tab: MenuTab): void {
+    this.card.dataset.tab = tab
+    for (const el of Array.from(this.card.querySelectorAll('[data-tabbtn]')) as HTMLElement[]) el.classList.toggle('on', el.dataset.tabbtn === tab)
+  }
+
+  /** The line under the crests ("U10 · 8 tegen 8 op het veld · Normaal"). */
+  private summarise(): void {
+    const cat = CATEGORIES[this.chosen.cat]?.label ?? ''
+    const venue = this.chosen.mode === 'indoor' ? '6 tegen 6 in de zaal' : '8 tegen 8 op het veld'
+    const chips = [cat, venue, this.chosen.level].filter(Boolean)
+    ;(this.root.querySelector('[data-chips]') as HTMLElement).innerHTML = chips.map((c) => `<span>${c}</span>`).join('')
+  }
+
+  /** Highlight the age category, and put its rules in the menu's help text. */
+  selectCategory(id: CategoryId): void {
+    this.catSelect.value = id
+    this.chosen.cat = id
+    this.summarise()
+    const c = CATEGORIES[id]
+    const help = this.root.querySelector('[data-rulehelp]') as HTMLElement
+    help.textContent = `${c.label}-regels (KBHB): vrije slag op 5 m (zaal 3 m), hoge bal enkel op doel, strafcorner met ${c.outdoor.cornerDefenders} verdedigers + keeper.`
   }
 
   /** Shown instead of the difficulty (multiplayer against each other: "TEGEN ELKAAR"). */
@@ -386,6 +486,8 @@ export class Hud {
     const o = OPPONENTS[id]
     for (const el of this.opps) el.classList.toggle('on', el.dataset.opp === id)
     this.awayName.textContent = o.short
+    ;(this.root.querySelector('[data-crestaway]') as HTMLElement).textContent = o.short
+    ;(this.root.querySelector('[data-teamaway]') as HTMLElement).textContent = o.name
     // Team colour used by the scoreboard bar and the away goal banner.
     document.documentElement.style.setProperty('--harbour', css(o.shirt))
     document.documentElement.style.setProperty('--harbour-text', o.number)
@@ -395,6 +497,9 @@ export class Hud {
     this.menu.style.display = 'flex'
     // The match info behind the menu (hints, bench, minimap, ...) would only clutter it.
     this.root.classList.add('menu-open')
+    this.card.classList.remove('help')
+    this.card.classList.toggle('paused', mode === 'pause')
+    if (mode === 'pause') this.setTab('match')
     this.resume.style.display = mode === 'pause' ? 'inline-block' : 'none'
     this.startBtn.textContent = mode === 'pause' ? 'Opnieuw beginnen' : 'Start wedstrijd'
     // Paused: carrying on is the main button, starting over the quiet one.
@@ -410,6 +515,8 @@ export class Hud {
 
   select(id: DifficultyId): void {
     for (const el of this.options) el.classList.toggle('on', el.dataset.diff === id)
+    this.chosen.level = DIFFICULTIES[id].label
+    this.summarise()
   }
 
   update(match: Match, device: Device, padConnected: boolean): void {
@@ -444,7 +551,8 @@ export class Hud {
     const player = match.players[match.controlled]
     this.num.textContent = String(player.number)
     this.name.textContent = player.name.toUpperCase()
-    this.role.textContent = player.label
+    // The position and what this player is good at, e.g. "CM · Spelverdeler".
+    this.role.textContent = player.role === 'GK' ? player.label : `${player.label} · ${specialityOf(player)}`
     this.staminaFill.style.width = `${Math.round(player.stamina * 100)}%`
     this.stamina.classList.toggle('low', player.stamina < 0.3)
     this.stamina.classList.toggle('tired', player.exhausted > 0)
@@ -486,8 +594,8 @@ export class Hud {
     this.power.classList.toggle('pass', !shot)
     this.power.classList.toggle('air', match.charging)
     this.powerKind.textContent = match.charging ? 'LUCHT' : 'GROND'
-    // Indoor there is no hitting: a full charge is a hard push.
-    this.powerLabel.textContent = shot ? (MODE.indoor ? 'HARDE PUSH' : 'SCHOT') : 'PASS'
+    // Without hitting (the hall) a full charge is a hard push.
+    this.powerLabel.textContent = shot ? (rules().hitting ? 'SCHOT' : 'HARDE PUSH') : 'PASS'
     this.fill.style.width = `${Math.round(value * 100)}%`
     this.drawMap(match)
   }

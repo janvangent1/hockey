@@ -1,31 +1,69 @@
 import { DIFFICULTIES, DIFFICULTY_ORDER, type DifficultyId } from '../sim/difficulty'
 import { OPPONENTS, OPPONENT_ORDER, type OpponentId } from '../sim/teams'
 import type { GameMode } from '../sim/pitch'
-import type { RoomView } from './net'
+import { CATEGORIES, CATEGORY_ORDER } from '../sim/category'
+import { canStart, lineup, type OnlinePlayer, type RoomMember, type RoomMode, type RoomView } from './net'
+import type { CategoryId } from '../sim/category'
 
 export interface LobbyHandlers {
   onConnect(name: string): void
-  onCreate(settings: { mode: 'versus' | 'coop'; game: GameMode; difficulty: DifficultyId; opponent: OpponentId }): void
+  onCreate(settings: RoomSettings): void
   onJoin(room: string): void
   onLeave(): void
   onStart(): void
+  /** 2 against 2: move to the other team. */
+  onTeam(): void
   onChat(text: string): void
   onMic(): void
   onClose(): void
+  /** One of the menu's other sheets was picked in the lobby's header. */
+  onTab(tab: 'match' | 'training'): void
 }
 
-const MODE_LABEL = { versus: 'Tegen elkaar', coop: 'Samen' }
+/** What a new room plays: chosen here in the lobby, starting from the main menu's choices. */
+export interface RoomSettings {
+  mode: RoomMode
+  game: GameMode
+  difficulty: DifficultyId
+  opponent: OpponentId
+  category: CategoryId
+}
+
+const MODE_LABEL: Record<RoomMode, string> = { versus: 'Tegen elkaar', coop: 'Samen', duo: 'Ploegen' }
+const MODE_SHORT: Record<RoomMode, string> = { versus: '1 tegen 1', duo: '2 tegen 1 of 2 tegen 2', coop: '2 tot en met 4 tegen de computer' }
+const MODE_HELP: Record<RoomMode, string> = {
+  versus: '1 tegen 1: jij speelt met Gantoise, de tweede speler met de andere ploeg.',
+  duo: 'Met drie (2 tegen 1) of vier (2 tegen 2); iedereen kiest een ploeg in de kamer. De computer vult de rest.',
+  coop: 'Met 2 tot en met 4 bij Gantoise, samen tegen de computer.',
+}
+const MODE_ORDER: RoomMode[] = ['versus', 'duo', 'coop']
+const SAVED_KEY = 'fieldhockey.roomsettings'
+const STATE_LABEL = { '': '', room: 'in een kamer', playing: 'speelt' }
+
+/** The name a team plays under against other people: "Team Lotte", or "Team Lotte & Jan". */
+export function teamName(members: RoomMember[], team: 0 | 1): string {
+  const names = members.filter((m) => m.team === team).map((m) => m.name)
+  return names.length ? `Team ${names.join(' & ')}` : 'Computer'
+}
+
+/** Three letters for the scoreboard: "LOT", or the initials of two players, "L&J". */
+export function teamShort(members: RoomMember[], team: 0 | 1): string {
+  const names = members.filter((m) => m.team === team).map((m) => m.name.trim() || '?')
+  if (names.length >= 2) return `${names[0][0]}&${names[1][0]}`.toUpperCase()
+  return (names[0] ?? 'CPU').slice(0, 3).toUpperCase()
+}
 const GAME_LABEL = { outdoor: 'Veldhockey', indoor: 'Zaalhockey' }
 
 function esc(text: string): string {
   return text.replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c] ?? c)
 }
 
-/** What a room is: "Tegen elkaar · Veldhockey · Normaal · Rode Leeuwen". */
-export function roomSummary(r: Pick<RoomView, 'mode' | 'game' | 'difficulty' | 'opponent'>): string {
+/** What a room is: "Tegen elkaar · Veldhockey U10 · Normaal · Rode Leeuwen". */
+export function roomSummary(r: Pick<RoomView, 'mode' | 'game' | 'difficulty' | 'opponent' | 'category'>): string {
+  const field = `${GAME_LABEL[r.game]} ${CATEGORIES[r.category]?.label ?? 'U10'}`
   // Against each other there is no computer opponent to pick, and no difficulty.
-  if (r.mode === 'versus') return [MODE_LABEL[r.mode], GAME_LABEL[r.game]].join(' · ')
-  return [MODE_LABEL[r.mode], GAME_LABEL[r.game], DIFFICULTIES[r.difficulty]?.label ?? r.difficulty, 'tegen ' + (OPPONENTS[r.opponent]?.name ?? r.opponent)].join(' · ')
+  if (r.mode !== 'coop') return [MODE_LABEL[r.mode], field].join(' · ')
+  return [MODE_LABEL[r.mode], field, DIFFICULTIES[r.difficulty]?.label ?? r.difficulty, 'tegen ' + (OPPONENTS[r.opponent]?.name ?? r.opponent)].join(' · ')
 }
 
 /**
@@ -36,7 +74,9 @@ export class Lobby {
   private readonly el: HTMLElement
   private readonly q: (s: string) => HTMLElement
   private youAre: 'host' | 'guest' | null = null
-  private roomFull = false
+  private settings: RoomSettings = { mode: 'versus', game: 'outdoor', difficulty: 'normal', opponent: 'leeuwen', category: 'u10' }
+  /** This browser's id on the server, to mark "jij" in the list of who is online. */
+  me = ''
   readonly chatBox: HTMLElement
 
   constructor(parent: HTMLElement, h: LobbyHandlers) {
@@ -45,9 +85,16 @@ export class Lobby {
     el.id = 'lobby'
     el.innerHTML = `
       <div class="card lobbycard">
-        <button class="lclose" data-lclose title="Terug naar het menu">✕</button>
-        <div class="kicker">ONLINE · met z'n tweeën</div>
-        <h1>MULTIPLAYER</h1>
+        <header class="lhead">
+          <h1>GANTOISE HOCKEY</h1>
+          <div class="ltabs">
+            <button data-ltab="match">Wedstrijd<small>tegen de computer</small></button>
+            <button data-ltab="training">Training<small>poortjes op tijd</small></button>
+            <button class="on">Online<small>2 tot en met 4 spelers</small></button>
+          </div>
+          <button class="lclose" data-lclose title="Terug naar het menu">✕</button>
+        </header>
+        <div class="lbody">
         <div class="lstatus" data-lstatus></div>
         <div class="lname" data-lnamebox>
           <label>Jouw naam <input data-lname maxlength="16" placeholder="bv. Jeroom" autocomplete="off"></label>
@@ -56,23 +103,27 @@ export class Lobby {
         <div class="lmain" data-lmain>
           <div class="lcol">
             <div data-lroomsbox>
+              <div class="pick">Wie is online</div>
+              <div class="lonline" data-lonline></div>
               <div class="pick">Open kamers</div>
               <div class="lrooms" data-lrooms></div>
               <div class="pick">Nieuwe kamer maken</div>
+              <div class="lmodes">${MODE_ORDER.map((m) => `<button data-lmode="${m}"><b>${MODE_LABEL[m]}</b><span>${MODE_SHORT[m]}</span></button>`).join('')}</div>
               <div class="lcreate">
-                <select data-lmode>${options<'versus' | 'coop'>(['versus', 'coop'], (m) => MODE_LABEL[m])}</select>
-                <select data-lgame>${options(['outdoor', 'indoor'] as GameMode[], (g) => GAME_LABEL[g])}</select>
-                <select data-ldiff>${options(DIFFICULTY_ORDER, (d) => DIFFICULTIES[d].label)}</select>
-                <select data-lopp>${options(OPPONENT_ORDER, (o) => OPPONENTS[o].name)}</select>
+                <select data-lcat title="Leeftijd">${options(CATEGORY_ORDER, (c) => CATEGORIES[c].label)}</select>
+                <select data-lgame title="Veld of zaal">${options(['outdoor', 'indoor'] as GameMode[], (g) => GAME_LABEL[g])}</select>
+                <select data-ldiff title="Niveau van de computer">${options(DIFFICULTY_ORDER, (d) => DIFFICULTIES[d].label)}</select>
+                <select data-lopp title="Tegenstander">${options(OPPONENT_ORDER, (o) => 'Tegen ' + OPPONENTS[o].name)}</select>
                 <button class="primary" data-lmake>Kamer maken</button>
               </div>
-              <p class="help"><b>Tegen elkaar</b>: de maker speelt met Gantoise, de tweede speler met zijn eigen ploeg. <b>Samen</b>: allebei bij Gantoise, tegen een computerploeg (kies moeilijkheid en tegenstander).</p>
+              <p class="help" data-lnewhelp></p>
             </div>
             <div class="lroom" data-lroom>
               <div class="pick">Jouw kamer</div>
               <div class="lroominfo" data-lroominfo></div>
               <div class="actions">
                 <button class="primary" data-lstart>Start wedstrijd</button>
+                <button class="secondary" data-lteam>Wissel van ploeg</button>
                 <button class="secondary" data-lleave>Kamer verlaten</button>
               </div>
             </div>
@@ -83,6 +134,7 @@ export class Lobby {
             <form class="lsay" data-lsay><input data-ltext maxlength="200" placeholder="Typ een bericht…" autocomplete="off"><button class="secondary">Stuur</button></form>
             <button class="mic" data-lmic title="Spraak: microfoon aan of uit"><span class="micdot"></span><span data-lmiclabel>Microfoon uit</span></button>
           </div>
+        </div>
         </div>
       </div>`
     parent.appendChild(el)
@@ -104,26 +156,23 @@ export class Lobby {
     name.addEventListener('keydown', (e) => {
       if (e.key === 'Enter') connect()
     })
-    this.q('[data-lmake]').addEventListener('click', () =>
-      h.onCreate({
-        mode: (this.q('[data-lmode]') as HTMLSelectElement).value as 'versus' | 'coop',
-        game: (this.q('[data-lgame]') as HTMLSelectElement).value as GameMode,
-        difficulty: (this.q('[data-ldiff]') as HTMLSelectElement).value as DifficultyId,
-        opponent: (this.q('[data-lopp]') as HTMLSelectElement).value as OpponentId,
-      }),
-    )
-    // Difficulty and opponent only matter when playing together against the computer.
-    const modeSel = this.q('[data-lmode]') as HTMLSelectElement
-    const syncMode = () => {
-      const coop = modeSel.value === 'coop'
-      this.q('[data-ldiff]').style.display = coop ? '' : 'none'
-      this.q('[data-lopp]').style.display = coop ? '' : 'none'
+    this.q('[data-lmake]').addEventListener('click', () => h.onCreate(this.settings))
+    for (const btn of Array.from(el.querySelectorAll('[data-lmode]')) as HTMLElement[]) {
+      btn.addEventListener('click', () => this.choose({ mode: btn.dataset.lmode as RoomMode }))
     }
-    modeSel.addEventListener('change', syncMode)
-    syncMode()
+    const pick = (sel: string, key: 'category' | 'game' | 'difficulty' | 'opponent') =>
+      this.q(sel).addEventListener('change', () => this.choose({ [key]: (this.q(sel) as HTMLSelectElement).value } as Partial<RoomSettings>))
+    pick('[data-lcat]', 'category')
+    pick('[data-lgame]', 'game')
+    pick('[data-ldiff]', 'difficulty')
+    pick('[data-lopp]', 'opponent')
     this.q('[data-lstart]').addEventListener('click', () => h.onStart())
+    this.q('[data-lteam]').addEventListener('click', () => h.onTeam())
     this.q('[data-lleave]').addEventListener('click', () => h.onLeave())
     this.q('[data-lclose]').addEventListener('click', () => h.onClose())
+    for (const btn of Array.from(el.querySelectorAll('[data-ltab]')) as HTMLElement[]) {
+      btn.addEventListener('click', () => h.onTab(btn.dataset.ltab as 'match' | 'training'))
+    }
     this.q('[data-lmic]').addEventListener('click', () => h.onMic())
     this.q('[data-lsay]').addEventListener('submit', (e) => {
       e.preventDefault()
@@ -143,11 +192,45 @@ export class Lobby {
     this.setRoom(null, null)
   }
 
-  /** Preselect the room settings from the main menu's choices. */
-  preset(game: GameMode, difficulty: DifficultyId, opponent: OpponentId): void {
-    ;(this.q('[data-lgame]') as HTMLSelectElement).value = game
-    ;(this.q('[data-ldiff]') as HTMLSelectElement).value = difficulty
-    ;(this.q('[data-lopp]') as HTMLSelectElement).value = opponent
+  /**
+   * Opening the lobby: a new room starts from what was chosen here last time, or else from the
+   * main menu's choices.
+   */
+  preset(fromMenu: Omit<RoomSettings, 'mode'>): void {
+    let saved: Partial<RoomSettings> = {}
+    try {
+      saved = JSON.parse(localStorage.getItem(SAVED_KEY) ?? '{}') as Partial<RoomSettings>
+    } catch {
+      // nothing saved (or unreadable): the menu's choices
+    }
+    const s: RoomSettings = { mode: 'versus', ...fromMenu, ...saved }
+    // Anything saved that no longer exists falls back to the menu's choice.
+    if (!MODE_ORDER.includes(s.mode)) s.mode = 'versus'
+    if (!CATEGORIES[s.category]) s.category = fromMenu.category
+    if (s.game !== 'outdoor' && s.game !== 'indoor') s.game = fromMenu.game
+    if (!DIFFICULTIES[s.difficulty]) s.difficulty = fromMenu.difficulty
+    if (!OPPONENTS[s.opponent]) s.opponent = fromMenu.opponent
+    this.settings = s
+    this.showSettings()
+  }
+
+  private choose(change: Partial<RoomSettings>): void {
+    this.settings = { ...this.settings, ...change }
+    localStorage.setItem(SAVED_KEY, JSON.stringify(this.settings))
+    this.showSettings()
+  }
+
+  private showSettings(): void {
+    const s = this.settings
+    for (const btn of Array.from(this.el.querySelectorAll('[data-lmode]')) as HTMLElement[]) btn.classList.toggle('on', btn.dataset.lmode === s.mode)
+    ;(this.q('[data-lcat]') as HTMLSelectElement).value = s.category
+    ;(this.q('[data-lgame]') as HTMLSelectElement).value = s.game
+    ;(this.q('[data-ldiff]') as HTMLSelectElement).value = s.difficulty
+    ;(this.q('[data-lopp]') as HTMLSelectElement).value = s.opponent
+    // Level and opponent only matter when playing together against the computer.
+    this.q('[data-ldiff]').style.display = s.mode === 'coop' ? '' : 'none'
+    this.q('[data-lopp]').style.display = s.mode === 'coop' ? '' : 'none'
+    this.q('[data-lnewhelp]').textContent = MODE_HELP[s.mode]
   }
 
   get visible(): boolean {
@@ -172,14 +255,20 @@ export class Lobby {
     if (!on) this.setStatus('Kies een naam en maak verbinding. Je ziet dan wie er online is.')
   }
 
-  setRooms(rooms: RoomView[], online: number): void {
+  setRooms(rooms: RoomView[], online: number, players: OnlinePlayer[] = []): void {
     this.setStatus(`${online} ${online === 1 ? 'speler' : 'spelers'} online`)
+    // Yourself first, then the others by name.
+    const list = [...players].sort((a, b) => Number(b.id === this.me) - Number(a.id === this.me) || a.name.localeCompare(b.name))
+    this.q('[data-lonline]').innerHTML = list.length
+      ? list.map((p) => `<span class="lwho${p.id === this.me ? ' me' : ''}"><i></i>${esc(p.name)}${p.id === this.me ? ' (jij)' : STATE_LABEL[p.state] ? ` · ${STATE_LABEL[p.state]}` : ''}</span>`).join('')
+      : '<div class="lempty">Nog niemand.</div>'
     const open = rooms.filter((r) => r.host)
     this.q('[data-lrooms]').innerHTML = open.length
       ? open
           .map((r) => {
-            const full = r.guest !== null || r.started
-            return `<div class="lroomrow"><div><b>${esc(r.host?.name ?? '?')}</b><span>${esc(roomSummary(r))}</span></div>${full ? '<em>vol</em>' : `<button class="secondary" data-join="${esc(r.id)}">Meedoen</button>`}</div>`
+            const full = r.members.length >= r.size || r.started
+            const count = r.size > 2 ? ` · ${r.members.length}/${r.size}` : ''
+            return `<div class="lroomrow"><div><b>${esc(r.host?.name ?? '?')}</b><span>${esc(roomSummary(r) + count)}</span></div>${full ? `<em>${r.started ? 'bezig' : 'vol'}</em>` : `<button class="secondary" data-join="${esc(r.id)}">Meedoen</button>`}</div>`
           })
           .join('')
       : '<div class="lempty">Nog geen kamers. Maak er zelf een!</div>'
@@ -190,22 +279,41 @@ export class Lobby {
     this.youAre = you
     this.q('[data-lroomsbox]').style.display = room ? 'none' : 'block'
     this.q('[data-lroom]').style.display = room ? 'block' : 'none'
-    this.q('[data-lchattitle]').textContent = room?.guest ? 'Chat met je medespeler' : 'Chat met iedereen in de lobby'
+    const together = (room?.members.length ?? 0) >= 2
+    this.q('[data-lchattitle]').textContent = !together ? 'Chat met iedereen in de lobby' : room && room.members.length > 2 ? 'Chat met je medespelers' : 'Chat met je medespeler'
+    ;(this.q('[data-lteam]') as HTMLButtonElement).style.display = 'none'
     if (!room) return
     this.setStatus('')
-    this.roomFull = room.guest !== null
-    const versus = room.mode === 'versus'
     const host = room.host?.name ?? '?'
-    const guest = room.guest?.name
-    const team = (isHost: boolean) => (versus ? `Team ${isHost ? host : guest ?? ''}` : 'Gantoise')
-    this.q('[data-lroominfo]').innerHTML = `
-      <div class="lsummary">${esc(roomSummary(room))}</div>
-      <div class="lplayer"><b>${esc(host)}</b> (maker) speelt met <i>${esc(team(true))}</i></div>
-      <div class="lplayer">${guest ? `<b>${esc(guest)}</b> speelt met <i>${esc(team(false))}</i>` : '<span class="lwait">Wachten op een tweede speler…</span>'}</div>
-      ${versus ? '' : `<div class="lplayer">Samen tegen <i>${esc(OPPONENTS[room.opponent]?.name ?? '')}</i> (computer)</div>`}`
+    const member = (m: RoomMember) => `<b>${esc(m.name)}</b>${m.id === room.host?.id ? ' (maker)' : ''}`
+    let players: string
+    if (room.mode === 'duo') {
+      // Two teams of up to two: Gantoise colours against the other team's.
+      const side = (team: 0 | 1) => {
+        const list = room.members.filter((m) => m.team === team)
+        const open = 2 - list.length
+        return `<div class="lplayer"><i>${esc(teamName(room.members, team))}</i>${team === 0 ? ' (Gantoise-kleuren)' : ''}: ${[...list.map(member), ...Array.from({ length: open }, () => '<span class="lwait">vrij</span>')].join(', ')}</div>`
+      }
+      players = side(0) + side(1)
+      players += canStart(room) ? `<div class="lsummary">Nu: ${esc(lineup(room))}</div>` : ''
+      if (room.members.length < room.size) players += `<div class="lwait">Er kan nog iemand bij (${room.members.length}/${room.size}). Starten kan zodra elke ploeg iemand heeft; een lege plek speelt de computer.</div>`
+    } else if (room.mode === 'coop') {
+      players = `<div class="lplayer">${room.members.map(member).join(', ')} spelen met <i>Gantoise</i></div>
+      <div class="lplayer">Samen tegen <i>${esc(OPPONENTS[room.opponent]?.name ?? '')}</i> (computer)</div>`
+      if (room.members.length < room.size) players += `<div class="lwait">Er kan nog iemand bij (${room.members.length}/${room.size}). Starten kan vanaf twee spelers.</div>`
+    } else {
+      const [first, second] = room.members
+      const team = (m: RoomMember) => teamName(room.members, m.team)
+      players = `
+      <div class="lplayer">${first ? `${member(first)} speelt met <i>${esc(team(first))}</i>` : ''}</div>
+      <div class="lplayer">${second ? `${member(second)} speelt met <i>${esc(team(second))}</i>` : '<span class="lwait">Wachten op een tweede speler…</span>'}</div>`
+    }
+    this.q('[data-lroominfo]').innerHTML = `<div class="lsummary">${esc(roomSummary(room))}</div>${players}`
     const start = this.q('[data-lstart]') as HTMLButtonElement
     start.style.display = you === 'host' ? 'inline-block' : 'none'
-    start.disabled = !this.roomFull
+    start.disabled = !canStart(room)
+    // 2 against 2: a guest picks their team before the start (the maker stays with Gantoise).
+    ;(this.q('[data-lteam]') as HTMLButtonElement).style.display = room.mode === 'duo' && you === 'guest' && !room.started ? 'inline-block' : 'none'
     if (you === 'guest') this.q('[data-lroominfo]').insertAdjacentHTML('beforeend', `<div class="lwait">${esc(host)} start de wedstrijd.</div>`)
   }
 

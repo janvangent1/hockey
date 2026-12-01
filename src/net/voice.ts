@@ -1,61 +1,90 @@
 /**
- * Voice chat between the two players of a room: a direct (peer-to-peer) WebRTC audio
- * connection; the server only passes the set-up messages along. The microphone is off until
- * the player presses the mic button, and can be muted again any time.
+ * Voice chat between the players of a room: a direct (peer-to-peer) WebRTC audio connection to
+ * each other player (one in a room of two, three in 2 against 2); the server only passes the
+ * set-up messages along. The microphone is off until the player presses the mic button, and can
+ * be muted again any time. One microphone feeds every connection.
  */
+interface Peer {
+  pc: RTCPeerConnection
+  audio: HTMLAudioElement
+  makingOffer: boolean
+  /** Gives way when both sides start negotiating at once (decided by id, the same on both ends). */
+  polite: boolean
+}
+
 export class Voice {
-  private pc: RTCPeerConnection | null = null
+  private readonly peers = new Map<string, Peer>()
+  /** The other players in the room, by id. */
+  private others: string[] = []
   private mic: MediaStream | null = null
-  private makingOffer = false
-  private readonly audio = new Audio()
   micOn = false
   /** False once the browser refused the microphone (or there is none). */
   hasMic = true
 
-  /** `polite`: the guest gives way when both sides start negotiating at once. */
   constructor(
-    private readonly signal: (data: unknown) => void,
-    private readonly polite: boolean,
-  ) {
-    this.audio.autoplay = true
+    private readonly signal: (to: string, data: unknown) => void,
+    private readonly myId: string,
+  ) {}
+
+  /** The other players in the room: connections to players who left are closed. */
+  setPeers(ids: string[]): void {
+    this.others = ids
+    for (const [id, peer] of this.peers) {
+      if (!ids.includes(id)) this.drop(id, peer)
+    }
+    // With the microphone on, newcomers hear it too.
+    if (this.mic) for (const id of ids) this.ensure(id)
   }
 
-  private ensure(): RTCPeerConnection {
-    if (this.pc) return this.pc
+  private ensure(id: string): Peer {
+    const existing = this.peers.get(id)
+    if (existing) return existing
     const pc = new RTCPeerConnection({ iceServers: [{ urls: 'stun:stun.l.google.com:19302' }] })
+    const audio = new Audio()
+    audio.autoplay = true
+    const peer: Peer = { pc, audio, makingOffer: false, polite: this.myId > id }
     pc.onicecandidate = (e) => {
-      if (e.candidate) this.signal({ ice: e.candidate.toJSON() })
+      if (e.candidate) this.signal(id, { ice: e.candidate.toJSON() })
     }
     pc.ontrack = (e) => {
-      this.audio.srcObject = e.streams[0] ?? new MediaStream([e.track])
-      void this.audio.play().catch(() => {})
+      audio.srcObject = e.streams[0] ?? new MediaStream([e.track])
+      void audio.play().catch(() => {})
     }
     pc.onnegotiationneeded = async () => {
       try {
-        this.makingOffer = true
+        peer.makingOffer = true
         await pc.setLocalDescription()
-        this.signal({ sdp: pc.localDescription?.toJSON() })
+        this.signal(id, { sdp: pc.localDescription?.toJSON() })
       } catch (err) {
         console.warn('Voice: negotiation failed', err)
       } finally {
-        this.makingOffer = false
+        peer.makingOffer = false
       }
     }
-    this.pc = pc
-    return pc
+    this.peers.set(id, peer)
+    if (this.mic) for (const track of this.mic.getAudioTracks()) pc.addTrack(track, this.mic)
+    return peer
   }
 
-  /** Handle a set-up message from the other player. */
-  async onSignal(data: { sdp?: RTCSessionDescriptionInit; ice?: RTCIceCandidateInit }): Promise<void> {
-    const pc = this.ensure()
+  private drop(id: string, peer: Peer): void {
+    peer.pc.close()
+    peer.audio.srcObject = null
+    this.peers.delete(id)
+  }
+
+  /** Handle a set-up message from another player. */
+  async onSignal(from: string, data: { sdp?: RTCSessionDescriptionInit; ice?: RTCIceCandidateInit }): Promise<void> {
+    if (!from) return
+    const peer = this.ensure(from)
+    const pc = peer.pc
     try {
       if (data.sdp) {
-        const collision = data.sdp.type === 'offer' && (this.makingOffer || pc.signalingState !== 'stable')
-        if (collision && !this.polite) return
+        const collision = data.sdp.type === 'offer' && (peer.makingOffer || pc.signalingState !== 'stable')
+        if (collision && !peer.polite) return
         await pc.setRemoteDescription(data.sdp)
         if (data.sdp.type === 'offer') {
           await pc.setLocalDescription()
-          this.signal({ sdp: pc.localDescription?.toJSON() })
+          this.signal(from, { sdp: pc.localDescription?.toJSON() })
         }
       } else if (data.ice) {
         await pc.addIceCandidate(data.ice).catch(() => {})
@@ -74,8 +103,11 @@ export class Voice {
         this.hasMic = false
         return false
       }
-      const pc = this.ensure()
-      for (const track of this.mic.getAudioTracks()) pc.addTrack(track, this.mic)
+      for (const id of new Set([...this.others, ...this.peers.keys()])) {
+        const peer = this.peers.get(id)
+        if (peer) for (const track of this.mic.getAudioTracks()) peer.pc.addTrack(track, this.mic)
+        else this.ensure(id)
+      }
       this.micOn = true
       return true
     }
@@ -86,10 +118,9 @@ export class Voice {
 
   close(): void {
     this.mic?.getTracks().forEach((t) => t.stop())
-    this.pc?.close()
-    this.pc = null
+    for (const [id, peer] of this.peers) this.drop(id, peer)
     this.mic = null
     this.micOn = false
-    this.audio.srcObject = null
+    this.others = []
   }
 }

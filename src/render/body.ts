@@ -1,4 +1,5 @@
 import * as THREE from 'three'
+import { GFX } from './gfx'
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js'
 import * as SkeletonUtils from 'three/examples/jsm/utils/SkeletonUtils.js'
 import { mergeParts } from './merge'
@@ -228,7 +229,145 @@ const SKIN_TONES: { dark: boolean; tint: [number, number, number] }[] = [
   { dark: false, tint: [1.06, 1.0, 0.95] },
 ]
 
-function kitMaterial(t: BodyTemplate, look: BodyLook): THREE.MeshStandardMaterial {
+/** The kit region of a point on the rest pose: the same rules as REGION_GLSL. */
+function kitRegionAt(x: number, y: number): number {
+  const ax = Math.abs(x)
+  if (y < 0.125) return 5
+  if (y < 0.47) return 4
+  if (y < 0.6) return 0
+  if (y < 1.03) return ax < 0.32 ? 3 : 0
+  if (ax < 0.36) {
+    if (ax >= 0.19 && y > 1.33 && y < 1.6) return 2
+    if (y < 1.545 || (ax >= 0.115 && y < 1.6)) return 1
+    if (y < 1.578) return 6
+  }
+  return 0
+}
+
+const gpuGeometry = new WeakMap<THREE.BufferGeometry, [THREE.BufferGeometry | null, THREE.BufferGeometry | null]>()
+
+/**
+ * WebGPU: the body geometry with the cloth shape worked in. In WebGL the vertex shader moves each
+ * vertex to the smoothed, slightly inflated cloth shape before the skeleton bends it; with nodes a
+ * position can only be changed after the skeleton, so here the same shape is worked out once on
+ * the processor (one copy for field players, one for the keeper with pads). The original position
+ * stays available as `bindPos`, for deciding which part of the kit a point belongs to.
+ */
+export function gpuKitGeometry(geo: THREE.BufferGeometry, keeper: boolean): THREE.BufferGeometry {
+  let pair = gpuGeometry.get(geo)
+  if (!pair) gpuGeometry.set(geo, (pair = [null, null]))
+  const slot = keeper ? 1 : 0
+  if (pair[slot]) return pair[slot]
+  const out = geo.clone()
+  const pos = geo.getAttribute('position') as THREE.BufferAttribute
+  const cloth = geo.getAttribute('clothPos') as THREE.BufferAttribute
+  const normal = geo.getAttribute('clothNormal') as THREE.BufferAttribute
+  const moved = new Float32Array(pos.count * 3)
+  const pads = keeper ? 1 : 0
+  for (let i = 0; i < pos.count; i++) {
+    const r = kitRegionAt(pos.getX(i), pos.getY(i))
+    const inflate = r > 5.5 ? 0.016 : r > 4.5 ? 0.022 : r > 3.5 ? 0.007 + pads * 0.035 : r > 2.5 ? 0.034 : r > 1.5 ? 0.016 : r > 0.5 ? 0.02 + pads * 0.02 : 0
+    moved[i * 3] = cloth.getX(i) + normal.getX(i) * inflate
+    moved[i * 3 + 1] = cloth.getY(i) + normal.getY(i) * inflate
+    moved[i * 3 + 2] = cloth.getZ(i) + normal.getZ(i) * inflate
+  }
+  out.setAttribute('bindPos', pos.clone())
+  out.setAttribute('position', new THREE.BufferAttribute(moved, 3))
+  out.setAttribute('normal', normal.clone())
+  pair[slot] = out
+  return out
+}
+
+/** WebGPU: the kit as nodes. Same picture as the GLSL version below; needs `gpuKitGeometry`. */
+function kitNodeMaterial(t: BodyTemplate, look: BodyLook): THREE.Material {
+  const gpu = GFX.gpu!
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  const T = GFX.tsl as any
+  const tone = SKIN_TONES[look.skin % SKIN_TONES.length]
+  const m = new gpu.MeshStandardNodeMaterial({ roughness: 0.68, metalness: 0 })
+  const bind = T.varying(T.attribute('bindPos', 'vec3'))
+  const cloth = T.varying(T.attribute('clothPos', 'vec3'))
+  const col = (hex: THREE.ColorRepresentation) => T.uniform(new THREE.Color(hex))
+  const shirt = col(look.shirt)
+  const stripe = col(look.stripe ?? look.shirt)
+  const striped = look.stripe !== undefined
+  const region = T.Fn(([p]: [any]) => {
+    const r = T.float(0).toVar()
+    const ax = T.abs(p.x)
+    T.If(p.y.lessThan(0.125), () => {
+        r.assign(5)
+      })
+      .ElseIf(p.y.lessThan(0.47), () => {
+        r.assign(4)
+      })
+      .ElseIf(p.y.lessThan(0.6), () => {
+        r.assign(0)
+      })
+      .ElseIf(p.y.lessThan(1.03), () => {
+        r.assign(T.select(ax.lessThan(0.32), 3, 0))
+      })
+      .ElseIf(ax.lessThan(0.36), () => {
+        T.If(ax.greaterThanEqual(0.19).and(p.y.greaterThan(1.33)).and(p.y.lessThan(1.6)), () => {
+        r.assign(2)
+      })
+          .ElseIf(p.y.lessThan(1.545).or(ax.greaterThanEqual(0.115).and(p.y.lessThan(1.6))), () => {
+        r.assign(1)
+      })
+          .ElseIf(p.y.lessThan(1.578), () => {
+        r.assign(6)
+      })
+      })
+    return r
+  })
+  m.colorNode = T.Fn(() => {
+    // Textures are read first, outside the branches (WebGPU wants that).
+    const skin = T.texture(tone.dark ? t.skinDark : t.skinLight, T.uv()).rgb.mul(T.vec3(...tone.tint)).toVar()
+    const nuv = T.vec2(T.float(0.5).sub(cloth.x.div(0.27)), cloth.y.sub(1.1).div(0.27)).toVar()
+    const digit = T.texture(look.numberTex, nuv).a.toVar()
+    const kitR = region(bind).toVar()
+    const out = T.vec3(skin).toVar()
+    T.If(kitR.greaterThan(5.5), () => {
+      // Polo collar in the shirt's light colour, with a narrow edge in the other colour along the top.
+      out.assign(T.select(bind.y.greaterThan(1.571), striped ? shirt : stripe, striped ? stripe : shirt))
+    }).ElseIf(kitR.greaterThan(0.5), () => {
+      const kc = T.vec3(col(look.shoes)).toVar()
+      T.If(kitR.lessThan(1.5), () => {
+        kc.assign(striped ? T.mix(shirt, stripe, T.step(0.5, T.fract(cloth.x.mul(9).add(0.25)))) : shirt)
+        // Polo placket down the front from the collar, with a thin edge line.
+        T.If(bind.z.greaterThan(0).and(bind.y.greaterThan(1.46)).and(T.abs(bind.x).lessThan(0.022)), () => {
+          kc.assign(T.select(T.abs(bind.x).lessThan(0.004), shirt, stripe))
+        })
+        // Shirt number on the back.
+        T.If(cloth.z.lessThan(-0.02).and(nuv.x.greaterThan(0)).and(nuv.x.lessThan(1)).and(nuv.y.greaterThan(0)).and(nuv.y.lessThan(1)), () => {
+          kc.assign(T.mix(kc, col(look.numberColor), digit))
+        })
+      })
+        .ElseIf(kitR.lessThan(2.5), () => {
+        kc.assign(shirt)
+      })
+        .ElseIf(kitR.lessThan(3.5), () => {
+        kc.assign(col(look.shorts))
+      })
+        .ElseIf(kitR.lessThan(4.5), () => {
+        kc.assign(col(look.socks))
+      })
+        .Else(() => {
+        kc.assign(T.select(bind.y.lessThan(0.035), T.vec3(0.93), col(look.shoes)))
+      })
+      out.assign(kc)
+    })
+    return out
+  })()
+  // No muscle relief under the kit (the shirt hangs loose); skin keeps the model's detail.
+  if (t.normal) m.normalNode = T.normalMap(T.texture(t.normal, T.uv()), T.vec2(T.select(region(bind).greaterThan(0.5), 0, 1)))
+  // Rim light: a thin bright edge along the silhouette.
+  const facing = T.float(1).sub(T.saturate(T.dot(T.normalView, T.positionViewDirection)))
+  m.emissiveNode = T.vec3(0.62, 0.72, 0.85).mul(T.pow(facing, 3)).mul(0.4)
+  return m
+}
+
+function kitMaterial(t: BodyTemplate, look: BodyLook): THREE.Material {
+  if (GFX.webgpu && GFX.gpu && GFX.tsl) return kitNodeMaterial(t, look)
   const tone = SKIN_TONES[look.skin % SKIN_TONES.length]
   const m = new THREE.MeshStandardMaterial({
     map: tone.dark ? t.skinDark : t.skinLight,
@@ -474,6 +613,7 @@ const DRIVEN = ['pelvis', 'spine_01', 'spine_02', 'spine_03', 'neck_01', 'Head',
 const FINGERS = ['index', 'middle', 'ring', 'pinky']
 
 export class ModelBody {
+  private mask: THREE.Object3D | null = null
   readonly object: THREE.Object3D
   /** Height of the pelvis joint when standing, in metres. */
   readonly hipHeight: number
@@ -524,7 +664,10 @@ export class ModelBody {
       // Only the body casts a shadow; eyes and eyebrows are too small to matter.
       mesh.castShadow = o.name === 'SuperHero_Male'
       mesh.frustumCulled = false
-      if (o.name === 'SuperHero_Male') mesh.material = kitMaterial(t, look)
+      if (o.name === 'SuperHero_Male') {
+        if (GFX.webgpu) mesh.geometry = gpuKitGeometry(mesh.geometry, look.keeper === true)
+        mesh.material = kitMaterial(t, look)
+      }
       else this.detail.push(mesh)
       if (o.name === 'Eyebrows') {
         const m = (mesh.material as THREE.MeshStandardMaterial).clone()
@@ -588,6 +731,11 @@ export class ModelBody {
     attach.matrix.copy(headRest)
     attach.add(hair)
     if (look.keeper) attach.add(keeperHelmet(look.shirt))
+    else {
+      this.mask = faceMask()
+      this.mask.visible = false
+      attach.add(this.mask)
+    }
     head.add(attach)
 
     // Real shoes on both feet (authored in model space, carried by the foot bones).
@@ -605,6 +753,11 @@ export class ModelBody {
   }
 
   /** Show or hide the small face details (eyes, eyebrows) depending on camera distance. */
+  /** Put the face mask on or off (field players defending a penalty corner). */
+  setMask(on: boolean): void {
+    if (this.mask) this.mask.visible = on
+  }
+
   setDetail(on: boolean): void {
     if (on === this.detailOn) return
     this.detailOn = on
@@ -861,6 +1014,26 @@ function shoe(side: number, color: number, keeper: boolean): THREE.Object3D {
   g.add(laces)
   // One draw call per shoe instead of four.
   mergeParts(g, 0.5)
+  return g
+}
+
+/** The white face mask field players wear to defend a penalty corner (model space: face towards +z). */
+function faceMask(): THREE.Object3D {
+  const g = new THREE.Group()
+  const shell = new THREE.Mesh(
+    new THREE.SphereGeometry(0.128, 18, 12, Math.PI / 2 - Math.PI / 2.7, Math.PI / 1.35, Math.PI * 0.3, Math.PI * 0.42),
+    new THREE.MeshStandardMaterial({ color: 0xf2f2f2, roughness: 0.35, side: THREE.DoubleSide }),
+  )
+  shell.position.set(0, 1.675, 0.012)
+  g.add(shell)
+  // The eye opening, and the strap round the back of the head.
+  const slit = new THREE.Mesh(new THREE.BoxGeometry(0.15, 0.022, 0.02), new THREE.MeshStandardMaterial({ color: 0x15171c, roughness: 0.5 }))
+  slit.position.set(0, 1.7, 0.134)
+  g.add(slit)
+  const strap = new THREE.Mesh(new THREE.TorusGeometry(0.112, 0.008, 6, 24), new THREE.MeshStandardMaterial({ color: 0x15171c, roughness: 0.7 }))
+  strap.rotation.x = Math.PI / 2
+  strap.position.set(0, 1.7, 0.015)
+  g.add(strap)
   return g
 }
 
