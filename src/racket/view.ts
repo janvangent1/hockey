@@ -259,6 +259,9 @@ export class RacketView {
   private readonly ring: THREE.Mesh
   /** Under the player's own figure, so it is clear who you are (padel has two in the same kit). */
   private readonly meRing: THREE.Mesh
+  /** Where to stand for the coming ball (easy and normal, when running yourself): a blue ring. */
+  private readonly guide: THREE.Mesh
+  private t = 0
   /** While the button is held: the ball's path (dashed) and where it will land, coloured by power. */
   private readonly aimLine: THREE.Line
   private readonly aimSpot: THREE.Mesh
@@ -314,12 +317,22 @@ export class RacketView {
     )
     this.meRing.rotation.x = -Math.PI / 2
     this.root.add(this.meRing)
+    this.guide = new THREE.Mesh(
+      new THREE.RingGeometry(0.34, 0.46, 32),
+      new THREE.MeshBasicMaterial({ color: 0x6cc0f0, transparent: true, opacity: 0.85, depthWrite: false, side: THREE.DoubleSide }),
+    )
+    this.guide.rotation.x = -Math.PI / 2
+    this.guide.visible = false
+    this.root.add(this.guide)
     const lineGeo = new THREE.BufferGeometry()
     lineGeo.setAttribute('position', new THREE.BufferAttribute(new Float32Array(130 * 3), 3))
     this.aimLine = new THREE.Line(
       lineGeo,
       new THREE.LineDashedMaterial({ color: 0xffffff, dashSize: 0.35, gapSize: 0.22, transparent: true, opacity: 0.9, depthTest: false }),
     )
+    // Dashes need distances along the line; give them now, as the graphics can be prepared before
+    // the first aim (see warmUp in main.ts).
+    this.aimLine.computeLineDistances()
     this.aimLine.frustumCulled = false
     this.aimLine.renderOrder = 5
     this.root.add(this.aimLine)
@@ -346,6 +359,13 @@ export class RacketView {
     this.ring.visible = land !== null && b.vz * (g.me.team === 0 ? 1 : -1) < 0
     if (land) this.ring.position.set(land.x, 0.02, land.z)
     this.meRing.position.set(g.me.x, 0.025, g.me.z)
+    this.t += dt
+    const spot = g.guideSpot()
+    this.guide.visible = spot !== null
+    if (spot) {
+      this.guide.position.set(spot.x, 0.03, spot.z)
+      this.guide.scale.setScalar(1 + Math.sin(this.t * 8) * 0.08)
+    }
     // Aim: the planned flight and its landing spot; yellow at low power, red at full power.
     const ch = g.charge
     this.aimLine.visible = ch !== null

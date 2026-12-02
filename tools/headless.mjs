@@ -2,7 +2,7 @@
 /**
  * Open the game in a headless browser for a test, light on the computer, and clean up afterwards.
  *
- *   node tools/headless.mjs [--url URL] [--full] [--uncapped] [--size 1280x720] [steps...]
+ *   node tools/headless.mjs [--url URL] [--full] [--uncapped] [--size 1280x720] [--mobile] [steps...]
  *
  * Without --url it serves the built game (dist/, run `npm run build` first) on a free port. With
  * --url it opens that address instead, e.g. the Vite dev server: --url http://localhost:5173/
@@ -14,6 +14,9 @@
  * --uncapped switches the browser's frame limit and screen sync off, so frames come as fast as the
  * computer can make them: the drawn fps then shows how heavy a setting is (for comparing settings;
  * this works the computer hard, keep such runs short).
+ *
+ * --mobile acts as a phone: the --size viewport (e.g. --size 390x844 or 844x390), sharp pixels and a
+ * touch screen, so the game shows its touch layout. A --click is then a tap.
  *
  * Steps run in the order given, after the page has loaded:
  *   --wait S          wait S seconds
@@ -48,7 +51,7 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms))
 
 // ------------------------------------------------------------------ arguments
 
-const opts = { url: '', full: false, uncapped: false, size: '1280x720', allowSoftware: false, steps: [] }
+const opts = { url: '', full: false, uncapped: false, size: '1280x720', mobile: false, allowSoftware: false, steps: [] }
 const STEP_ARGS = new Set(['--wait', '--click', '--key', '--eval', '--shot', '--measure', '--profile'])
 {
   const argv = process.argv.slice(2)
@@ -62,6 +65,7 @@ const STEP_ARGS = new Set(['--wait', '--click', '--key', '--eval', '--shot', '--
     else if (a === '--size') opts.size = value()
     else if (a === '--full') opts.full = true
     else if (a === '--allow-software') opts.allowSoftware = true
+    else if (a === '--mobile') opts.mobile = true
     else if (a === '--uncapped') opts.uncapped = true
     else if (STEP_ARGS.has(a)) opts.steps.push([a.slice(2), value()])
     else if (a === '--help' || a === '-h') {
@@ -232,6 +236,12 @@ async function click(page, selector) {
   const box = await page.eval(`(() => { const el = document.querySelector(${JSON.stringify(selector)}); if (!el) return null;
     el.scrollIntoView({ block: 'center' }); const r = el.getBoundingClientRect(); return { x: r.x + r.width / 2, y: r.y + r.height / 2 } })()`)
   if (!box) throw new Error(`nothing matches ${selector}`)
+  if (opts.mobile) {
+    // A tap (mouse events on an emulated touch screen can stall the protocol).
+    await page.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x: box.x, y: box.y }] })
+    await page.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] })
+    return
+  }
   for (const type of ['mouseMoved', 'mousePressed', 'mouseReleased']) {
     await page.send('Input.dispatchMouseEvent', { type, x: box.x, y: box.y, button: 'left', clickCount: 1 })
   }
@@ -316,6 +326,13 @@ async function main() {
   await page.send('Runtime.enable')
   await page.send('Page.enable')
   await page.send('Performance.enable')
+  if (opts.mobile) {
+    // A phone: the --size viewport at 2x pixels, a touch screen (pointer: coarse), so the game uses
+    // its touch layout (joystick, buttons, player card at the top).
+    const [mw, mh] = opts.size.split('x').map(Number)
+    await page.send('Emulation.setDeviceMetricsOverride', { width: mw, height: mh, deviceScaleFactor: 2, mobile: true })
+    await page.send('Emulation.setTouchEmulationEnabled', { enabled: true, maxTouchPoints: 5 })
+  }
 
   console.log(`open ${url}`)
   await page.send('Page.navigate', { url })

@@ -23,6 +23,7 @@ const KEY = {
   shootout: 'fieldhockey.shootout',
   drill: 'fieldhockey.drill',
   name: 'fieldhockey.name',
+  racketRun: 'fieldhockey.racketRun',
 } as const
 
 function read(key: string): string | null {
@@ -47,6 +48,8 @@ export class Settings {
   mode: GameMode
   category: CategoryId
   racketGames: number
+  /** Tennis and padel: the player runs to the ball by itself (for the youngest; normally you run yourself). */
+  racketAuto: boolean
   tactic: Tactic
   weather: WeatherId
   shootout: boolean
@@ -63,6 +66,7 @@ export class Settings {
     this.category = c && c in CATEGORIES ? (c as CategoryId) : 'u10'
     const g = Number(read(KEY.racketGames))
     this.racketGames = [2, 4, 6].includes(g) ? g : 4
+    this.racketAuto = read(KEY.racketRun) === 'auto'
     let tactic: unknown = null
     try {
       tactic = JSON.parse(read(KEY.tactic) ?? 'null')
@@ -94,6 +98,7 @@ export class Settings {
     write(KEY.mode, this.mode)
     write(KEY.category, this.category)
     write(KEY.racketGames, String(this.racketGames))
+    write(KEY.racketRun, this.racketAuto ? 'auto' : 'self')
     write(KEY.tactic, JSON.stringify(this.tactic))
     write(KEY.weather, this.weather)
     write(KEY.shootout, this.shootout ? '1' : '0')

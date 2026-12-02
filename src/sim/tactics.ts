@@ -26,6 +26,8 @@ interface Formation {
   label: { 8: string; 11: string }
   blurb: string
   moves: { 8: SlotMove; 11: SlotMove }
+  /** In possession the whole team moves this much further up (fraction of the field). */
+  push: number
 }
 
 export const FORMATIONS: Record<FormationId, Formation> = {
@@ -33,10 +35,12 @@ export const FORMATIONS: Record<FormationId, Formation> = {
     label: { 8: '3-3-1', 11: '4-3-3' },
     blurb: 'Standaard: de gewone opstelling',
     moves: { 8: {}, 11: {} },
+    push: 0,
   },
   attack: {
     label: { 8: '2-3-2', 11: '3-4-3' },
     blurb: 'Aanvallend: een verdediger schuift door, meer volk voor doel',
+    push: 0.07,
     moves: {
       // Two at the back; the centre-back becomes a holding midfielder and the centre midfielder
       // a second striker.
@@ -62,6 +66,7 @@ export const FORMATIONS: Record<FormationId, Formation> = {
   defend: {
     label: { 8: '4-2-1', 11: '5-3-2' },
     blurb: 'Verdedigend: een extra verdediger, moeilijk om door te geraken',
+    push: -0.05,
     moves: {
       // Four at the back: the centre midfielder drops between the defenders.
       8: {
@@ -112,7 +117,7 @@ export const STYLES: Record<StyleId, Style> = {
     label: 'Hoog druk zetten',
     blurb: 'Vroeg op de bal, met twee tegelijk: veel balwinst, maar ruimte achterin',
     defendShift: 0.12,
-    attackShift: 0.04,
+    attackShift: 0.08,
     marking: 1.3,
     doublePress: true,
     forwardsStayHigh: false,

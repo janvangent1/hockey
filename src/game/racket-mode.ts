@@ -80,6 +80,8 @@ export class RacketMode {
       game.setHumans([...online.players.values()])
       game.meIndex = online.players.get(this.online.id) ?? 0
     }
+    // Running by itself (the default) or steered, as chosen in the menu.
+    game.setAutoRun(game.meIndex, g.settings.racketAuto)
     const view = new RacketView(g.scene, game, spot, g.bodyTemplate(), OPPONENTS[g.settings.opponent])
     // The hockey players, umpires and ball stand still meanwhile: hide them.
     const root = g.world().root
@@ -137,6 +139,8 @@ export class RacketMode {
     a.shoot = data.s === 1 || (before?.shoot ?? false)
     a.menu = false
     this.remotes.set(idx, a)
+    // Each person chose for themselves whether their player runs by itself.
+    this.current?.game.setAutoRun(idx, data.au !== 0)
   }
 
   /** Someone left an online match: the computer takes over their player (maker only). */
@@ -243,7 +247,7 @@ export class RacketMode {
     this.sendClock += dt
     if (this.sendClock >= 1 / 30) {
       this.sendClock = 0
-      this.online.sendTo(mp.seats[0], { ri: { mx: a.moveX, my: a.moveY, p: this.tapPass ? 1 : 0, s: this.tapShoot ? 1 : 0, ph: a.passHeld ? 1 : 0, sh: a.shootHeld ? 1 : 0 } })
+      this.online.sendTo(mp.seats[0], { ri: { mx: a.moveX, my: a.moveY, p: this.tapPass ? 1 : 0, s: this.tapShoot ? 1 : 0, ph: a.passHeld ? 1 : 0, sh: a.shootHeld ? 1 : 0, au: g.settings.racketAuto ? 1 : 0 } })
       this.tapPass = this.tapShoot = false
     }
     if (this.incoming) {

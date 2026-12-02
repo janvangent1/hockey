@@ -15,6 +15,12 @@ export class RacketHud {
   private lastMsg = ''
   private readonly power: HTMLElement
   private readonly fill: HTMLElement
+  /** "SLAAN!": the moment to press, while the ball comes and nothing is pressed yet. */
+  private readonly cue: HTMLElement
+  /** A word about the last shot ("KNAL!", "RALLY 10!"), and the rally counter. */
+  private readonly shout: HTMLElement
+  private readonly rally: HTMLElement
+  private lastShout: unknown = null
 
   /** `onPause`: the pause button (tablets and the mouse). */
   constructor(parent: HTMLElement, onPause: () => void) {
@@ -26,6 +32,9 @@ export class RacketHud {
         ${[0, 1].map((t) => `<div class="rrow t${t}"><span class="rserve"></span><span class="rname" data-rname${t}></span><span class="rgames"></span><span class="rpts"></span></div>`).join('')}
       </div>
       <div class="rmsg"></div>
+      <div class="rshout"></div>
+      <div class="rcue"></div>
+      <div class="rrally"></div>
       <div class="rpower"><span>KRACHT</span><div class="rtrack"><div class="rfill"></div></div></div>
       <div class="rend"></div>
       <div class="rhint"></div>
@@ -44,6 +53,9 @@ export class RacketHud {
     this.end = this.root.querySelector('.rend') as HTMLElement
     this.power = this.root.querySelector('.rpower') as HTMLElement
     this.fill = this.root.querySelector('.rfill') as HTMLElement
+    this.cue = this.root.querySelector('.rcue') as HTMLElement
+    this.shout = this.root.querySelector('.rshout') as HTMLElement
+    this.rally = this.root.querySelector('.rrally') as HTMLElement
     const pause = this.root.querySelector('.rpause') as HTMLElement
     // Not a swing: the press must not reach the game.
     pause.addEventListener('pointerdown', (e) => e.stopPropagation())
@@ -102,11 +114,33 @@ export class RacketHud {
       const next = canRestart ? `${again}: nog een wedstrijd · ${menu}: menu` : 'Wachten tot de maker van de kamer een nieuwe wedstrijd start'
       this.end.innerHTML = `<b>${game.winner === local ? 'Gewonnen!' : 'Verloren'}</b> ${game.games[0]} – ${game.games[1]}<small>${next}</small>`
     }
-    const myServe = game.phase === 'serve' && game.server === game.me
-    // As in Mario Tennis: press early, hold for power, the stick runs and aims; the hit comes by itself.
-    if (device === 'gamepad') this.hint.innerHTML = myServe ? '<b>A</b>: bal opgooien · nog eens <b>A</b> als hij bovenaan is · stick: richten' : 'Stick: lopen en richten · druk vroeg op <b>A</b> (<b>B</b> = lob), hou in voor meer kracht · de slag gaat vanzelf'
-    else if (device === 'touch') this.hint.innerHTML = myServe ? 'SLAAN: bal opgooien · nog eens SLAAN als hij bovenaan is' : 'Joystick: lopen en richten · druk vroeg op SLAAN of LOB, hou in voor meer kracht'
-    else this.hint.innerHTML = myServe ? '<b>Spatie</b>: bal opgooien · nog eens <b>Spatie</b> als hij bovenaan is · pijltjes: richten' : 'Pijltjes of ZQSD: lopen en richten · druk vroeg op <b>Spatie</b> (<b>J</b> = lob), hou in voor meer kracht · de slag gaat vanzelf'
+    const me = game.me
+    const myServe = game.phase === 'serve' && game.server === me
+    // Easy: the moment to let go (and the top of the toss), as a big word low in the middle.
+    const key = device === 'gamepad' ? 'A' : device === 'touch' ? 'SLAAN' : 'SPATIE'
+    const tossTop = myServe && me.toss !== null && Math.abs(me.toss - 0.56) < 0.14 && game.helpCues
+    const cue = game.pressNow ? 'NU!' : tossTop ? `NU ${key}!` : ''
+    if (this.cue.textContent !== cue) this.cue.textContent = cue
+    this.cue.classList.toggle('on', cue !== '')
+    // A word about the last shot or the rally, for a moment.
+    const sh = game.shout
+    if (sh && sh !== this.lastShout && game.time - sh.at < 0.5) {
+      this.lastShout = sh
+      this.shout.textContent = sh.text
+      this.shout.classList.remove('pop')
+      void this.shout.offsetWidth
+      this.shout.classList.add('pop')
+    }
+    const rally = game.phase === 'rally' && game.rally >= 3 ? `RALLY ${game.rally}` : ''
+    if (this.rally.textContent !== rally) this.rally.textContent = rally
+    this.rally.classList.toggle('on', rally !== '')
+    // Run to the ball (the blue ring shows where, on easy and normal), hold the button to take the
+    // racket back, let go when the ball is there. The stick aims while the racket is back.
+    const ring = game.showsGuide && !me.auto ? ' naar de blauwe ring' : ''
+    const run = me.auto ? 'Je loopt vanzelf' : device === 'touch' ? `Joystick: lopen${ring}` : device === 'gamepad' ? `Stick: lopen${ring}` : `Pijltjes of ZQSD: lopen${ring}`
+    if (device === 'gamepad') this.hint.innerHTML = myServe ? '<b>A</b>: bal opgooien · nog eens <b>A</b> als hij bovenaan is · stick: richten' : `${run} · hou <b>A</b> in om uit te halen, <b>laat los</b> als de bal er is (<b>B</b> = lob) · stick richt`
+    else if (device === 'touch') this.hint.innerHTML = myServe ? 'SLAAN: bal opgooien · nog eens SLAAN als hij bovenaan is' : `${run} · hou SLAAN (of LOB) in om uit te halen, laat los als de bal er is`
+    else this.hint.innerHTML = myServe ? '<b>Spatie</b>: bal opgooien · nog eens <b>Spatie</b> als hij bovenaan is · pijltjes: richten' : `${run} · hou <b>Spatie</b> in om uit te halen, <b>laat los</b> als de bal er is (<b>J</b> = lob) · pijltjes richten`
   }
 
   dispose(): void {

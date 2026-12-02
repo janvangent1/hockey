@@ -23,8 +23,10 @@ import html
 import json
 import os
 import secrets
+import signal
 import socket
 import struct
+import sys
 import threading
 import time
 from datetime import date, timedelta
@@ -37,13 +39,110 @@ SITE = HERE / "site"
 DATA = HERE / "data"
 # Password for /admin, from the HOCKEY_ADMIN_PASSWORD environment variable. There is no default:
 # without it, /admin is switched off.
-ADMIN_PASSWORD = os.environ.get("HOCKEY_ADMIN_PASSWORD", "")
+def admin_password_from_env() -> str:
+    """The /admin password. The deployer writes it base64-encoded (HOCKEY_ADMIN_PASSWORD_B64), so
+    any character can be in it without clashing with the systemd environment file. A plain
+    HOCKEY_ADMIN_PASSWORD works too (handy locally, and for a file written by hand on the Pi)."""
+    encoded = os.environ.get("HOCKEY_ADMIN_PASSWORD_B64", "").strip()
+    if encoded:
+        try:
+            return base64.b64decode(encoded, validate=True).decode("utf-8")
+        except ValueError:  # also bad base64 and bad UTF-8
+            print("HOCKEY_ADMIN_PASSWORD_B64 could not be decoded; trying HOCKEY_ADMIN_PASSWORD.", flush=True)
+    return os.environ.get("HOCKEY_ADMIN_PASSWORD", "")
+
+
+ADMIN_PASSWORD = admin_password_from_env()
 WS_GUID = "258EAFA5-E914-47DA-95CA-C5AB0DC85B11"
 MAX_CLIENTS = 200
 MAX_FRAME = 256 * 1024
 # Age categories the game knows (src/sim/category.ts).
 CATEGORIES = ("u10", "u12", "senior")
 WEATHERS = ("sun", "rain", "night", "nightrain")
+
+
+# --------------------------------------------------------------------------- saved data
+
+
+def load_json(path: Path, what: str) -> dict | None:
+    """The dict saved in `path`, or None when there is none yet.
+
+    A file that is there but can't be read as a dict (a damaged SD card, a half-written copy) is
+    moved aside as e.g. stats.json.broken-20261202-153000 and kept: otherwise the next save would
+    write the empty counters over it and the old numbers would be gone for good.
+    """
+    try:
+        text = path.read_text(encoding="utf-8")
+    except FileNotFoundError:
+        return None
+    except OSError as exc:
+        print(f"{what}: could not read {path}: {exc}", flush=True)
+        return None
+    try:
+        loaded = json.loads(text)
+        if isinstance(loaded, dict):
+            return loaded
+    except ValueError:
+        pass
+    aside = path.with_name(f"{path.name}.broken-{time.strftime('%Y%m%d-%H%M%S')}")
+    try:
+        os.replace(path, aside)
+        print(f"{what}: {path.name} could not be read; kept as {aside.name}, starting a new one", flush=True)
+    except OSError as exc:
+        print(f"{what}: {path.name} could not be read or moved aside: {exc}", flush=True)
+    return None
+
+
+def save_json(path: Path, text: str, what: str) -> None:
+    """Write through a temporary file, so a crash halfway never leaves a cut-off file behind."""
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        tmp = path.with_suffix(".tmp")
+        with open(tmp, "w", encoding="utf-8") as handle:
+            handle.write(text)
+            handle.flush()
+            os.fsync(handle.fileno())
+        os.replace(tmp, path)
+    except OSError as exc:
+        print(f"{what}: could not save: {exc}", flush=True)
+
+
+class SavesSoon:
+    """Writes a few seconds after a change (many changes, one write), and at once on `flush`."""
+
+    DELAY = 4.0
+
+    def __init__(self) -> None:
+        self.lock = threading.Lock()
+        self.timer: threading.Timer | None = None
+
+    def _text(self) -> str:  # called with the lock held
+        raise NotImplementedError
+
+    def _write(self, text: str) -> None:
+        raise NotImplementedError
+
+    def _save_soon(self) -> None:
+        with self.lock:
+            if self.timer is None:
+                self.timer = threading.Timer(self.DELAY, self._save)
+                self.timer.daemon = True
+                self.timer.start()
+
+    def _save(self) -> None:
+        with self.lock:
+            self.timer = None
+            text = self._text()
+        self._write(text)
+
+    def flush(self) -> None:
+        """Write a pending change now (the server is stopping, e.g. for a deploy)."""
+        with self.lock:
+            pending = self.timer is not None
+            if self.timer is not None:
+                self.timer.cancel()
+        if pending:
+            self._save()
 
 
 # --------------------------------------------------------------------------- statistics
@@ -109,7 +208,7 @@ def classify_agent(agent: str) -> dict[str, str]:
     return {"device": device, "browser": browser, "os": os_name}
 
 
-class Stats:
+class Stats(SavesSoon):
     """Counters kept in data/stats.json, written a few seconds after a change."""
 
     KEYS = ("mode", "category", "difficulty", "opponent", "multiplayer")
@@ -123,18 +222,14 @@ class Stats:
     }
 
     def __init__(self, path: Path):
+        super().__init__()
         self.path = path
-        self.lock = threading.Lock()
         self.salt = secrets.token_hex(16)
         self.seen: dict[str, set[str]] = {}
-        self.timer: threading.Timer | None = None
         self.data = {"visits": {}, "visitors": {}, "bots": {}, "agents": {}, "events": {}, "mode": {}, "category": {}, "difficulty": {}, "opponent": {}, "multiplayer": {}, "since": date.today().isoformat()}
-        try:
-            loaded = json.loads(path.read_text(encoding="utf-8"))
-            if isinstance(loaded, dict):
-                self.data.update(loaded)
-        except (OSError, ValueError):
-            pass
+        loaded = load_json(path, "stats")
+        if loaded is not None:
+            self.data.update(loaded)
 
     def _bump(self, group: str, key: str, n: int = 1) -> None:
         bucket = self.data.setdefault(group, {})
@@ -184,24 +279,11 @@ class Stats:
         with self.lock:
             return json.loads(json.dumps(self.data))
 
-    def _save_soon(self) -> None:
-        with self.lock:
-            if self.timer is None:
-                self.timer = threading.Timer(4.0, self._save)
-                self.timer.daemon = True
-                self.timer.start()
+    def _text(self) -> str:
+        return json.dumps(self.data, indent=1)
 
-    def _save(self) -> None:
-        with self.lock:
-            self.timer = None
-            text = json.dumps(self.data, indent=1)
-        try:
-            self.path.parent.mkdir(parents=True, exist_ok=True)
-            tmp = self.path.with_suffix(".tmp")
-            tmp.write_text(text, encoding="utf-8")
-            os.replace(tmp, self.path)
-        except OSError as exc:
-            print(f"stats: could not save: {exc}", flush=True)
+    def _write(self, text: str) -> None:
+        save_json(self.path, text, "stats")
 
 
 # --------------------------------------------------------------------------- leaderboard
@@ -231,21 +313,19 @@ def parse_board(key: object) -> tuple[str, str, str] | None:
     return drill, mode, cat
 
 
-class Scores:
+class Scores(SavesSoon):
     """Each board keeps the best score per name, in data/scores.json."""
 
+    DELAY = 3.0
+
     def __init__(self, path: Path):
+        super().__init__()
         self.path = path
-        self.lock = threading.Lock()
-        self.timer: threading.Timer | None = None
         self.recent: dict[str, list[float]] = {}
         self.boards: dict[str, list[dict]] = {}
-        try:
-            loaded = json.loads(path.read_text(encoding="utf-8"))
-            if isinstance(loaded, dict):
-                self.boards = {k: v for k, v in loaded.items() if parse_board(k) and isinstance(v, list)}
-        except (OSError, ValueError):
-            pass
+        loaded = load_json(path, "scores")
+        if loaded is not None:
+            self.boards = {k: v for k, v in loaded.items() if parse_board(k) and isinstance(v, list)}
 
     def top(self, key: str) -> list[dict]:
         board = parse_board(key)
@@ -285,24 +365,11 @@ class Scores:
         self._save_soon()
         return True
 
-    def _save_soon(self) -> None:
-        with self.lock:
-            if self.timer is None:
-                self.timer = threading.Timer(3.0, self._save)
-                self.timer.daemon = True
-                self.timer.start()
+    def _text(self) -> str:
+        return json.dumps(self.boards, indent=1)
 
-    def _save(self) -> None:
-        with self.lock:
-            self.timer = None
-            text = json.dumps(self.boards, indent=1)
-        try:
-            self.path.parent.mkdir(parents=True, exist_ok=True)
-            tmp = self.path.with_suffix(".tmp")
-            tmp.write_text(text, encoding="utf-8")
-            os.replace(tmp, self.path)
-        except OSError as exc:
-            print(f"scores: could not save: {exc}", flush=True)
+    def _write(self, text: str) -> None:
+        save_json(self.path, text, "scores")
 
 
 # --------------------------------------------------------------------------- multiplayer hub
@@ -523,6 +590,21 @@ class Hub:
         with self.lock:
             return len(self.clients), len(self.rooms)
 
+    def available(self, exclude: str = "") -> dict:
+        """Who could start a game now, for the little notice on everyone's screen: named players in
+        the lobby, or waiting in a room that is not full and has not started. `exclude` is the
+        asking browser's own id, so it doesn't count itself. At most three names are given."""
+        with self.lock:
+            names = []
+            for c in self.clients.values():
+                if not c.named or c.id == exclude or c.away_until:
+                    continue
+                room = self.rooms.get(c.room or "")
+                if room is None or (not room["started"] and len(room["members"]) < room["size"]):
+                    names.append(c.name)
+            rooms = sum(1 for r in self.rooms.values() if not r["started"] and len(r["members"]) < r["size"] and r["host"] != exclude)
+        return {"count": len(names), "names": names[:3], "rooms": rooms}
+
     def handle(self, c: Client, msg: dict) -> None:
         t = msg.get("t")
         with self.lock:
@@ -664,9 +746,24 @@ class Handler(SimpleHTTPRequestHandler):
     def __init__(self, *args, **kwargs):
         super().__init__(*args, directory=str(SITE), **kwargs)
 
-    def log_message(self, fmt, *args):  # quieter log: no line per file request
-        if "/ws" in self.path or "/api" in self.path or "/admin" in self.path:
-            super().log_message(fmt, *args)
+    # The log (journald on the Pi, on its SD card) only gets what is worth reading later: tries to
+    # log in to /admin, and requests the server failed on (5xx). Not every page, file, event, score,
+    # lobby question or WebSocket: those come by the thousand a day and say nothing. Nor 404s, which
+    # are mostly bots probing for /wp-login.php and the like.
+    def log_request(self, code="-", size="-"):
+        status = getattr(code, "value", code)
+        try:
+            server_error = int(status) >= 500
+        except (TypeError, ValueError):
+            server_error = False
+        if server_error or (self.command == "POST" and self.path.split("?", 1)[0] in ("/admin", "/admin/")):
+            super().log_request(code, size)
+
+    def log_error(self, fmt, *args):
+        # send_error() also says "code 404, message File not found" here: only 5xx is kept.
+        if args and isinstance(args[0], int) and args[0] < 500:
+            return
+        super().log_error(fmt, *args)
 
     def client_ip(self) -> str:
         return self.headers.get("CF-Connecting-IP") or self.headers.get("X-Forwarded-For", "").split(",")[0].strip() or self.client_address[0]
@@ -689,6 +786,12 @@ class Handler(SimpleHTTPRequestHandler):
             key = (query.get("board") or [""])[0]
             entries = SCORES.top(key) if SCORES and parse_board(key) else []
             body = json.dumps({"board": key, "entries": entries}).encode()
+            return self.reply(200, body, "application/json", {"Cache-Control": "no-store"})
+        if path == "/api/lobby":
+            # Asked every 5 s by every open page (also during a game alone), so it is tiny.
+            query = parse_qs(self.path.split("?", 1)[1] if "?" in self.path else "")
+            me = (query.get("me") or [""])[0][:16]
+            body = json.dumps(HUB.available(me), separators=(",", ":")).encode()
             return self.reply(200, body, "application/json", {"Cache-Control": "no-store"})
         if path in ("/admin", "/admin/"):
             return self.admin_page()
@@ -751,7 +854,8 @@ class Handler(SimpleHTTPRequestHandler):
         if len(attempts) >= 5:
             return self.reply(429, admin_html("Te veel pogingen. Probeer het over 10 minuten opnieuw.").encode(), "text/html; charset=utf-8")
         password = parse_qs(body.decode("utf-8", "replace")).get("password", [""])[0]
-        if not secrets.compare_digest(password, ADMIN_PASSWORD):
+        # As bytes: compare_digest only takes plain-ASCII text, and the password may have é or ü.
+        if not secrets.compare_digest(password.encode("utf-8"), ADMIN_PASSWORD.encode("utf-8")):
             attempts.append(now)
             FAILED[ip] = attempts
             return self.reply(401, admin_html("Verkeerd wachtwoord.").encode(), "text/html; charset=utf-8")
@@ -955,6 +1059,18 @@ def stats_html(s: dict, online: int, rooms: int) -> str:
 # --------------------------------------------------------------------------- main
 
 
+class Server(ThreadingHTTPServer):
+    daemon_threads = True
+
+    def handle_error(self, request, client_address):
+        # A browser that goes away mid-request (a phone losing signal, a tab closed, the tunnel
+        # dropping an idle connection) is normal. By default each one writes a traceback of about
+        # 15 lines to the log; only real errors keep theirs.
+        if isinstance(sys.exc_info()[1], (ConnectionError, TimeoutError, socket.timeout)):
+            return
+        super().handle_error(request, client_address)
+
+
 def main():
     global SITE, STATS, SCORES
     parser = argparse.ArgumentParser(description="Serve the field hockey game.")
@@ -968,12 +1084,20 @@ def main():
         raise SystemExit(f"Missing {SITE / 'index.html'}. Deploy the built site first.")
     STATS = Stats(Path(args.data).resolve() / "stats.json")
     SCORES = Scores(Path(args.data).resolve() / "scores.json")
-    server = ThreadingHTTPServer((args.host, args.port), Handler)
-    server.daemon_threads = True
+    server = Server((args.host, args.port), Handler)
     print(f"Field hockey on http://{args.host}:{args.port}/ (WebSocket /ws, admin /admin)", flush=True)
     if not ADMIN_PASSWORD:
         print("HOCKEY_ADMIN_PASSWORD is not set: /admin is switched off.", flush=True)
-    server.serve_forever()
+    # systemd stops the service with SIGTERM (a deploy, a restart, shutting the Pi down). By
+    # default Python then stops on the spot and the last few seconds of counts and scores, still
+    # waiting to be written, are lost. Leave through the `finally` below instead.
+    signal.signal(signal.SIGTERM, lambda *_: sys.exit(0))
+    try:
+        server.serve_forever()
+    finally:
+        STATS.flush()
+        SCORES.flush()
+        print("Stopped; statistics and scores saved.", flush=True)
 
 
 if __name__ == "__main__":

@@ -24,13 +24,15 @@ export interface MatchStats {
  */
 export function playMatch(sport: Sport, level: keyof typeof RACKET_LEVELS, games: number, seed: number, skill = 0.8, trace?: (g: RacketGame, input: InputActions) => void): MatchStats {
   const g = new RacketGame(sport, RACKET_LEVELS[level], games, seed)
+  // This stand-in runs to the ball itself (the harder way, chosen in the menu as "Zelf").
+  g.setAutoRun(0, false)
   let s = seed + 17
   const rand = () => ((s = (s * 1103515245 + 12345) % 2147483648) / 2147483648)
   const stats: MatchStats = { points: 0, rallies: [], faults: 0, doubleFaults: 0, seconds: 0, games: [0, 0], winner: null, lostOwnError: 0, lostNotReturned: 0 }
   let lastHit = -1
   let hits = 0
   const dt = 1 / 60
-  /** When this stand-in will press the second time in a serve, and how long it holds in a rally. */
+  /** When this stand-in will press the second time in a serve, and how far off its timing is in a rally. */
   let serveAt = 0
   let seenFor = 0
   let holdFor = 0
@@ -63,13 +65,16 @@ export function playMatch(sport: Sport, level: keyof typeof RACKET_LEVELS, games
         }
       } else if (me.toss >= serveAt) input.pass = true
     }
-    if (g.phase === 'rally' && b.live && b.vz < 0 && !g.charge && !me.swing && rand() < 0.08) {
+    // Takes the racket back as the ball comes, and lets go when it is about to arrive, off by a
+    // little (less for a better player).
+    const until = g.phase === 'rally' && !me.swing ? g.timeToRacket(me) : null
+    if (until !== null && until < 0.9 && !g.charge) {
       input.pass = true
-      holdFor = rand() * 0.9
+      holdFor = (rand() - 0.5) * (1.1 - skill) * 0.3
     }
-    if (g.charge) {
-      input.passHeld = holdFor > 0
-      holdFor -= dt
+    // (On the press itself the button is held too: otherwise it is a tap, a swing at once.)
+    if (g.charge || input.pass) {
+      input.passHeld = until === null || until - 0.17 > holdFor
       // Aim somewhere: across now and then, mostly deep.
       if (!spot || Math.hypot(spot.x - me.x, spot.z - me.z) < 0.3) input.moveX = Math.sin(i * 0.013) * 0.6
     }
@@ -139,6 +144,8 @@ export function runRacketTests(): string[] {
   {
     const g = new RacketGame('tennis', RACKET_LEVELS.normal, 2, 3)
     g.setHumans([0, 1])
+    g.setAutoRun(0, false)
+    g.setAutoRun(1, false)
     const press: InputActions = { ...emptyActions(), pass: true }
     g.step(1 / 60, press)
     for (let i = 0; i < 30; i++) g.step(1 / 60, emptyActions())
@@ -173,8 +180,9 @@ export function runRacketTests(): string[] {
           a.moveY = -dz / Math.max(d, 0.5)
         }
       }
-      if (g.phase === 'rally' && g.ball.vz > 0 && !me.charge) a.pass = true
-      a.passHeld = true
+      const until = g.phase === 'rally' && g.ball.vz > 0 && !me.swing ? g.timeToRacket(me) : null
+      if (until !== null && until < 0.9 && !me.charge) a.pass = true
+      a.passHeld = until === null || until > 0.17
       // The near person serves when it is their turn.
       const near = g.phase === 'serve' && g.server === g.players[0] ? { ...emptyActions(), pass: i % 40 === 0 } : emptyActions()
       if (g.phase === 'serve' && g.server === me) a.pass = i % 40 === 0
@@ -182,6 +190,88 @@ export function runRacketTests(): string[] {
       farHits += g.events.filter((e) => e.kind === 'hit' && e.team === 1).length
     }
     check('online: the far person hits the ball back', farHits > 0)
+  }
+
+  // The stroke: run to the ball (the blue ring on easy), hold to take the racket back, let go as
+  // it arrives. A child who does that, with a little error, wins most points on easy; one who
+  // stands still loses most. On easy "NU!" shows at the moment to let go. The padel partner
+  // doesn't give the points away.
+  const child = (sport: 'tennis' | 'padel', runs: boolean, followCue: boolean, seed = 21) => {
+    const g = new RacketGame(sport, RACKET_LEVELS.easy, 99, seed)
+    let r = 5
+    const rand = () => ((r = (r * 1103515245 + 12345) % 2147483648) / 2147483648)
+    const st = { won: 0, lost: 0, partnerErrors: 0, ownHits: 0, cuedHits: 0 }
+    let off = 0
+    let tossed = false
+    let seen = 0
+    let cueAt = -10
+    let last = -1
+    let lastMe = false
+    for (let i = 0; i < 60 * 240; i++) {
+      const a = emptyActions()
+      const me = g.me
+      if (g.phase === 'serve' && g.server === me) {
+        if (me.toss === null && !tossed) {
+          a.pass = true
+          tossed = true
+        } else if (me.toss !== null && me.toss > 0.5) a.pass = true
+      }
+      if (g.phase !== 'serve') tossed = false
+      // The ball is this player's to play (coming over the net, or back off the glass).
+      const until = g.phase === 'rally' && !me.swing ? g.timeToRacket(me) : null
+      const spot = g.guideSpot()
+      seen = spot ? seen + 1 / 60 : 0
+      if (runs && spot && seen > 0.25) {
+        const dx = spot.x - me.x
+        const dz = spot.z - me.z
+        const d = Math.hypot(dx, dz)
+        if (d > 0.15) {
+          a.moveX = (-dx / Math.max(d, 0.5)) * 0.9
+          a.moveY = (dz / Math.max(d, 0.5)) * 0.9
+        }
+      }
+      // Following "NU!": let go a reaction time after it shows.
+      if (g.pressNow && cueAt < g.time - 1) cueAt = g.time
+      if (until !== null && until < 0.9 && !me.charge) {
+        a.pass = true
+        off = (rand() - 0.5) * 0.16
+      }
+      if (me.charge || a.pass) a.passHeld = followCue ? !(g.time - cueAt >= 0.12 && g.time - cueAt < 1) : until === null || until - 0.17 > off
+      const before = g.players.map((p) => !!p.swing?.hit)
+      g.step(1 / 60, a)
+      const striker = g.players.findIndex((p, k) => !!p.swing?.hit && !before[k])
+      for (const e of g.events) {
+        if (e.kind === 'hit') {
+          last = e.team ?? -1
+          lastMe = striker === 0
+          if (striker === 0 && g.me.swing?.kind !== 'serve') {
+            st.ownHits++
+            if (g.time - cueAt < 0.6) st.cuedHits++
+          }
+        }
+        if (e.kind === 'point') {
+          if (e.team === 0) st.won++
+          else {
+            st.lost++
+            if (last === 0 && !lastMe) st.partnerErrors++
+          }
+        }
+      }
+      if (g.phase === 'done') break
+    }
+    return st
+  }
+  for (const sport of ['tennis', 'padel'] as const) {
+    // Three games each: one game alone is too much chance (padel: the partner plays half the balls).
+    const sum = (runs: boolean) => [21, 22, 23].map((seed) => child(sport, runs, false, seed)).reduce((a, b) => ({ won: a.won + b.won, lost: a.lost + b.lost, partnerErrors: a.partnerErrors + b.partnerErrors, ownHits: a.ownHits + b.ownHits, cuedHits: a.cuedHits + b.cuedHits }))
+    const running = sum(true)
+    const still = sum(false)
+    const share = (x: { won: number; lost: number }) => x.won / Math.max(1, x.won + x.lost)
+    check(`${sport} easy: a child who runs and times it wins most points`, share(running) > 0.55, `${running.won}-${running.lost}`)
+    check(`${sport} easy: standing still loses more than running`, share(still) < share(running) - 0.08, `${(share(still) * 100).toFixed(0)}% vs ${(share(running) * 100).toFixed(0)}%`)
+    const cued = child(sport, true, true)
+    check(`${sport} easy: letting go at "NU!" hits the ball`, cued.ownHits > 10 && cued.cuedHits >= cued.ownHits * 0.8, `${cued.cuedHits}/${cued.ownHits}`)
+    if (sport === 'padel') check('padel: the partner does not give the points away', running.partnerErrors <= Math.max(3, running.lost * 0.5), `${running.partnerErrors} of ${running.lost} lost`)
   }
 
   // Whole matches end, with sensible rallies, for both sports and every level.

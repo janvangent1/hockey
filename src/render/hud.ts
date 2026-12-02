@@ -114,6 +114,8 @@ export interface MenuHandlers {
   onRacket(sport: 'tennis' | 'padel'): void
   /** Tennis or padel: how many games win the match. */
   onRacketLength(games: number): void
+  /** Tennis or padel: the player runs to the ball by itself (true) or is steered (false). */
+  onRacketAuto(on: boolean): void
   /** Tennis or padel paused: carry on, or go back to the start menu. */
   onRacketResume(): void
   onRacketQuit(): void
@@ -279,6 +281,12 @@ export class Hud {
                   <button class="mopt" data-rlen="6" title="Eerste tot 6 games">Lang</button>
                 </div>
               </div>
+              <div class="mrow" data-show="tennis padel"><span class="pick">Lopen</span>
+                <div class="mopts">
+                  <button class="mopt" data-rauto="0" title="Je loopt zelf naar de bal met de pijltjes of de stick">Zelf</button>
+                  <button class="mopt" data-rauto="1" title="Makkelijker, voor de jongsten: je speler loopt vanzelf naar de bal, jij slaat">Vanzelf</button>
+                </div>
+              </div>
               <label class="mrow" data-show="match training tournament"><span class="pick">Leeftijd</span>
                 <select data-catsel>${CATEGORY_ORDER.map((id) => `<option value="${id}">${categoryOption(id)}</option>`).join('')}</select>
               </label>
@@ -319,7 +327,7 @@ export class Hud {
           <p class="help">Andere speler: <b><span data-key="KeyQ">A</span></b> / <b>Tab</b> / <b>LB</b> — nog eens drukken voor de volgende ploegmaat.</p>
           <p class="help">Wissels gebeuren vanzelf bij een onderbreking (na een goal, bal uit, …).</p>
           <p class="help" data-rulehelp></p>
-          <p class="help"><b>Tennis en padel</b>: loop zelf naar de bal. Druk <b>vroeg</b> op slaan (Spatie / A / SLAAN) en <b>hou in</b> voor meer kracht; je loopt intussen trager en richt met dezelfde richting (vooruit = dieper). De slag gaat vanzelf als de bal bij je is. Lob: J / B / LOB. Opslag: één keer drukken gooit de bal op, nog eens drukken als hij bovenaan is. Tennis speel je op het gravel achter het tweede hockeyveld, padel met een computerpartner naast het clubhuis: de bal mag na de stuit tegen het glas.</p>
+          <p class="help"><b>Tennis en padel</b>: loop naar de bal (op makkelijk en normaal toont een <b>blauwe ring</b> waar). <b>Hou</b> slaan (Spatie / A / SLAAN) <b>in</b> om uit te halen: hoe langer, hoe harder. <b>Laat los</b> als de bal bij je is: te vroeg of te laat en je mist hem, of hij gaat naast of in het net; precies goed is <b>PERFECT</b>. Tijdens het uithalen richt je met de pijltjes of de stick (vooruit = dieper). Wie het makkelijker wil, kiest bij <i>Lopen</i> voor <i>Vanzelf</i>. Lob: J / B / LOB. Opslag: één keer drukken gooit de bal op, nog eens drukken als hij bovenaan is. Tennis speel je op het gravel achter het tweede hockeyveld, padel met een computerpartner naast het clubhuis: de bal mag na de stuit tegen het glas.</p>
           <a class="adminlink" href="/admin" target="_blank" rel="noopener">Beheer (statistieken)</a>
           </div>
           <div class="mkeys" data-slot="keys"></div>
@@ -425,6 +433,9 @@ export class Hud {
     q('[data-rquit]').addEventListener('click', () => handlers.onRacketQuit())
     for (const el of Array.from(parent.querySelectorAll('[data-rlen]')) as HTMLElement[]) {
       el.addEventListener('click', () => handlers.onRacketLength(Number(el.dataset.rlen)))
+    }
+    for (const el of Array.from(parent.querySelectorAll('[data-rauto]')) as HTMLElement[]) {
+      el.addEventListener('click', () => handlers.onRacketAuto(el.dataset.rauto === '1'))
     }
     this.resume.addEventListener('click', () => handlers.onResume())
     q('[data-mpleave]').addEventListener('click', () => handlers.onLeaveMultiplayer())
@@ -751,6 +762,11 @@ export class Hud {
     const start = q('[data-racketstart]')
     start.textContent = paused ? 'Opnieuw beginnen' : 'Start wedstrijd'
     start.className = paused ? 'secondary' : 'primary'
+  }
+
+  /** Tennis/padel: running by itself or steered. */
+  selectRacketAuto(on: boolean): void {
+    for (const el of Array.from(this.root.querySelectorAll('[data-rauto]')) as HTMLElement[]) el.classList.toggle('on', (el.dataset.rauto === '1') === on)
   }
 
   /** The chosen length of a tennis/padel match. */

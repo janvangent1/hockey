@@ -1950,6 +1950,16 @@ body.training .status {
 .rpts { font-size: 18px; text-align: center; color: var(--accent); }
 .rmsg { position: absolute; left: 50%; top: 30%; transform: translate(-50%, -50%); font-size: clamp(28px, 6vw, 64px); font-weight: 800; font-style: italic; letter-spacing: 0.04em; text-shadow: 0 4px 18px rgba(0, 0, 0, 0.6); color: #ffb3b3; opacity: 0; white-space: nowrap; }
 .rmsg.good { color: var(--accent); }
+/* "SPATIE!": the moment to press, low in the middle, pulsing. */
+.rcue { position: absolute; left: 50%; bottom: 96px; transform: translateX(-50%); display: none; padding: 10px 22px; border-radius: 14px; background: var(--accent); color: var(--navy); font-weight: 900; font-size: clamp(22px, 4vw, 38px); letter-spacing: 0.06em; box-shadow: 0 8px 26px rgba(0, 0, 0, 0.4); }
+.rcue.on { display: block; animation: rcue 0.5s ease-in-out infinite alternate; }
+@keyframes rcue { from { transform: translateX(-50%) scale(1); } to { transform: translateX(-50%) scale(1.12); } }
+/* A word about the last shot ("KNAL!", "RALLY 10!"), and the rally counter under the score. */
+.rshout { position: absolute; left: 50%; top: 44%; transform: translate(-50%, -50%); font-size: clamp(24px, 4.5vw, 48px); font-weight: 900; font-style: italic; color: #fff2a8; text-shadow: 0 3px 14px rgba(0, 0, 0, 0.6); opacity: 0; white-space: nowrap; pointer-events: none; }
+.rshout.pop { animation: rshout 1.2s ease-out forwards; }
+@keyframes rshout { 0% { opacity: 0; transform: translate(-50%, -30%) scale(0.7); } 15% { opacity: 1; transform: translate(-50%, -50%) scale(1.08); } 70% { opacity: 1; } 100% { opacity: 0; transform: translate(-50%, -70%) scale(1); } }
+.rrally { position: absolute; left: 18px; top: 112px; display: none; padding: 5px 12px; border-radius: 8px; background: rgba(11, 26, 51, 0.85); color: var(--accent); font-weight: 800; letter-spacing: 0.1em; font-size: 14px; }
+.rrally.on { display: block; }
 .rmsg.pop { animation: rpop 1.6s ease-out forwards; }
 @keyframes rpop { 0% { opacity: 0; transform: translate(-50%, -50%) scale(0.6); } 12% { opacity: 1; transform: translate(-50%, -50%) scale(1.08); } 22% { transform: translate(-50%, -50%) scale(1); } 80% { opacity: 1; } 100% { opacity: 0; } }
 .rend { position: absolute; left: 50%; top: 52%; transform: translate(-50%, -50%); display: none; text-align: center; background: rgba(11, 26, 51, 0.9); padding: 18px 28px; border-radius: 12px; font-size: 26px; font-weight: 800; }
@@ -2061,3 +2071,56 @@ body.training .status {
 #menu .krow button.wait { background: var(--accent); color: var(--navy); }
 #menu .kpresets { display: flex; gap: 8px; flex-wrap: wrap; margin: 4px 0 10px; }
 #menu .mkeys .help { font-size: 13px; color: #93a4c4; margin: 8px 0 0; }
+
+/* "Someone is waiting online" (lobby-notice.ts): a small pill in the bottom-left corner. While
+   playing it sits just above the player card and lets clicks and touches through; in a menu it is
+   a button that opens the lobby. Above the menu, below the lobby and the full-time card. */
+.lobbynote {
+  position: absolute;
+  left: 18px;
+  bottom: 72px;
+  z-index: 4;
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  max-width: min(300px, calc(100vw - 36px));
+  padding: 5px 11px 5px 9px;
+  border: 1px solid rgba(58, 209, 107, 0.45);
+  border-radius: 999px;
+  background: rgba(11, 26, 51, 0.88);
+  color: #e8eef7;
+  font: inherit;
+  font-size: 13px;
+  font-weight: 600;
+  line-height: 1.2;
+  white-space: nowrap;
+  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.3);
+  pointer-events: none;
+}
+.lobbynote[hidden] { display: none; }
+.lobbynote .dot { flex: none; width: 8px; height: 8px; border-radius: 50%; background: #3ad16b; animation: lobbypulse 2s ease-out infinite; }
+.lobbynote .txt { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.lobbynote .go { display: none; flex: none; color: var(--accent); }
+.lobbynote.menu { bottom: 18px; pointer-events: auto; cursor: pointer; }
+.lobbynote.menu .go { display: inline; }
+.lobbynote.menu:hover { background: rgba(19, 40, 77, 0.96); border-color: rgba(58, 209, 107, 0.8); }
+.lobbynote:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+@keyframes lobbypulse {
+  0% { box-shadow: 0 0 0 0 rgba(58, 209, 107, 0.65); }
+  70%, 100% { box-shadow: 0 0 0 7px rgba(58, 209, 107, 0); }
+}
+@media (prefers-reduced-motion: reduce) { .lobbynote .dot { animation: none; } }
+
+/* Small screens: smaller, above the smaller player card. */
+@media (max-width: 900px), (max-height: 600px) {
+  .lobbynote { left: 8px; bottom: 56px; gap: 5px; padding: 3px 8px 3px 7px; font-size: 11px; max-width: min(230px, calc(100vw - 16px)); }
+  .lobbynote.menu { bottom: 8px; }
+  .lobbynote .dot { width: 7px; height: 7px; }
+}
+
+/* Phones and tablets while playing: the player card moves to the top and the joystick rests in
+   this corner, so the notice sits in the strip under the joystick's ring. */
+body.touch .lobbynote:not(.menu) {
+  left: calc(env(safe-area-inset-left, 0px) + 6px);
+  bottom: calc(env(safe-area-inset-bottom, 0px) + 6px);
+}

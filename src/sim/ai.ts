@@ -4,7 +4,7 @@ import { attacksPositive, JOG, SPRINT } from './player'
 import type { Player, TeamId } from './types'
 import { otherTeam } from './types'
 import { levelOf, settingsFor, type Difficulty } from './difficulty'
-import { isForward, STYLES, type Tactic } from './tactics'
+import { FORMATIONS, isForward, STYLES, type Tactic } from './tactics'
 import { turfDrag } from './weather'
 
 /**
@@ -317,9 +317,15 @@ const DEPTH_RANGE: Partial<Record<Player['role'], [number, number]>> = {
 }
 
 /**
- * Where a player stands in the team shape. The whole team moves up and down with the ball and
- * shifts towards the ball side; with the ball the shape is long and wide, without it the team
- * pulls together (shorter and narrower) between the ball and its own goal.
+ * Where a player stands in the team shape. Without the ball the team pulls together (shorter and
+ * narrower) between the ball and its own goal, moving up and down with the ball and shifting to its
+ * side. With the ball the team moves up ahead of it, long and wide: the forwards stay high, the
+ * midfield joins in ahead of the ball, the defenders step up behind. The playing style moves all
+ * of it up (pressing, attacking) or back (defending deep).
+ *
+ * The forwards never all drop back: without the ball the striker (and in an attacking formation
+ * the second forward) waits near the halfway line for the counter-attack, furthest up on the
+ * counter, least when defending deep.
  */
 export function shapePoint(p: Player, view: AiSnapshot, attacking: boolean): { x: number; z: number } {
   const attacksPos = attacksPositive(p.team, view.team0AttacksPositive)
@@ -328,11 +334,23 @@ export function shapePoint(p: Player, view: AiSnapshot, attacking: boolean): { x
   const ballDepth = clamp((view.ballX - defX) / span, 0, 1)
   const [lo, hi] = DEPTH_RANGE[p.role] ?? [0.05, 0.9]
   const spread = attacking ? 0.85 : 0.6
-  // The playing style moves the whole team up (pressing) or back (defending deep).
   const style = STYLES[view.tactics[p.team].style]
-  let depth = clamp(ballDepth + (p.depth - 0.45) * spread + (attacking ? style.attackShift : style.defendShift), lo, hi)
-  // On the counter the forwards wait near the halfway line while the others defend.
-  if (!attacking && style.forwardsStayHigh && isForward(p.role)) depth = Math.max(depth, Math.min(hi, 0.52))
+  // A forward: the striker or a winger, or a midfielder the formation put up front.
+  const forward = isForward(p.role) || p.depth >= 0.6
+  let depth: number
+  if (attacking) {
+    // In possession the shape sits ahead of the ball, further up with an attacking style or formation.
+    const push = style.attackShift + FORMATIONS[view.tactics[p.team].formation].push
+    depth = ballDepth + 0.02 + push + (p.depth - 0.45) * spread
+    if (forward) depth = Math.max(depth, 0.55 + push, ballDepth + 0.1)
+    else if (p.depth >= 0.3) depth = Math.max(depth, ballDepth + 0.04)
+    else depth = Math.max(depth, ballDepth - 0.28)
+  } else {
+    depth = ballDepth + (p.depth - 0.45) * spread + style.defendShift
+    // Someone stays up for the counter-attack.
+    if (forward) depth = Math.max(depth, style.forwardsStayHigh ? 0.55 : style.defendShift < 0 ? 0.4 : 0.47)
+  }
+  depth = clamp(depth, lo, hi)
   const leftSign = attacksPos ? 1 : -1
   const width = PITCH.halfW - 4.2
   const z = p.lane * leftSign * width * (attacking ? 1 : 0.72) + view.ballZ * (attacking ? 0.25 : 0.4)
@@ -341,16 +359,20 @@ export function shapePoint(p: Player, view: AiSnapshot, attacking: boolean): { x
 
 const supportCache = new WeakMap<AiSnapshot, Player[]>()
 
-/** The two team-mates nearest the ball (not the one on it or going for it): they offer for a short pass. */
+/**
+ * The two team-mates nearest the ball (not the one on it or going for it): they offer for a short
+ * pass. Midfielders and defenders do that; the forwards stay up front as the long option (only
+ * when nobody else is there do they come short).
+ */
 function supporters(view: AiSnapshot): Player[] {
   const cached = supportCache.get(view)
   if (cached) return cached
   const team = view.possession
   const going = chasers(view)
-  const list = view.players
-    .filter((p) => p.team === team && p.role !== 'GK' && p.index !== view.carrier && !going.has(p.index) && computer(view, p))
-    .sort((a, b) => dist(a.x, a.z, view.ballX, view.ballZ) - dist(b.x, b.z, view.ballX, view.ballZ))
-    .slice(0, 2)
+  const near = (a: Player, b: Player) => dist(a.x, a.z, view.ballX, view.ballZ) - dist(b.x, b.z, view.ballX, view.ballZ)
+  const free = view.players.filter((p) => p.team === team && p.role !== 'GK' && p.index !== view.carrier && !going.has(p.index) && computer(view, p))
+  const forward = (p: Player) => isForward(p.role) || p.depth >= 0.6
+  const list = [...free.filter((p) => !forward(p)).sort(near), ...free.filter(forward).sort(near)].slice(0, 2)
   supportCache.set(view, list)
   return list
 }
@@ -379,15 +401,23 @@ function attackSpot(p: Player, view: AiSnapshot): Point & { run: boolean } {
     // Beside and a bit ahead of the ball, one on each side; on the inside near the side-line.
     let side = k === 0 ? (p.z >= origin.z ? 1 : -1) : sup[0].z >= origin.z ? -1 : 1
     if (Math.abs(origin.z + side * 7) > PITCH.halfW - 2) side = -side
-    smart = { x: origin.x + fwd * (m >= 0.5 ? 4 : 5.5), z: origin.z + side * (m >= 0.5 ? 7 : 6) }
-    // An opponent in the way of that pass: drop back level with the ball, out of their shadow.
-    if (m >= 0.5 && laneMargin(view, origin, smart.x, smart.z, p.team) < 0.8) smart.x = origin.x - fwd * 2
+    if (k === 0 || toGoal < PITCH.circleR * 2.4) {
+      smart = { x: origin.x + fwd * (m >= 0.5 ? 4 : 5.5), z: origin.z + side * (m >= 0.5 ? 7 : 6) }
+      // An opponent in the way of that pass: drop back level with the ball, out of their shadow.
+      if (m >= 0.5 && laneMargin(view, origin, smart.x, smart.z, p.team) < 0.8) smart.x = origin.x - fwd * 2
+    } else {
+      // The second one offers further up, on the diagonal: a pass forward to build the attack.
+      smart = { x: origin.x + fwd * (m >= 0.5 ? 10 : 7), z: clamp(origin.z + side * 9, -PITCH.halfW + 2, PITCH.halfW - 2) }
+    }
   } else if (m >= 0.2) {
     const R = PITCH.circleR
     const farSide = origin.z >= 0 ? -1 : 1
     if (p.role === 'ST') {
-      // In front of goal, a little to the far side, closer as the ball gets closer.
-      smart = { x: goalX + into * clamp(toGoal * 0.3, R * 0.4, R * 0.75), z: farSide * PITCH.post * (toGoal < R * 2 ? 1.2 : 0.6) }
+      // Up front, a pass away: well ahead of the ball while it is far from goal (not lost among
+      // the defenders in front of it), in front of goal a little to the far side as it gets closer.
+      const ahead = clamp(toGoal * 0.45, 8, 18)
+      const x = Math.abs(goalX - (origin.x + fwd * ahead)) < R * 0.4 ? goalX + into * R * 0.4 : origin.x + fwd * ahead
+      smart = { x, z: toGoal < R * 2.4 ? farSide * PITCH.post * (toGoal < R * 2 ? 1.2 : 0.6) : base.z * 0.6 + farSide * 3 }
     } else if (toGoal < R * 2.4 && (p.role === 'LM' || p.role === 'RM' || p.role === 'LW' || p.role === 'RW')) {
       // Near the circle: the far-side midfielder runs to the far post; the near one stays wide.
       const mySide = base.z >= origin.z ? 1 : -1
@@ -395,7 +425,18 @@ function attackSpot(p: Player, view: AiSnapshot): Point & { run: boolean } {
     } else if (toGoal < R * 2.4 && p.role === 'CM') {
       // Top of the circle: the cut-back and the rebound.
       smart = { x: goalX + into * (R + 1.5), z: origin.z * 0.35 }
+    } else if (p.depth >= 0.3 && toGoal >= R * 2.4) {
+      // Building up: midfielders and forwards who don't offer short run past the ball, on their
+      // own side of the field, so there is someone to pass forward to.
+      smart = { x: origin.x + fwd * (isForward(p.role) || p.depth >= 0.6 ? 14 : 8), z: base.z }
     }
+  }
+  // Building up: a runner hidden behind a defender (in the lane of the pass) steps aside, to the
+  // side with more room, so the ball can reach them. Only for players who read the game.
+  if (smart && k !== 0 && m >= 0.5 && toGoal >= PITCH.circleR * 2.4 && laneMargin(view, origin, smart.x, smart.z, p.team) < 1) {
+    const tries = [4, -4, 7, -7].map((dz) => ({ x: smart!.x, z: clamp(smart!.z + dz, -PITCH.halfW + 2, PITCH.halfW - 2) }))
+    const best = tries.reduce((a, b) => (laneMargin(view, origin, b.x, b.z, p.team) > laneMargin(view, origin, a.x, a.z, p.team) ? b : a))
+    if (laneMargin(view, origin, best.x, best.z, p.team) >= 1) smart = best
   }
   const spot = smart ? { x: base.x + (smart.x - base.x) * Math.min(1, m * 1.1), z: base.z + (smart.z - base.z) * Math.min(1, m * 1.1) } : base
   getOpen(p, spot, view)

@@ -15,6 +15,7 @@ Usage:
 
 from __future__ import annotations
 
+import base64
 import json
 import os
 import queue
@@ -218,19 +219,23 @@ def build_site(log):
         raise RuntimeError("The build finished without dist/index.html.")
 
 
-# Holds HOCKEY_ADMIN_PASSWORD on the Pi. Only root can read it; systemd passes it to serve.py.
+# Holds the /admin password on the Pi. Only root can read it; systemd passes it to serve.py.
 ADMIN_ENV_FILE = "/etc/hockey.env"
 
 
 def validate_admin_password(password):
-    """An empty password keeps whatever is set on the Pi. A new one must be safe to put in a systemd env file."""
-    if not password:
-        return ""
-    if len(password) < 8:
-        raise ValueError("The admin password needs at least 8 characters.")
-    if re.search(r"[\s\"'\\$`]", password):
-        raise ValueError("The admin password cannot contain spaces, quotes, backslashes, $ or `.")
+    """An empty password keeps whatever is set on the Pi. Any other password is fine: it is written
+    base64-encoded (see admin_env_line), so no character can clash with the env file."""
+    if "\n" in password or "\r" in password:
+        raise ValueError("The admin password cannot contain a line break.")
     return password
+
+
+def admin_env_line(password):
+    """The line for /etc/hockey.env. Base64 holds only letters, digits, + / and =, so spaces, quotes,
+    $ and backslashes in the password reach serve.py unchanged (systemd reads those specially)."""
+    encoded = base64.b64encode(password.encode("utf-8")).decode("ascii")
+    return f"HOCKEY_ADMIN_PASSWORD_B64={encoded}"
 
 
 def service_unit(user, remote_dir, port, python_bin):
@@ -248,6 +253,10 @@ RestartSec=3
 Environment=PYTHONUNBUFFERED=1
 EnvironmentFile=-{ADMIN_ENV_FILE}
 MemoryMax=64M
+# A safety net for the SD card: should the server ever spill messages (an error in a loop),
+# journald keeps at most 100 lines per 30 s of this service and says how many it dropped.
+LogRateLimitIntervalSec=30s
+LogRateLimitBurst=100
 
 [Install]
 WantedBy=multi-user.target
@@ -495,13 +504,36 @@ def install_service(ssh, remote_dir, port, admin_password, log):
 
     # The script reaches bash over stdin, so the password is never on a command line.
     if admin_password:
-        admin_env = f"""(umask 077; printf '%s\\n' {shlex.quote("HOCKEY_ADMIN_PASSWORD=" + admin_password)} > {ADMIN_ENV_FILE}.new)
+        admin_env = f"""(umask 077; printf '%s\\n' {shlex.quote(admin_env_line(admin_password))} > {ADMIN_ENV_FILE}.new)
 chown root:root {ADMIN_ENV_FILE}.new
 mv -f {ADMIN_ENV_FILE}.new {ADMIN_ENV_FILE}
 echo "ADMIN_PASSWORD_SET"
 """
     else:
         admin_env = f"""if [ -s {ADMIN_ENV_FILE} ]; then echo "ADMIN_PASSWORD_KEPT"; else echo "ADMIN_PASSWORD_MISSING"; fi
+"""
+
+    # The statistics and the leaderboard live in data/ next to site/. The upload only replaces
+    # site/ and serve.py, so data/ stays; on top of that every deploy keeps a dated copy of both
+    # files in data/backups/ (the newest 20 of each), and makes sure the service may write there.
+    data_dir = shlex.quote(f"{remote_dir}/data")
+    owner = shlex.quote(ssh.username)
+    keep_data = f"""DATA={data_dir}
+install -d -o {owner} -g "$(id -gn {owner})" "$DATA"
+stamp=$(date +%Y%m%d-%H%M%S)
+for f in stats scores; do
+  if [ -s "$DATA/$f.json" ]; then
+    install -d -o {owner} -g "$(id -gn {owner})" "$DATA/backups"
+    cp -p "$DATA/$f.json" "$DATA/backups/$f-$stamp.json"
+    ls -1t "$DATA/backups/$f-"*.json | tail -n +21 | xargs -r rm -f
+  fi
+done
+chown -R {owner}:"$(id -gn {owner})" "$DATA"
+"""
+    report_data = """for f in stats scores; do
+  if [ -s "$DATA/$f.json" ]; then echo "DATA_KEPT $f.json $(stat -c %s "$DATA/$f.json") bytes"; else echo "DATA_NONE $f.json"; fi
+done
+echo "DATA_BACKUPS $(ls -1 "$DATA/backups" 2>/dev/null | wc -l)"
 """
 
     script = f"""
@@ -515,7 +547,7 @@ if ss -ltnH "sport = :$PORT" | grep -q .; then
     exit 3
   fi
 fi
-{admin_env}install -m 644 /tmp/hockey.service /etc/systemd/system/{SERVICE_NAME}.service
+{keep_data}{admin_env}install -m 644 /tmp/hockey.service /etc/systemd/system/{SERVICE_NAME}.service
 rm -f /tmp/hockey.service
 systemctl daemon-reload
 systemctl enable {SERVICE_NAME}
@@ -536,13 +568,18 @@ if [ "$ok" != "1" ]; then
   exit 4
 fi
 echo "SERVICE_OK"
-"""
+{report_data}"""
     log("Installing the hockey service (other units are left running)...")
     code, out, err = ssh.sudo_bash(script, timeout=90)
     if out.strip():
         log(out.rstrip())
     if "ADMIN_PASSWORD_MISSING" in out:
         log("No admin password is set on the Pi, so /admin is switched off. Fill in 'Admin password' and deploy again to turn it on.")
+    elif "ADMIN_PASSWORD_KEPT" in out:
+        log("The admin password already on the Pi is kept (the field was left empty).")
+    kept = [line.split(" ", 1)[1] for line in out.splitlines() if line.startswith("DATA_KEPT ")]
+    if kept:
+        log(f"Statistics and leaderboard kept: {', '.join(kept)}. A dated copy of each is in {remote_dir}/data/backups.")
     if code != 0:
         detail = (err or out).strip()
         if "PORT_BUSY" in out:
@@ -641,7 +678,7 @@ class DeployApp:
 
         ttk.Label(
             app_frame,
-            text="The site is built on this PC, then copied to that folder. The service listens on 127.0.0.1 only. The admin password is for /admin (at least 8 characters); left empty, the one already on the Pi is kept.",
+            text="The site is built on this PC, then copied to that folder. The service listens on 127.0.0.1 only. The admin password is for /admin (any length, any characters); left empty, the one already on the Pi is kept.",
             wraplength=680,
         ).grid(row=4, column=0, columnspan=2, sticky=tk.W, pady=(6, 0))
 

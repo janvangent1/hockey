@@ -177,5 +177,103 @@ class ResumeTest(unittest.TestCase):
         self.assertNotIn(b.id, room["members"])
 
 
+class AvailableTest(unittest.TestCase):
+    """The notice "someone is waiting online" on every page."""
+
+    def test_counts_lobby_and_open_rooms_not_matches(self):
+        hub = serve.Hub()
+        lou = connect(hub, "Lou")
+        self.assertEqual(hub.available(), {"count": 1, "names": ["Lou"], "rooms": 0})
+        hub.handle(lou, {"t": "create", "mode": "versus", "game": "outdoor"})
+        self.assertEqual(hub.available(), {"count": 1, "names": ["Lou"], "rooms": 1})
+        # The asking browser doesn't count itself (nor its own room).
+        self.assertEqual(hub.available(lou.id), {"count": 0, "names": [], "rooms": 0})
+        # Once the room is full and playing, nobody is waiting any more.
+        mo = connect(hub, "Mo")
+        hub.handle(mo, {"t": "join", "room": lou.room})
+        hub.handle(lou, {"t": "start"})
+        self.assertEqual(hub.available(), {"count": 0, "names": [], "rooms": 0})
+
+    def test_unnamed_browsers_are_not_counted(self):
+        hub = serve.Hub()
+        hub.add(serve.Client(FakeHandler()))
+        self.assertEqual(hub.available()["count"], 0)
+
+    def test_at_most_three_names(self):
+        hub = serve.Hub()
+        for name in ("A", "B", "C", "D", "E"):
+            connect(hub, name)
+        got = hub.available()
+        self.assertEqual(got["count"], 5)
+        self.assertEqual(len(got["names"]), 3)
+
+
+class AdminPasswordTest(unittest.TestCase):
+    """The deployer writes the password base64-encoded, so any character works."""
+
+    def read(self, env):
+        from unittest import mock
+
+        with mock.patch.dict("os.environ", env, clear=True):
+            return serve.admin_password_from_env()
+
+    def test_base64_with_awkward_characters(self):
+        import base64
+
+        password = 'a b"c\'d$e\\f`g é'
+        encoded = base64.b64encode(password.encode("utf-8")).decode("ascii")
+        self.assertEqual(self.read({"HOCKEY_ADMIN_PASSWORD_B64": encoded}), password)
+
+    def test_plain_variable_still_works(self):
+        self.assertEqual(self.read({"HOCKEY_ADMIN_PASSWORD": "kort"}), "kort")
+
+    def test_bad_base64_falls_back_to_plain(self):
+        self.assertEqual(self.read({"HOCKEY_ADMIN_PASSWORD_B64": "!!!", "HOCKEY_ADMIN_PASSWORD": "x"}), "x")
+
+    def test_none_set_means_off(self):
+        self.assertEqual(self.read({}), "")
+
+
+class SavedDataTest(unittest.TestCase):
+    """Statistics and scores survive a restart, and a damaged file is never overwritten."""
+
+    def setUp(self):
+        self.dir = tempfile.TemporaryDirectory()
+        self.path = Path(self.dir.name)
+
+    def tearDown(self):
+        self.dir.cleanup()
+
+    def test_flush_writes_pending_counts_at_once(self):
+        stats = serve.Stats(self.path / "stats.json")
+        stats.event({"type": "match_start", "mode": "indoor"})
+        self.assertFalse((self.path / "stats.json").exists())  # still waiting a few seconds
+        stats.flush()
+        again = serve.Stats(self.path / "stats.json")
+        self.assertEqual(again.data["events"]["match_start"], 1)
+        self.assertEqual(again.data["mode"]["indoor"], 1)
+
+    def test_flush_writes_pending_scores_at_once(self):
+        scores = serve.Scores(self.path / "scores.json")
+        self.assertTrue(scores.submit("corner.outdoor.u10", "Lou", 7, "x"))
+        scores.flush()
+        self.assertEqual(serve.Scores(self.path / "scores.json").top("corner.outdoor.u10"), [{"name": "Lou", "score": 7}])
+
+    def test_flush_without_changes_writes_nothing(self):
+        serve.Stats(self.path / "stats.json").flush()
+        self.assertFalse((self.path / "stats.json").exists())
+
+    def test_damaged_file_is_kept_aside(self):
+        (self.path / "stats.json").write_text('{"events": {"match_start": 41', encoding="utf-8")
+        stats = serve.Stats(self.path / "stats.json")
+        self.assertEqual(stats.data["events"], {})
+        aside = list(self.path.glob("stats.json.broken-*"))
+        self.assertEqual(len(aside), 1)
+        self.assertIn("41", aside[0].read_text(encoding="utf-8"))
+        stats.event({"type": "goal"})
+        stats.flush()
+        self.assertEqual(len(list(self.path.glob("stats.json.broken-*"))), 1)
+
+
 if __name__ == "__main__":
     unittest.main()

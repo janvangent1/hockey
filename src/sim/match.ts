@@ -695,6 +695,14 @@ export class Match {
     this.session.start(this)
   }
 
+  /** Does this position sit out in the game form being played (in the hall fewer play)? */
+  sitsOut(p: Player): boolean {
+    const size = teamSize()
+    const out = size - PITCH.onField
+    if (out <= 0) return false
+    return (size > 8 ? PARKED_SENIOR : PARKED_YOUTH).slice(0, out).includes(p.role)
+  }
+
   /** Keep only these players on the field; the others wait at the side (drills, shoot-out). */
   isolate(keep: readonly number[]): void {
     this.parked.clear()
@@ -828,6 +836,11 @@ export class Match {
     this.lapX = me.x
     const finish = (title: string, detail: string, good: boolean, wait: number) => {
       this.trainingResult = { title, detail, good }
+      // A loose ball stays where it ended (in the net, or just over the line) while the result shows.
+      if (this.ball.carrier === null) {
+        this.ball.vx = 0
+        this.ball.vz = 0
+      }
       this.trainingResetAt = this.time + wait
       this.resultLap = good ? this.lastLap : null
     }
@@ -1234,6 +1247,8 @@ export class Match {
   }
 
   private handleAiStrike(dt: number): void {
+    // Training: while the result of an attempt shows, nobody plays the ball.
+    if (this.training && this.trainingResetAt > 0) return
     if (this.phase === 'set' && this.phaseTime > 1 && !this.isHuman(this.taker)) {
       const taker = this.players[this.taker]
       if (this.restart?.kind === 'stroke') {
@@ -1595,7 +1610,8 @@ export class Match {
       // A lifted ball above head height sails over the keeper.
       if (this.ball.y > 2.1) continue
       const d = pointToSegment(gk.x, gk.z, fromX, fromZ, nextX, nextZ)
-      const level = settingsFor(gk.team, this.difficulty)
+      // A keeper steered by a person saves what they get to, as any human player takes a ball.
+      const level = this.isHuman(gk.index) ? FULL_STRENGTH : settingsFor(gk.team, this.difficulty)
       const reach = (speed > 20 ? 0.85 : 1.25) * level.keeperReach
       if (d <= reach) {
         if (level.keeperSaveChance < 1 && Math.random() > level.keeperSaveChance) {
@@ -1617,6 +1633,7 @@ export class Match {
     let bestD = Infinity
     for (const p of this.players) {
       if (p.retrap > 0) continue
+      if (this.session?.mayTrap && !this.session.mayTrap(this, p)) continue
       const stick = stickPoint(p)
       const d = hypot(this.ball.x - stick.x, this.ball.z - stick.z)
       const reach = this.isHuman(p.index) ? 1.05 : 0.9

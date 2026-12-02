@@ -33,6 +33,7 @@ import { Training } from './game/training'
 import { Cup } from './game/cup'
 import { adviseGpu, PerfMeter } from './game/perf'
 import { aimWithMouse } from './game/mouse-aim'
+import { LobbyNotice } from './game/lobby-notice'
 import { FullTime } from './ui/fulltime'
 import { KeysView } from './ui/keys-view'
 
@@ -75,6 +76,12 @@ const hud = new Hud(app, {
     settings.racketGames = games
     settings.save()
     hud.selectRacketLength(games)
+  },
+  onRacketAuto: (on) => {
+    settings.racketAuto = on
+    settings.save()
+    hud.selectRacketAuto(on)
+    racket.current?.game.setAutoRun(racket.current.game.meIndex, on)
   },
   onRacketResume: () => resume(),
   onRacketQuit: () => (online.playing ? online.leave() : racket.quit()),
@@ -160,6 +167,7 @@ hud.selectTactic(settings.tactic)
 hud.selectWeather(settings.weather)
 hud.selectShootout(settings.shootout)
 hud.selectRacketLength(settings.racketGames)
+hud.selectRacketAuto(settings.racketAuto)
 const actors = new Actors(scene, match)
 const camera = new MatchCamera()
 // Sounds: browsers only start audio after the player presses a key or clicks.
@@ -239,6 +247,13 @@ const online = new Online(g, racket, {
   replaying: () => replay.playing,
 })
 racket.online = online
+// "Someone is waiting online" in the bottom-left corner, also while playing alone.
+new LobbyNotice(g.app, {
+  myId: () => online.id,
+  hidden: () => online.lobby.visible || online.mp !== null,
+  menuOpen: () => g.menuMode !== null,
+  open: () => online.open(),
+})
 const training = new Training(g, () => startTraining())
 const cup = new Cup(g, {
   play: (s, opponent, final) => {

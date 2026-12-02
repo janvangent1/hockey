@@ -1,7 +1,9 @@
 /**
- * Tennis and padel at Gantoise, in the spirit of Switch Sports: the player runs to the ball
- * (or is helped there), presses one button to swing, and the moment of the swing decides where
- * the ball goes (early = cross-court, late = down the line); the stick can also aim.
+ * Tennis and padel at Gantoise. The player runs to the ball (a ring shows where to stand on easy
+ * and normal; running by itself can be chosen in the menu), holds the button to take the racket
+ * back (the longer, the harder), and lets go to swing: the ball must be there at that moment.
+ * Too early or too late misses it or sends it wide or into the net; well timed is PERFECT. The
+ * stick aims. Easy gives a wide timing window and a long reach; hard asks for precision.
  *
  * Everything here is in the court's own frame, in metres: x across the court, y up, z along it.
  * The net is at z = 0. Team 0 (the player's team) is on the near side, z < 0, facing +z; team 1
@@ -208,6 +210,20 @@ export function solveShot(c: CourtSpec, from: { x: number; y: number; z: number 
   return best
 }
 
+/**
+ * Speed along the ground for a flat shot that stays low: a hard shot peaks about 1.8 m up, a soft
+ * one about 3 m, and a longer way is covered by hitting harder, not by a higher arc (a slow
+ * speed towards a deep target made every shot a lob). `pace` scales it (a slower computer).
+ */
+export function flatSpeed(c: CourtSpec, from: { x: number; y: number; z: number }, tx: number, tz: number, power: number, pace = 1): number {
+  const top = Math.max(from.y + 0.15, c.netH + 0.85 + 1.25 * (1 - power))
+  const up = Math.sqrt(2 * G * Math.max(0.05, top - from.y)) / G
+  const down = Math.sqrt((2 * top) / G)
+  const d = Math.hypot(tx - from.x, tz - from.z)
+  // A little faster for the drag that slows it on the way.
+  return clamp((d / (up + down)) * 1.08 * pace, 6, c.sport === 'tennis' ? 26 : 21)
+}
+
 /** Fly a shot without walls: where it first lands (distance along the ground) and its height at the net. */
 function flight(c: CourtSpec, from: { x: number; y: number; z: number }, v: { vx: number; vy: number; vz: number }): { land: number; atNet: number; crossed: boolean } {
   const b = { x: from.x, y: from.y, z: from.z, vx: v.vx, vy: v.vy, vz: v.vz }
@@ -258,6 +274,8 @@ export interface RPlayer {
   power: number
   /** A person's shot being prepared (button pressed), or null. */
   charge: Charge | null
+  /** A person whose player runs to the ball by itself (the stick only aims then). */
+  auto: boolean
   /** Where this person's swing under way was aimed (kept from the charge until contact). */
   aim: { x: number; z: number } | null
 }
@@ -284,19 +302,41 @@ export interface RacketLevel {
   fault: number
   /** Chance a computer shot goes into the net or out, before stretching and hard balls add to it. */
   miss: number
+  /** Pace of the computer's shots (1 = as listed in SPEED). */
+  pace: number
+  /** How much the player's own shots spread and go wrong (1 = full; less is more forgiving). */
+  care: number
+  /** How fast the player's own player runs when it runs by itself (m/s): wide balls stay hard on hard. */
+  run: number
+  /** Half the timing window of the player's swing (s): the ball must be there this close to the sweet spot. */
+  window: number
+  /** How far the player's racket reaches (m). */
+  reach: number
+  /** A ring on the court shows where to stand for the ball. */
+  guide: boolean
+  /** "SLA NU!" shows the moment to let go. */
+  cue: boolean
 }
 
 export const RACKET_LEVELS: Record<'easy' | 'normal' | 'hard', RacketLevel> = {
-  easy: { speed: 3.6, reaction: 0.42, error: 1.4, aim: 0.45, fault: 0.12, miss: 0.15 },
-  normal: { speed: 4.2, reaction: 0.32, error: 1.1, aim: 0.6, fault: 0.08, miss: 0.12 },
-  hard: { speed: 5.2, reaction: 0.2, error: 0.6, aim: 0.95, fault: 0.05, miss: 0.05 },
+  easy: { speed: 3.6, reaction: 0.42, error: 1.2, aim: 0.5, fault: 0.12, miss: 0.1, pace: 0.85, care: 0.45, run: 5.4, window: 0.14, reach: 2.1, guide: true, cue: true },
+  normal: { speed: 4.2, reaction: 0.32, error: 1.1, aim: 0.6, fault: 0.08, miss: 0.12, pace: 0.95, care: 0.75, run: 4.9, window: 0.1, reach: 1.85, guide: true, cue: false },
+  hard: { speed: 5.2, reaction: 0.2, error: 0.6, aim: 0.95, fault: 0.05, miss: 0.05, pace: 1.05, care: 1, run: 4.5, window: 0.075, reach: 1.65, guide: false, cue: false },
 }
 
-/** Human running speed (m/s) and how close the ball must come to be hit (m, with the racket). */
+/**
+ * A person's computer partner (padel): a steady player whatever the opponent's level, as the
+ * team-mates in hockey. On easy the partner used to give away a point in every few shots.
+ */
+const PARTNER: Pick<RacketLevel, 'speed' | 'reaction' | 'error' | 'aim' | 'miss'> = { speed: 4.6, reaction: 0.26, error: 0.8, aim: 0.7, miss: 0.04 }
+
+/** Human running speed (m/s), and how close the ball must come to the computer's racket (m). (A person's reach is per level.) */
 const HUMAN_SPEED = 5.2
 const REACH = 1.6
-/** The player's racket reaches a little further than the computer's: running there yourself is hard enough. */
-const HUMAN_REACH = 1.95
+/** Where a person's racket face is when it comes through: this close to the body the ball is met (m). */
+const RACKET_SPOT = 1.0
+/** "NU!" comes this long before the ideal moment to let go: about a child's reaction time (s). */
+const CUE_LEAD = 0.12
 /** A swing lasts this long; the racket can meet the ball in this part of it. */
 const SWING_TIME = 0.42
 const SWING_FROM = 0.04
@@ -384,7 +424,7 @@ export class RacketGame {
     const doubles = sport === 'padel'
     for (const team of [0, 1] as const) {
       for (let slot = 0; slot < (doubles ? 2 : 1); slot++) {
-        this.players.push({ team, slot, human: team === 0 && slot === 0, x: 0, z: 0, vx: 0, vz: 0, facing: team === 0 ? Math.PI / 2 : -Math.PI / 2, swing: null, toss: null, goalX: 0, goalZ: 0, wait: 0, power: 0.5, charge: null, aim: null })
+        this.players.push({ team, slot, human: team === 0 && slot === 0, x: 0, z: 0, vx: 0, vz: 0, facing: team === 0 ? Math.PI / 2 : -Math.PI / 2, swing: null, toss: null, goalX: 0, goalZ: 0, wait: 0, power: 0.5, charge: null, aim: null, auto: false })
       }
     }
     this.setUpServe()
@@ -410,6 +450,81 @@ export class RacketGame {
   /** The shot this screen's player is preparing (for the aim line and the power meter). */
   get charge(): Charge | null {
     return this.me.charge
+  }
+
+  /** Hits in the rally under way (both sides), for the rally counter. */
+  rally = 0
+  /**
+   * A word about this screen's last shot, shown for a moment ("KNAL!", "SMASH!", "NET GEHAALD!"),
+   * or a rally milestone. `at`: the game time it was said.
+   */
+  shout: { text: string; at: number } | null = null
+  /** Game time (s), for how long `shout` stays. */
+  time = 0
+
+  /** Does this person's player run to the ball by itself? (Default no: running is half the game.) */
+  setAutoRun(index: number, on: boolean): void {
+    const p = this.players[index]
+    if (p) p.auto = on
+  }
+
+  /**
+   * Seconds until the ball reaches this player's racket (about a metre out; or where it comes
+   * closest, if it only passes further away but within reach), along its predicted flight: the
+   * moment the racket should come through. Null when it won't come within reach where they stand.
+   */
+  timeToRacket(p: RPlayer): number | null {
+    if (this.phase !== 'rally' || this.lastHitter === null || this.lastHitter === p.team) return null
+    const reach = this.reachOf(p)
+    let best: number | null = null
+    let bestD = Infinity
+    for (const q of this.path) {
+      const t = q.t - this.pathT
+      if (t < 0) continue
+      if (q.bounced > 1) break
+      if (sideOf(q.z) !== p.team || (this.serving && q.bounced === 0)) continue
+      // Where the player will be by then, still moving as now (for a moment at most).
+      const k = Math.min(t, 0.35)
+      const d = Math.hypot(q.x - (p.x + p.vx * k), q.z - (p.z + p.vz * k))
+      const inside = q.y > 0.08 && q.y < 3 && d < reach
+      if (inside && d <= RACKET_SPOT) return t
+      if (inside && d < bestD) {
+        bestD = d
+        best = t
+      } else if (best !== null && !inside) break
+    }
+    return best
+  }
+
+  /**
+   * The moment to let go (easy only): "NU!" shows a child's reaction time (about 0.12 s) before the
+   * ball is a swing's length away from the racket, and stays until then, so the timing is learnt.
+   */
+  get pressNow(): boolean {
+    const me = this.me
+    if (!this.level.cue || me.swing) return false
+    const t = this.timeToRacket(me)
+    return t !== null && t - SWING_SWEET > -0.04 && t - SWING_SWEET < CUE_LEAD
+  }
+
+  /** The level shows when to let go and the top of the toss (easy). */
+  get helpCues(): boolean {
+    return this.level.cue
+  }
+
+  /** The level shows where to stand (easy and normal). */
+  get showsGuide(): boolean {
+    return this.level.guide
+  }
+
+  /**
+   * Where this screen's player should stand to meet the ball (a ring on the court, on easy and
+   * normal), or null. Not when the player runs by itself.
+   */
+  guideSpot(): { x: number; z: number } | null {
+    const me = this.me
+    if (!this.level.guide || me.auto) return null
+    return this.ballSpot(me)
   }
 
   /** Online: which players people steer (the rest is the computer). */
@@ -443,6 +558,7 @@ export class RacketGame {
   private setUpServe(): void {
     const c = this.court
     this.phase = 'serve'
+    this.rally = 0
     this.ball.live = false
     this.lastHitter = null
     this.bounces = 0
@@ -569,6 +685,7 @@ export class RacketGame {
    */
   step(dt: number, input: InputActions, others?: Map<number, InputActions>): void {
     this.events.length = 0
+    this.time += dt
     const inputs = this.players.map((p, i) => (!p.human ? null : i === this.meIndex ? input : (others?.get(i) ?? null)))
     const c = this.court
 
@@ -618,9 +735,9 @@ export class RacketGame {
       }
     }
 
-    // Rally, as in Mario Tennis: press once the other side has hit; keep holding for more power.
-    // Run on meanwhile (a little slower); the stick also aims. The swing comes by itself when the
-    // ball is in reach.
+    // Rally: hold the button to take the racket back (the longer, the harder: power builds up),
+    // let go to swing. The ball must be there when the racket comes through; the stick aims while
+    // the racket is back. A quick tap is a swing at once.
     this.players.forEach((me, i) => {
       const inp = inputs[i]
       if (!inp) return
@@ -628,17 +745,21 @@ export class RacketGame {
         if (this.phase !== 'serve') me.charge = null
         return
       }
-      const coming = this.lastHitter !== null && this.lastHitter !== me.team
-      if (!me.charge && (inp.pass || inp.shoot) && coming && !me.swing) me.charge = { t: 0, kind: inp.shoot ? 'lob' : 'flat', x: 0, z: 0 }
-      if (!me.charge) return
-      if (inp.passHeld || inp.shootHeld) me.charge.t = Math.min(FULL_CHARGE, me.charge.t + dt)
-      this.aimCharge(me, inp)
-      if (!me.swing && this.canHit(me) && this.inReach(me, 0.08)) {
-        me.power = Math.max(0.1, me.charge.t / FULL_CHARGE)
-        me.swing = { t: SWING_SWEET - 0.07, kind: me.charge.kind, fore: this.foreSide(me), hit: false }
-        me.aim = { x: me.charge.x, z: me.charge.z }
+      if (me.swing) {
         me.charge = null
-      } else if (!coming) me.charge = null
+        return
+      }
+      if (!me.charge && (inp.pass || inp.shoot)) me.charge = { t: 0, kind: inp.shoot ? 'lob' : 'flat', x: 0, z: 0 }
+      if (!me.charge) return
+      this.aimCharge(me, inp)
+      if (inp.passHeld || inp.shootHeld) {
+        me.charge.t = Math.min(FULL_CHARGE, me.charge.t + dt)
+        return
+      }
+      me.power = Math.max(0.15, me.charge.t / FULL_CHARGE)
+      me.swing = { t: 0, kind: me.charge.kind, fore: this.foreSide(me), hit: false }
+      me.aim = { x: me.charge.x, z: me.charge.z }
+      me.charge = null
     })
 
     this.movePlayers(dt, inputs)
@@ -664,10 +785,12 @@ export class RacketGame {
       if (p.wait > 0) p.wait -= dt
       let ax = 0
       let az = 0
-      const maxSpeed = p.human ? HUMAN_SPEED : this.level.speed
+      const maxSpeed = this.runSpeed(p)
       // While a shot is prepared the player still runs, a little slower; the stick aims as well.
       const charging = p.human && p.charge !== null
-      const manual = p.human && (Math.abs(input.moveX) > 0.15 || Math.abs(input.moveY) > 0.15)
+      // Running by itself: the stick only aims; otherwise the stick runs (and aims while charging).
+      const auto = p.human && p.auto && this.phase === 'rally'
+      const manual = p.human && !auto && (Math.abs(input.moveX) > 0.15 || Math.abs(input.moveY) > 0.15)
       if (this.phase === 'serve') {
         // Only the human server may slide along the baseline before serving.
         if (manual && p === this.server && p.toss === null) {
@@ -681,7 +804,7 @@ export class RacketGame {
         // From behind the player's own baseline: right is their right, up is towards the net.
         ax = this.rightSign(p.team) * input.moveX
         az = (p.team === 0 ? 1 : -1) * input.moveY
-      } else if (p.human) {
+      } else if (p.human && !auto) {
         // The player runs to the ball themselves: no help.
       } else {
         this.chooseGoal(p)
@@ -694,7 +817,7 @@ export class RacketGame {
           az = (dz / d) * k
         }
       }
-      const slow = charging ? 0.65 : 1
+      const slow = charging && !auto ? 0.65 : 1
       const tvx = ax * maxSpeed * slow
       const tvz = az * maxSpeed * slow
       const acc = 22 * dt
@@ -746,8 +869,42 @@ export class RacketGame {
   }
 
   /** The first point on the ball's predicted path this player can reach in time to hit. */
+  /** Is this a computer player on a person's team (padel partner)? */
+  private partnerOf(p: RPlayer): boolean {
+    return !p.human && this.players.some((q) => q.human && q.team === p.team)
+  }
+
+  /**
+   * How a computer player plays: a person's partner steadily (and, on easy, as forgiving of its own
+   * mistakes as the person's shots are), the opponents by the chosen level.
+   */
+  private skill(p: RPlayer): RacketLevel {
+    return this.partnerOf(p) ? { ...this.level, ...PARTNER } : this.level
+  }
+
+  /** Running speed: the computer's by its level, a person's own steering, or running by itself. */
+  private runSpeed(p: RPlayer): number {
+    if (!p.human) return this.skill(p).speed
+    return p.auto && this.phase === 'rally' ? this.level.run : HUMAN_SPEED
+  }
+
   private intercept(p: RPlayer): { x: number; y: number; z: number } | null {
-    const speed = p.human ? HUMAN_SPEED : this.level.speed
+    // A person (running by itself, or shown where to stand) plays from the back as children do:
+    // let the ball bounce and meet it at a comfortable height. Only a ball that can't be reached
+    // that way is volleyed.
+    if (p.human && !this.serving) {
+      // A high ball (a lob) that can be met above head height before it bounces: go and smash it.
+      const smash = this.reachable(p, (q) => q.bounced === 0 && q.y >= 2.0 && q.y <= 2.7)
+      if (smash) return smash
+      const afterBounce = this.reachable(p, (q) => q.bounced === 1 && q.y >= 0.35 && q.y <= 1.5)
+      if (afterBounce) return afterBounce
+    }
+    return this.reachable(p, () => true)
+  }
+
+  /** The first point on the predicted path, among those `ok` allows, this player can reach in time. */
+  private reachable(p: RPlayer, ok: (q: { x: number; y: number; z: number; bounced: number }) => boolean): { x: number; y: number; z: number } | null {
+    const speed = this.runSpeed(p)
     const mustBounce = this.serving
     let last: { x: number; y: number; z: number } | null = null
     for (const q of this.path) {
@@ -757,9 +914,10 @@ export class RacketGame {
       if (mustBounce && q.bounced === 0) continue
       if (q.bounced > 1) break
       if (q.y < 0.25 || q.y > (q.bounced === 0 ? 2.6 : 1.7)) continue
+      if (!ok(q)) continue
       last = q
       const need = Math.hypot(q.x - p.x, q.z - p.z) - REACH * 0.6
-      if (need / speed + (p.human ? 0 : this.level.reaction * 0.5) <= t) return q
+      if (need / speed + (p.human ? 0 : this.skill(p).reaction * 0.5) <= t) return q
     }
     return last
   }
@@ -794,10 +952,38 @@ export class RacketGame {
       return
     }
     s.t += dt
-    if (!s.hit && s.t >= SWING_FROM && s.t <= SWING_TO && s.kind !== 'serve' && this.canHit(p) && this.inReach(p, 0)) {
-      this.hit(p, s)
+    // A person's racket meets the ball only close to the sweet spot of the swing (by level).
+    const from = p.human ? SWING_SWEET - this.level.window : SWING_FROM
+    const to = p.human ? SWING_SWEET + this.level.window : SWING_TO
+    if (!s.hit && s.t >= from && s.t <= to && s.kind !== 'serve' && this.canHit(p) && this.inReach(p, 0)) {
+      // A person's racket meets the ball where the racket face is (about a metre out). A ball that
+      // only passes further away, at full stretch, is met where it comes closest, as long as the
+      // window lasts. (Ball and player both move: closest is where their distance stops shrinking.)
+      const b = this.ball
+      const d = Math.hypot(b.x - p.x, b.z - p.z)
+      const next = Math.hypot(b.x + (b.vx - p.vx) * dt - p.x, b.z + (b.vz - p.vz) * dt - p.z)
+      if (!p.human || d <= RACKET_SPOT || next >= d || s.t + dt > to) this.hit(p, s)
     }
-    if (s.t >= SWING_TIME) p.swing = null
+    if (s.t >= SWING_TIME) {
+      // Swung past a ball that was there to be hit: say whether it was too early or too late.
+      if (p.human && !s.hit && p === this.me && s.kind !== 'serve' && this.canHit(p)) {
+        const b = this.ball
+        const toMe = (p.x - b.x) * b.vx + (p.z - b.z) * b.vz
+        if (Math.hypot(b.x - p.x, b.z - p.z) < 5) this.say(toMe > 0 ? 'TE VROEG!' : 'TE LAAT!', true)
+      }
+      p.swing = null
+    }
+  }
+
+  /** A word on screen for this screen's player; `now` skips the pause between words. */
+  private say(text: string, now = false): void {
+    if (now || !this.shout || this.time - this.shout.at > 2.5) this.shout = { text, at: this.time }
+  }
+
+  /** How far this player's racket reaches. */
+  private reachOf(p: RPlayer): number {
+    // Padel: a smaller court with two a side; a shorter reach keeps running needed there too.
+    return p.human ? this.level.reach * (this.doubles ? 0.85 : 1) : REACH * 0.95
   }
 
   /** May this player hit the ball now? */
@@ -817,19 +1003,24 @@ export class RacketGame {
     const x = b.x + b.vx * ahead
     const z = b.z + b.vz * ahead
     const y = b.y + b.vy * ahead
-    const reach = p.human ? HUMAN_REACH : REACH * 0.95
-    return Math.hypot(x - p.x, z - p.z) < reach && y > 0.08 && y < 3
+    return Math.hypot(x - p.x, z - p.z) < this.reachOf(p) && y > 0.08 && y < 3
   }
 
   private hit(p: RPlayer, s: { t: number; kind: ShotKind; fore: boolean; hit: boolean }): void {
     const c = this.court
     const b = this.ball
+    const lvl = this.skill(p)
     s.hit = true
     const dir = p.team === 0 ? 1 : -1
     // Timing: -1 early .. 1 late (the computer is a little off at random, by its level).
-    const timing = p.human ? clamp((s.t - SWING_SWEET) / ((SWING_TO - SWING_FROM) / 2), -1, 1) * 0.4 : (this.rand() - 0.5) * (1 - this.level.aim)
+    // Timing: -1 early .. 1 late. A person's by when the ball met the racket in the timing window;
+    // the computer is a little off at random, by its level.
+    const timing = p.human ? clamp((s.t - SWING_SWEET) / this.level.window, -1, 1) : (this.rand() - 0.5) * (1 - lvl.aim)
+    const perfect = p.human && Math.abs(timing) < 0.35
     let kind: ShotKind = s.kind
-    if (kind === 'flat' && b.y > 2.1 && this.bounces === 0) kind = 'smash'
+    // A ball met high is smashed: in the air above head height, or (a person, as in padel off the
+    // glass) high after the bounce as well.
+    if (kind === 'flat' && ((b.y > 2.1 && this.bounces === 0) || (p.human && b.y > 1.9))) kind = 'smash'
     // The computer mixes in a lob now and then.
     if (!p.human && kind === 'flat' && this.rand() < (this.doubles ? 0.18 : 0.08)) kind = 'lob'
     // Where to: deep on the other side; across from early swings, along the line from late ones.
@@ -843,22 +1034,33 @@ export class RacketGame {
     else {
       // The computer aims wide, and the better it is the more often away from whoever must return it.
       const away = this.players.filter((q) => q.team !== p.team).reduce((s2, q) => s2 + q.x, 0)
-      const side = this.rand() < this.level.aim * 0.7 ? -Math.sign(away || 1) : this.rand() < 0.5 ? 1 : -1
+      const side = this.rand() < lvl.aim * 0.7 ? -Math.sign(away || 1) : this.rand() < 0.5 ? 1 : -1
       // Sharp angles only on the higher levels: on easy the ball comes back within reach.
-      tx = side * c.halfWid * (0.15 + 0.55 * this.level.aim * this.level.aim + this.rand() * 0.15)
+      tx = side * c.halfWid * (0.15 + 0.55 * lvl.aim * lvl.aim + this.rand() * 0.15)
     }
-    let tz = aimed ? aimed.z : dir * c.halfLen * (kind === 'lob' ? 0.82 : kind === 'smash' ? 0.55 : 0.55 + 0.25 * (p.human ? 0.8 : this.level.aim))
+    // On easy the player's aim stays well inside the lines (the stick to the end isn't on the line).
+    if (aimed) {
+      const k = this.level.care
+      tx = clamp(tx, -c.halfWid * (0.55 + 0.35 * k), c.halfWid * (0.55 + 0.35 * k))
+    }
+    // A person's timing bends the shot: early pulls it across, late pushes it the other way.
+    if (p.human) tx += this.rightSign(p.team) * timing * c.halfWid * 0.35
+    let tz = aimed ? dir * Math.min(Math.abs(aimed.z), c.halfLen * (0.74 + 0.18 * this.level.care)) : dir * c.halfLen * (kind === 'lob' ? 0.82 : kind === 'smash' ? 0.55 : 0.55 + 0.25 * (p.human ? 0.8 : lvl.aim))
     // Misses: a bad timing or hard hitting (human) or the computer's level spread the shot.
-    const spread = p.human ? 0.2 + 1.2 * timing * timing + 0.6 * p.power * p.power : this.level.error
+    const care = p.human ? this.level.care : 1
+    const spread = p.human ? (0.15 + 0.9 * timing * timing + 0.5 * p.power * p.power) * care * (perfect ? 0.5 : 1) : lvl.error
     tx += (this.rand() - 0.5) * spread * 1.6
     tz += (this.rand() - 0.5) * spread * 1.2
     // A miss: into the net, long or wide. More likely when stretched, against hard balls, and
     // (for the human) with a swing far too early or late.
-    const stretch = Math.min(1, Math.hypot(b.x - p.x, b.z - p.z) / (p.human ? HUMAN_REACH : REACH))
+    const stretch = Math.min(1, Math.hypot(b.x - p.x, b.z - p.z) / this.reachOf(p))
     const incoming = Math.hypot(b.vx, b.vz)
+    // A long rally wears on both sides: each shot after the fourth is a little more likely to go
+    // wrong, so points don't go on for ever (children's rallies are short).
+    const pressure = Math.min(0.12, 0.012 * Math.max(0, this.rally - 4))
     const missChance = p.human
-      ? 0.02 + Math.max(0, Math.abs(timing) - 0.6) * 0.9 + stretch ** 3 * 0.15 + Math.max(0, p.power - 0.8) * 0.4
-      : this.level.miss * (this.doubles ? 1.4 : 1) + stretch ** 3 * 0.2 + Math.max(0, incoming - 13) * 0.012 + (kind === 'smash' ? 0.05 : 0)
+      ? (0.01 + Math.max(0, Math.abs(timing) - 0.55) * 0.7 + stretch ** 3 * 0.12 + Math.max(0, p.power - 0.85) * 0.4) * care + pressure * care
+      : (lvl.miss * (this.doubles ? 1.05 : 1) + stretch ** 3 * 0.2 + Math.max(0, incoming - 13) * 0.012 + (kind === 'smash' ? 0.05 : 0) + pressure) * (this.partnerOf(p) ? this.level.care : 1)
     let intoNet = false
     if (this.rand() < missChance) {
       const r = this.rand()
@@ -869,8 +1071,14 @@ export class RacketGame {
     const from = { x: b.x, y: Math.max(0.3, b.y), z: b.z }
     const clear = kind === 'lob' ? 2.2 : kind === 'smash' ? 0.1 : 0.35
     // Power: the human's from holding the button; the computer's by its level.
-    const power = p.human ? p.power : 0.2 + 0.55 * this.level.aim * this.level.aim + this.rand() * 0.15
-    const v = solveShot(c, from, tx, tz, SPEED[c.sport][kind] * (0.7 + 0.6 * power) * (kind === 'flat' ? 0.92 + 0.08 * (1 - Math.abs(timing)) : 1), clear)
+    // A perfectly timed shot comes off the racket a little harder.
+    const power = p.human ? Math.min(1, p.power + (perfect ? 0.15 : 0)) : 0.2 + 0.55 * lvl.aim * lvl.aim + this.rand() * 0.15
+    // The computer's pace follows its level.
+    const pace = p.human ? 1 : this.level.pace
+    const speed = kind === 'flat'
+      ? flatSpeed(c, from, tx, tz, power, pace) * (0.92 + 0.08 * (1 - Math.abs(timing)))
+      : SPEED[c.sport][kind] * pace * (0.7 + 0.6 * power)
+    const v = solveShot(c, from, tx, tz, speed, clear)
     if (intoNet) {
       // Hit down too much: it drops into the net.
       v.vy = Math.min(v.vy, 0.2) - 1.5
@@ -882,9 +1090,19 @@ export class RacketGame {
     this.bounces = 0
     this.serving = false
     this.netTouched = false
+    this.rally++
     this.events.push({ kind: 'hit', power: kind === 'smash' ? 1 : kind === 'lob' ? 0.35 : 0.4 + 0.6 * power, team: p.team })
+    // A word for a notable shot of this screen's player, or a long rally.
+    // ("Net gehaald" only when running yourself: running by itself there is no merit in it.)
+    if (p === this.me) {
+      // How the timing was: the words that teach it come every time, the others now and then.
+      if (Math.abs(timing) > 0.75) this.say(timing < 0 ? 'TE VROEG!' : 'TE LAAT!', true)
+      else if (perfect && !intoNet) this.say(kind === 'smash' ? 'SMASH!' : power >= 0.95 ? 'PERFECT · KNAL!' : 'PERFECT!', true)
+      else if (!p.auto && stretch > 0.88 && !intoNet) this.say('NET GEHAALD!')
+    }
+    if (this.rally >= 6 && this.rally % 4 === 2) this.say(`RALLY ${this.rally}!`)
     // The other side reacts after a moment.
-    for (const q of this.players) if (q.team !== p.team && !q.human) q.wait = this.level.reaction
+    for (const q of this.players) if (q.team !== p.team && !q.human) q.wait = this.skill(q).reaction
     this.predict()
   }
 
@@ -1019,7 +1237,7 @@ export class RacketGame {
         p.toss === null ? -1 : Math.round(p.toss * 1000),
         p.charge ? Math.round(p.charge.t * 1000) : -1, p.charge ? r(p.charge.x) : 0, p.charge ? r(p.charge.z) : 0, p.charge?.kind === 'lob' ? 1 : 0,
       ]),
-      s: [this.points[0], this.points[1], this.games[0], this.games[1], this.serveTeam, PHASES.indexOf(this.phase), this.winner ?? -1, this.lastHitter ?? -1, this.bounces, this.serving ? 1 : 0],
+      s: [this.points[0], this.points[1], this.games[0], this.games[1], this.serveTeam, PHASES.indexOf(this.phase), this.winner ?? -1, this.lastHitter ?? -1, this.bounces, this.serving ? 1 : 0, this.rally],
       m: this.message,
       e: events,
     }
@@ -1055,6 +1273,7 @@ export class RacketGame {
     const bouncesBefore = this.bounces
     this.bounces = bounces
     this.serving = serving === 1
+    this.rally = s.s[10] ?? 0
     this.message = s.m
     this.events.length = 0
     for (const e of s.e) this.events.push(e)
@@ -1097,7 +1316,8 @@ export class RacketGame {
     const from = serve ? { x: me.x, y: c.sport === 'tennis' ? 2.55 : 0.8, z: me.z + 0.4 * dir } : { x: me.x + this.rightSign(me.team) * 0.5, y: 1, z: me.z + 0.3 * dir }
     const kind: ShotKind = serve ? 'serve' : ch.kind
     const clear = kind === 'lob' ? 2.2 : kind === 'serve' ? 0.15 : 0.35
-    const v = solveShot(c, from, ch.x, ch.z, SPEED[c.sport][kind] * (serve ? 0.7 + 0.5 * power : 0.7 + 0.6 * power), clear)
+    const speed = kind === 'flat' ? flatSpeed(c, from, ch.x, ch.z, power) : SPEED[c.sport][kind] * (serve ? 0.7 + 0.5 * power : 0.7 + 0.6 * power)
+    const v = solveShot(c, from, ch.x, ch.z, speed, clear)
     const b: Ball = { ...from, ...v, live: true }
     let bounced = false
     let after = 0

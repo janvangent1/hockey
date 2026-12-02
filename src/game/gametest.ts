@@ -95,6 +95,59 @@ function tactics(failures: string[]): void {
   const low = shapePoint(defender, view(m), false).x
   check('tactics: pressing stands higher than defending deep', high > low + 5, failures, `${high.toFixed(1)} vs ${low.toFixed(1)}`)
 
+  // In possession the team moves up ahead of the ball and the forwards stay up front; without the
+  // ball someone stays up for the counter. An attacking tactic sits further up than the standard.
+  const settled = (tactic: Parameters<Match['setTactic']>[1], ours: boolean, ballDepth: number) => {
+    const t = new Match()
+    t.setTactic(0, tactic)
+    t.debugForcePlay()
+    const carrier = t.players.find((q) => q.team === (ours ? 0 : 1) && q.role === (ours ? 'CM' : 'ST'))!
+    const x = -PITCH.halfL + ballDepth * 2 * PITCH.halfL
+    t.giveBall(carrier)
+    if (ours) t.controlled = carrier.index
+    for (let i = 0; i < 240; i++) {
+      carrier.x = x
+      carrier.z = 4
+      carrier.vx = carrier.vz = 0
+      if (t.ball.carrier !== carrier.index) t.giveBall(carrier)
+      t.savePrevious()
+      t.step(1 / 60, emptyActions(), BASIS_EAST)
+    }
+    const depthOf = (q: { x: number }) => (q.x + PITCH.halfL) / (2 * PITCH.halfL)
+    const outfield = t.players.filter((q) => q.team === 0 && q.role !== 'GK' && q !== carrier)
+    return { st: depthOf(t.playerByRole(0, 'ST')), avg: outfield.reduce((n, q) => n + depthOf(q), 0) / outfield.length }
+  }
+  const std = { formation: 'standard', style: 'balanced' } as const
+  const attacking = { formation: 'attack', style: 'press' } as const
+  const withBall = settled(std, true, 0.5)
+  check('tactics: in possession at midfield the striker stays up front', withBall.st > 0.65, failures, withBall.st.toFixed(2))
+  check('tactics: in possession the team sits ahead of its own half', withBall.avg > 0.43, failures, withBall.avg.toFixed(2))
+  const pushed = settled(attacking, true, 0.5)
+  check('tactics: attacking and pressing sit further up in possession', pushed.avg > withBall.avg + 0.03, failures, `${pushed.avg.toFixed(2)} vs ${withBall.avg.toFixed(2)}`)
+  const without = settled(std, false, 0.22)
+  check('tactics: without the ball the striker stays up for the counter', without.st > 0.42, failures, without.st.toFixed(2))
+
+  // Building up: with the user on the ball at the halfway line, team-mates run past it so there
+  // is someone to pass forward to (the striker well ahead).
+  {
+    const t = new Match()
+    t.debugForcePlay()
+    const me = t.playerByRole(0, 'CM')
+    t.controlled = me.index
+    t.giveBall(me)
+    for (let i = 0; i < 180; i++) {
+      me.x = 0
+      me.z = 0
+      me.vx = me.vz = 0
+      if (t.ball.carrier !== me.index) t.giveBall(me)
+      t.savePrevious()
+      t.step(1 / 60, emptyActions(), BASIS_EAST)
+    }
+    const ahead = t.players.filter((q) => q.team === 0 && q.role !== 'GK' && q !== me && q.x > me.x + 6)
+    check('build-up: team-mates run past the ball to be passed to', ahead.length >= 2, failures, `${ahead.length} ahead`)
+    check('build-up: the striker is well ahead of the ball', t.playerByRole(0, 'ST').x > me.x + 10, failures, t.playerByRole(0, 'ST').x.toFixed(1))
+  }
+
   // Pressing: two players go for the carrier.
   const p = new Match()
   p.debugForcePlay()
@@ -192,6 +245,39 @@ function sessions(failures: string[]): void {
   check('shoot-out after a draw: the match ends', d.phase === 'full', failures, d.phase)
   check('shoot-out after a draw: decided', !!d.shootoutScore && d.shootoutScore[0] !== d.shootoutScore[1], failures, JSON.stringify(d.shootoutScore))
   check('shoot-out after a draw: the match score stays level', d.score[0] === d.score[1], failures)
+
+  // Passing: a pass aimed straight at the target (no lead, held longer the further he is) reaches
+  // him; he comes to meet it, and the other runners let it roll through. The defender is sent far
+  // away here: this is about the receiver.
+  let received = 0
+  for (let attempt = 0; attempt < 4; attempt++) {
+    const t = new Match()
+    t.startDrill('passing')
+    run(t, 1 + attempt * 0.7)
+    const defender = t.players.find((p) => p.team === 1 && !t.isParked(p.index))
+    if (defender) defender.x = -PITCH.halfL + 2
+    const me = t.players[t.controlled]
+    const target = t.session?.target ?? -1
+    const tg = t.players[target]
+    const dx = tg.x - me.x
+    const dz = tg.z - me.z
+    const d = Math.hypot(dx, dz)
+    const hold = Math.round(Math.min(32, Math.max(0, d - 8) * 1.4))
+    for (let i = 0; i <= hold; i++) {
+      const a = emptyActions()
+      a.aimActive = true
+      a.aimX = -dz / d
+      a.aimY = dx / d
+      a.pass = i === 0
+      a.passHeld = i < hold
+      a.passReleased = i === hold && hold > 0
+      t.savePrevious()
+      t.step(1 / 60, a, BASIS_EAST)
+    }
+    run(t, 5, () => t.ball.carrier !== null)
+    if (t.ball.carrier === target) received++
+  }
+  check('passing: the target takes a pass aimed straight at him', received >= 3, failures, `${received}/4`)
 
   for (const id of ['corner', 'keeper', 'passing'] as const) {
     const t = new Match()

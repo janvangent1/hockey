@@ -22,11 +22,19 @@ It leaves nginx, cloudflared, and any other service on the Pi as it found them. 
 
 - **`/ws`** is a WebSocket for the online lobby: names, rooms of two (1 against 1) or up to four (teams of two, or together against the computer), chat, and the messages that set up a direct connection. The match itself goes straight between the browsers (WebRTC). The Pi only passes those set-up messages, and the match messages when a direct connection cannot be made. When it does relay, the player who made the room sends the state about 20 times a second: a few tens of kB/s per other player. Cloudflare tunnels pass WebSockets through without extra settings.
 - **Voice** goes directly between the browsers (WebRTC), one connection between each two players. The Pi only passes the set-up messages. Connections go through Google's public STUN server. There is no TURN server, so on some strict networks (some company or school Wi-Fi) voice and the direct match connection may not connect, while the match (through the Pi) and chat still work.
+- **`/api/lobby`** says how many named players are waiting online (in the lobby, or in a room that is not full and has not started), with up to three names. Every open page asks every 5 s while it is visible (about 2-3 ms of work each on a Pi 4, and not written to the log), also during a game alone, and shows a small notice in the bottom-left corner when someone is waiting. The asking page leaves itself out. It is a plain request: nobody stays connected for it.
 - **`/api/event`** counts what is played: matches, training, multiplayer, goals, field or hall, difficulty, opponent.
 - **Visits** to `/` are counted per day. Unique visitors are counted with a salted hash that changes every day. For each unique visitor, the rough device type, browser and operating system are counted from the User-Agent and kept for 90 days. Bots are counted separately. No IP addresses are stored.
 - **`/admin`** shows these statistics. Its password comes from the `HOCKEY_ADMIN_PASSWORD` environment variable. There is no default: without it, `/admin` is switched off. After 5 wrong tries in 10 minutes, that address is blocked for a while. A login stays valid for 12 hours.
 
-The statistics are in `/home/pi/hockey/data/stats.json`. The deployer replaces only `site/` and `serve.py`, so the statistics survive an update.
+The statistics are in `/home/pi/hockey/data/stats.json`, and the training leaderboard is in `scores.json` next to it. They survive an update:
+
+- The deployer replaces only `site/` and `serve.py`. It never touches `data/`.
+- Before each restart, the deployer copies both files to `data/backups/` with the date and time in the name, and keeps the newest 20 of each. It also makes sure `data/` belongs to the user the service runs as, so the server can write there. Afterwards the log names the files it kept and their size.
+- Changes are written a few seconds after they happen. When the service stops (a deploy, a restart, the Pi shutting down), `serve.py` writes what is still waiting first.
+- Each save goes through a temporary file, so a power cut cannot leave half a file behind. If a file still cannot be read at start-up, it is kept as `stats.json.broken-<date-time>` and a new one is started, so the old numbers are never overwritten.
+
+To restore a copy: `sudo systemctl stop hockey`, copy the file from `data/backups/` over `data/stats.json` (or `scores.json`), then `sudo systemctl start hockey`.
 
 To try multiplayer on this PC while developing, run the local server next to the Vite dev server. Vite forwards `/ws`, `/api` and `/admin` to it:
 
@@ -62,9 +70,11 @@ py -3 -m venv .venv
 .venv/Scripts/python deploy/deploy_hockey.py
 ```
 
-The window opens with host `192.168.1.11`, user `pi`. Enter the SSH password, or choose a key. Fill in **Admin password** (at least 8 characters, no spaces, quotes, `\`, `$` or `` ` ``) to turn on `/admin`. **Deploy and start** builds the site, uploads it, and installs the service.
+The window opens with host `192.168.1.11`, user `pi`. Enter the SSH password, or choose a key. Fill in **Admin password** (any length, any characters) to turn on `/admin`. It is stored base64-encoded in `/etc/hockey.env`, so spaces, quotes and `$` are fine. **Deploy and start** builds the site, uploads it, and installs the service.
 
-Later updates are the same button. It rebuilds, uploads again, and restarts only `hockey`. If **Admin password** is empty, the password already on the Pi is kept; if there is none, the log says that `/admin` is off.
+Later updates are the same button. It rebuilds, uploads again, and restarts only `hockey`. If **Admin password** is empty, the password already on the Pi is kept; if there is none, the log says that `/admin` is off. To set or change only the admin password, fill it in and press **Restart hockey**: that skips the build and upload.
+
+Then open `https://hockey.jbouquet.be/admin` and log in with that password.
 
 The window remembers the last settings in `deploy/deploy_config.json`, including the SSH and admin passwords. That file is gitignored.
 
@@ -78,11 +88,27 @@ Before it restarts anything, it records whether cloudflared, nginx, and any othe
 
 On the Pi, the game itself is checked with a request to `http://127.0.0.1:8766/`.
 
+## What is logged
+
+`serve.py` writes to the systemd journal, which is on the SD card. Only what is worth reading later goes there: the start and stop of the service, tries to log in to `/admin` (wrong or right, with the time), requests the server failed on (5xx), and trouble reading or saving the statistics. Pages, files, game events, scores, the lobby check, WebSockets, 404s from bots and browsers that hang up halfway are not logged. On top of that, the service may write at most 100 lines per 30 seconds (`LogRateLimitBurst` in the unit), in case something ever goes wrong in a loop.
+
+The files in `data/` stay small: the statistics add a few numbers a day, a leaderboard keeps at most 100 names per training, and `data/backups/` keeps the newest 20 copies of each file.
+
+The journal as a whole (all services on the Pi) is limited by journald itself, by default to 10% of the disk. To make it smaller for the whole Pi, for example 100 MB:
+
+```bash
+sudo mkdir -p /etc/systemd/journald.conf.d
+printf '[Journal]\nSystemMaxUse=100M\n' | sudo tee /etc/systemd/journald.conf.d/size.conf
+sudo systemctl restart systemd-journald
+```
+
 ## Useful commands on the Pi
 
 ```bash
 systemctl status hockey
 journalctl -u hockey -n 50 --no-pager
+journalctl --disk-usage          # how much the whole journal takes
+df -h /                          # free space on the SD card
 curl -I http://127.0.0.1:8766/
 systemctl status cloudflared
 ```

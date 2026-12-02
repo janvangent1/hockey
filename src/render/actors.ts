@@ -563,6 +563,16 @@ class Rig {
         this.head.add(band)
       }
     }
+    // The head's parts and the upper body's parts each move as one piece, so each becomes one mesh
+    // (vertex colours keep their colours). The renderer's cost goes by the number of meshes, not
+    // their detail: a figure went from ~46 meshes to ~24 and took twice as long to draw as the
+    // rigged model. Textured, transparent and wireframe parts (shirt stripes, number, keeper cage)
+    // and the face mask group stay separate. Arms and legs stay separate parts: each segment moves
+    // on its own. Not needed when the model replaces these shapes (they are taken out below).
+    if (!template) {
+      mergeParts(this.head, 0.75)
+      mergeParts(this.spine, 0.65)
+    }
     this.spine.add(this.head)
     this.root.add(this.spine)
 
@@ -635,13 +645,14 @@ class Rig {
         keeper: gk,
       })
       this.root.add(this.body.object)
-      // Hide the simple shapes; the stick, aim arrow and shadow stay.
-      this.spine.visible = false
-      this.shorts.visible = false
+      // Take the simple shapes out of the scene; the stick, aim arrow and shadow stay. Hidden
+      // objects would still have their world matrices recomputed every frame (three.js updates
+      // every child, visible or not). They are still posed (cheap): the arm and leg targets come
+      // from the same code, and the spine's own matrix is updated by hand in `update`.
+      this.root.remove(this.spine, this.shorts, ...this.shortLegs)
       for (const l of [...this.legs, ...this.arms]) {
-        for (const m of [l.upper, l.lower, l.joint, l.end, l.knee, l.sleeve]) if (m) m.visible = false
+        for (const m of [l.upper, l.lower, l.joint, l.end, l.knee, l.sleeve]) if (m) this.root.remove(m)
       }
-      for (const m of this.shortLegs) m.visible = false
     }
     this.hipH = this.body ? this.body.hipHeight : HIP_H
   }
