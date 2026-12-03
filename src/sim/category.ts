@@ -52,7 +52,7 @@ export interface Category {
   id: CategoryId
   /** Short label: "U10". */
   label: string
-  /** Gantoise's squad for this category (shirt numbers follow this order). Youth: 10. Senioren: 16. */
+  /** Gantoise's squad for this category (shirt numbers follow this order). U10: 11, U12: 10, Senioren: 16. */
   squad: string[]
   outdoor: VenueRules
   indoor: VenueRules
@@ -95,7 +95,7 @@ export const CATEGORIES: Record<CategoryId, Category> = {
     id: 'u10',
     label: 'U10',
     // The U10-B4 of Gantoise, for whom the game was made.
-    squad: ['Jeroom', 'Cas', 'Victor', 'Walt', 'Gustave', 'Kasper', 'Raphaël', 'Leo', 'Aster', 'Alexandre'],
+    squad: ['Jeroom', 'Cas', 'Victor', 'Walt', 'Gustave', 'Kasper', 'Raphaël', 'Leo', 'Aster', 'Alexandre', 'Julian'],
     outdoor: U10_OUTDOOR,
     indoor: U10_INDOOR,
   },

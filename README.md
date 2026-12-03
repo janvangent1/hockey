@@ -38,7 +38,7 @@ Online te spelen op **https://hockey.jbouquet.be**.
   - Valt de verbinding weg (wifi, of de pagina herladen), dan wacht de wedstrijd tot 30 seconden: het spel verbindt vanzelf opnieuw en je speelt verder met dezelfde speler. Lukt dat niet, dan neemt de computer die speler over (met drie of vier) of eindigt de wedstrijd (1 tegen 1).
   - Verlaat iemand de kamer tijdens een wedstrijd met drie of vier, dan neemt de computer die speler over en spelen de anderen verder.
   - Een tackle telt zoals je hem op je eigen scherm ziet: is hij daar raak, dan krijg je de bal, ook al loopt je scherm als gast een fractie achter.
-- **Spelersnamen en wissels:** bij U10 en U12 is de ploeg 10 spelers (8 starten op het veld), bij senioren 16 (11 starten). Elke wedstrijd wordt de ploeg door elkaar gezet (ook de keeper), en de bank wisselt vanzelf bij een onderbreking. De tegenstander heeft ook conditie en wissels.
+- **Spelersnamen en wissels:** bij U10 is de ploeg 11 spelers en bij U12 10 (8 starten op het veld), bij senioren 16 (11 starten). Elke wedstrijd wordt de ploeg door elkaar gezet (ook de keeper), en de bank wisselt vanzelf bij een onderbreking. De tegenstander heeft ook conditie en wissels.
 - **Conditiebalk:** sprinten is beperkt; wie uitgeput is, loopt even trager.
 - **Scheidsrechters** fluiten met de echte FIH-gebaren (vrije slag, voetfout, gevaarlijk spel, strafcorner, strafbal, goal, …). De camera zoomt kort op de scheids.
 - **Camera wisselt mee van kant:** in de tweede helft gaat de zijcamera naar de andere zijlijn, zodat je ploeg altijd naar rechts aanvalt.

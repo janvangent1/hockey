@@ -248,7 +248,9 @@ function runChecks(): string[] {
   const startNames = subs.players.filter((p) => p.team === 0).map((p) => p.name)
   const firstBench = subs.bench.map((b) => b.name)
   const keeper = subs.playerByRole(0, 'GK').name
-  check('a squad member in goal and two on the bench', firstBench.length === 2 && !firstBench.includes(keeper), failures)
+  // U10: 8 on the field, the rest of the squad on the bench (as many as the squad has).
+  const u10Bench = CATEGORIES.u10.squad.length - 8
+  check('a squad member in goal and the rest on the bench', u10Bench >= 1 && firstBench.length === u10Bench && !firstBench.includes(keeper), failures)
   // The bench is random: over a few new matches it isn't always the same two.
   const benches = new Set<string>()
   const keepers = new Set<string>()
@@ -264,15 +266,19 @@ function runChecks(): string[] {
   for (let i = 0; i < SUB_INTERVAL * 60 * 3 && subs.phase !== 'full' && !playedEnough(); i++) step(subs, 1)
   subs.applyRestart(freeHit(0, 0, 0, subs.team0AttacksPositive))
   const onField = subs.players.filter((p) => p.team === 0).map((p) => p.name)
+  // At most two changes at a time: the first two of the bench come on, the others wait their turn.
+  const comingOn = firstBench.slice(0, 2)
+  const waiting = firstBench.slice(2)
+  const wentOff = subs.bench.map((b) => b.name).filter((n) => startNames.includes(n))
   check(
     'subs come on at a stoppage',
-    firstBench.every((n) => onField.includes(n)) && subs.bench.length === 2 && subs.bench.every((b) => startNames.includes(b.name)),
+    comingOn.every((n) => onField.includes(n)) && waiting.every((n) => !onField.includes(n)) && subs.bench.length === u10Bench && wentOff.length === comingOn.length,
     failures,
   )
   check('keeper stays on', subs.playerByRole(0, 'GK').name === keeper, failures)
   check(
     'sub announced with both names',
-    firstBench.every((n) => subs.subNotice.includes(`${n} ⇄ `)) && subs.bench.every((b) => subs.subNotice.includes(`⇄ ${b.name}`)) && subs.events.some((e) => e.kind === 'sub'),
+    comingOn.every((n) => subs.subNotice.includes(`${n} ⇄ `)) && wentOff.every((n) => subs.subNotice.includes(`⇄ ${n}`)) && subs.events.some((e) => e.kind === 'sub'),
     failures,
   )
 
@@ -857,12 +863,13 @@ function runChecks(): string[] {
   step(halves, 3)
   check('outdoor: half-time after the first period', halves.phase === 'break' && halves.message === 'Rust', failures)
 
-  // Indoor U10: 6 against 6, bench of 4, free hits at 3 m.
+  // Indoor U10: 6 against 6, the rest on the bench, free hits at 3 m.
   setGameMode('indoor')
   const ind = new Match()
   const indOn = (t: 0 | 1) => ind.players.filter((q) => q.team === t && !ind.isParked(q.index)).length
   check('indoor: 6 against 6', indOn(0) === 6 && indOn(1) === 6, failures)
-  check('indoor: 4 on the bench', ind.bench.length === 4 && ind.benchOpp.length === 4, failures)
+  const indBench = CATEGORIES.u10.squad.length - 6
+  check(`indoor: ${indBench} on the bench`, ind.bench.length === indBench && ind.benchOpp.length === indBench, failures)
   ind.debugForcePlay()
   const indOpp = ind.players.find((q) => q.team === 1 && !ind.isParked(q.index) && q.role !== 'GK')!
   indOpp.x = 5.5
@@ -920,7 +927,7 @@ function runChecks(): string[] {
   // Opponents tire and are substituted as well.
   const fair = new Match()
   fair.debugForcePlay()
-  check('opponents have a bench of two', fair.benchOpp.length === 2, failures)
+  check('opponents have a bench as big as ours', fair.benchOpp.length === CATEGORIES.u10.squad.length - 8, failures)
   let minOppStamina = 1
   for (let i = 0; i < 60 * 25; i++) {
     fair.controlled = 0
