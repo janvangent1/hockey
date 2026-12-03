@@ -6,7 +6,7 @@
  * has shown the decision, the match is frozen and the recording is played back on a separate
  * copy of the match, so the real match state is never touched. Any button skips it.
  */
-import { Match, type NetSnapshot, type SimEvent, type UmpireSignal } from '../sim/match'
+import { CELEBRATE_SECONDS, Match, type NetSnapshot, type SimEvent, type UmpireSignal } from '../sim/match'
 
 /** Recording rate (match seconds between snapshots). */
 const RECORD_EVERY = 1 / 30
@@ -60,6 +60,11 @@ export class Replay {
   record(match: Match): void {
     // A new match started (its clock begins again): the old recording is no use.
     if (match.time < this.lastRecord) this.reset()
+    // The walk-out is no part of a replay.
+    if (match.intro) {
+      this.frames = []
+      return
+    }
     for (const e of match.events) {
       this.pendingEvents.push(e)
       if (e.kind === 'whistle' && !this.plan) this.consider(e, match)
@@ -71,14 +76,16 @@ export class Replay {
     while (this.frames.length && this.frames[0].t < match.time - KEEP) this.frames.shift()
   }
 
-  /** True when a replay is due now. */
+  /** True when a replay is due now: a goal's once the celebration is over (or was skipped). */
   due(match: Match): boolean {
-    return this.plan !== null && match.time >= this.plan.startAt
+    if (!this.plan) return false
+    if (this.plan.spot === null && match.phase === 'goal' && !match.celebrating) return true
+    return match.time >= this.plan.startAt
   }
 
   private consider(e: SimEvent, match: Match): void {
     if (e.signal === 'goal') {
-      this.plan = { at: match.time, before: 4.5, after: 0.6, startAt: match.time + 2.3, spot: null }
+      this.plan = { at: match.time, before: 4.5, after: 0.6, startAt: match.time + CELEBRATE_SECONDS + 0.1, spot: null }
     } else if (e.signal && FOUL_SIGNALS.has(e.signal)) {
       this.plan = { at: match.time, before: 3, after: 0.3, startAt: match.time + 2, spot: { x: e.x ?? match.ball.x, z: e.z ?? match.ball.z } }
     }

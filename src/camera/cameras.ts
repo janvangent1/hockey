@@ -1,5 +1,5 @@
 import * as THREE from 'three'
-import type { Match } from '../sim/match'
+import { INTRO, introLine, type Match } from '../sim/match'
 import { attacksPositive } from '../sim/player'
 import { PITCH } from '../sim/pitch'
 import type { Basis } from '../sim/types'
@@ -125,6 +125,65 @@ export class MatchCamera {
   }
 
   /**
+   * Walk-out (see INTRO in sim/match.ts). While the teams walk on, the camera sweeps down from
+   * high over the far side, round the end, to the front of the line on the stand's side. During
+   * the line-up it slides slowly along the faces. When the line breaks up, `update` takes over.
+   */
+  intro(match: Match, dt: number): void {
+    const t = match.introAt
+    const s = PITCH.width / 55
+    const { lineZ } = introLine()
+    if (t < INTRO.walkTo) {
+      const u = smooth01(t / INTRO.walkTo)
+      // Round the line's middle: from behind it (far side, high) to in front of it (stand side, low).
+      const a = THREE.MathUtils.lerp(Math.PI / 2 - 0.55, -Math.PI / 2, u)
+      const r = THREE.MathUtils.lerp(62, 8, u) * s
+      const h = THREE.MathUtils.lerp(34 * s, 2.3, u)
+      this.desired.set(Math.cos(a) * r, h, lineZ + Math.sin(a) * r)
+      this.lookAt.set(0, 1.2 * u, lineZ)
+    } else {
+      const u = (t - INTRO.walkTo) / (INTRO.lineTo - INTRO.walkTo)
+      const x = THREE.MathUtils.lerp(7, -7, u) * s
+      this.desired.set(x, 2.1, lineZ - 6.8 * Math.max(0.7, s))
+      this.lookAt.set(x * 0.8, 1.35, lineZ)
+    }
+    const k = dt === 0 ? 1 : 1 - Math.exp(-2.6 * dt)
+    this.camera.position.lerp(this.desired, k)
+    this.target.lerp(this.lookAt, k)
+    this.camera.lookAt(this.target)
+    this.extract()
+  }
+
+  /** Goal celebration: circle slowly round the scorer at head height. */
+  celebrate(match: Match, dt: number): void {
+    const p = match.players[match.scorerIndex]
+    if (!p) {
+      this.update(match, dt)
+      return
+    }
+    const t = match.celebrationTime
+    if (t < this.celebrateLast) {
+      // A new celebration: start the circle from where the camera stands now.
+      this.celebrateFrom = Math.atan2(this.camera.position.z - p.z, this.camera.position.x - p.x)
+    }
+    this.celebrateLast = t
+    const r = PITCH.width < 40 ? 5.2 : 6.4
+    const a = this.celebrateFrom + t * 0.42
+    // Look a little ahead of a running scorer, so the camera doesn't trail behind.
+    const lx = p.x + p.vx * 0.25
+    const lz = p.z + p.vz * 0.25
+    this.desired.set(lx + Math.cos(a) * r, 2.2, lz + Math.sin(a) * r)
+    this.lookAt.set(lx, 1.15, lz)
+    const k = dt === 0 ? 1 : 1 - Math.exp(-3.2 * dt)
+    this.camera.position.lerp(this.desired, k)
+    this.target.lerp(this.lookAt, k)
+    this.camera.lookAt(this.target)
+    this.extract()
+  }
+  private celebrateFrom = 0
+  private celebrateLast = Infinity
+
+  /**
    * Start menu: a fixed view from high over the east end, as on the aerial photos: the pitch,
    * the clubhouse with the stand, the padel courts, the sports halls and the road by the water.
    * Starting a match flies the camera down to the match view; after it, it flies back up.
@@ -178,6 +237,11 @@ export class MatchCamera {
     const rl = Math.hypot(rightX, rightZ) || 1
     this.basis = { fwdX: fwdX / fl, fwdZ: fwdZ / fl, rightX: rightX / rl, rightZ: rightZ / rl }
   }
+}
+
+function smooth01(u: number): number {
+  const v = clamp01(u)
+  return v * v * (3 - 2 * v)
 }
 
 function clamp01(v: number): number {

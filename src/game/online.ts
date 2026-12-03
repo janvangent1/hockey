@@ -650,7 +650,8 @@ export class Online {
     match.others = role === 'host' ? room.members.slice(1).map((m) => ({ controlled: 0, team: m.team, charging: false, shotPower: 0, passCharging: false, passPower: 0, lift: 0 })) : []
     match.shootoutOnDraw = false
     match.restartOnPress = true
-    match.startMatch()
+    // The teams walk out first (the maker runs it; a guest's match follows the maker's snapshots).
+    match.startMatch(role === 'host')
     g.actors.fit(match)
     this.remotes.clear()
     this.peerPings.clear()

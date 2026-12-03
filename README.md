@@ -42,8 +42,11 @@ Online te spelen op **https://hockey.jbouquet.be**.
 - **Conditiebalk:** sprinten is beperkt; wie uitgeput is, loopt even trager.
 - **Scheidsrechters** fluiten met de echte FIH-gebaren (vrije slag, voetfout, gevaarlijk spel, strafcorner, strafbal, goal, …). De camera zoomt kort op de scheids.
 - **Camera wisselt mee van kant:** in de tweede helft gaat de zijcamera naar de andere zijlijn, zodat je ploeg altijd naar rechts aanvalt.
-- **Herhaling:** na een goal of een fout volgt een korte herhaling van close-by, met het beslissende moment in slow motion. De wedstrijd staat zolang stil. Een toets, knop of tik slaat ze over. (Niet in multiplayer: daar speelt de ander gewoon door.)
-- **Geluid:** stick op bal, fluitje, juichend publiek. Alles wordt live gemaakt, er zijn geen geluidsbestanden. Met `M` zet je het geluid aan of uit.
+- **Opkomst:** voor de wedstrijd lopen beide ploegen naast elkaar het veld op aan de kant van de tribune en stellen ze zich op, met een camera die van hoog boven de club naar beneden zwiept. Terwijl ze in de rij staan en naar de tribune zwaaien, toont een kaart de opstelling van beide ploegen. Daarna lopen ze naar hun plaats voor de middenuitslag. Het publiek applaudisseert als de ploegen opkomen. Een druk op een knop (spatie, A, of GROND op de tablet) slaat de opkomst over en begint meteen. Online doet de maker van de kamer de opkomst.
+- **Doelpuntviering:** na een goal loopt de maker van het doelpunt weg naar de tribune: met de stick omhoog en een vuist in de lucht, met een knieslide, of als een vliegtuig met de armen wijd. Elke goal is het iets anders. De ploegmaats lopen naar hem toe, springen en geven een high five, de keeper juicht vanuit zijn doel en de andere ploeg sjokt met hangende schouders terug. De camera draait rond de maker van het doelpunt. Alleen tegen de computer slaat een druk op een knop de viering over.
+- **Omroeper:** een stadionomroeper heet iedereen welkom bij de opkomst, roept elke goal om met rugnummer en naam ("Doelpunt voor Gantoise! Nummer 9… Aster!") en de stand, en meldt wissels, strafcorners, strafballen, de rust en het einde. Hij spreekt alleen als het spel stilligt, nooit tijdens het spelen. Bij een goal van Gantoise roept een ouder eerst nog "Jaaaa!". Het spel gebruikt de Nederlandse stem van de browser (bij voorkeur Vlaams); zonder Nederlandse stem blijft het stil. Met `M` gaat ook de omroeper uit. Met `F` zie je onderaan welke stem hij gebruikt en, als het misging, de laatste fout. Edge en Chrome spreken met hun online stemmen: dan gaat de tekst (ook de voornamen) naar de spraakdienst van Microsoft of Google.
+- **Herhaling:** na een goal (na de viering) of een fout volgt een korte herhaling van close-by, met het beslissende moment in slow motion. De wedstrijd staat zolang stil. Een toets, knop of tik slaat ze over. (Niet in multiplayer: daar speelt de ander gewoon door.)
+- **Geluid:** stick op bal en fluitje worden live gemaakt. Het publiek komt uit echte opnames: bij een goal van Gantoise juichen en roepen de supporters en klapt de hele tribune (dat zakt weg zodra de omroeper begint te spreken), bij een goal van de bezoekers klapt een klein groepje beleefd, en bij de opkomst klinkt applaus. Zolang de opnames nog laden, of als ze niet laden, maakt het spel zelf een juichend publiek. Met `M` zet je het geluid aan of uit.
 - **Tablets:** joystick en knoppen op het scherm.
 - **Oude computers en tablets:** het spel meet tijdens het spelen voortdurend hoe vlot het loopt. Hapert het, dan schakelt het stap voor stap grafische details uit (schaduwen, resolutie, publiek, belichting, en tot slot 30 beelden per seconde). Loopt het weer vlot, dan zet het ze stap voor stap terug aan. De stand wordt per toestel onthouden. Wordt het beeld niet vlotter door details uit te zetten, dan ligt de grens bij de browser zelf (bv. energiebesparing op batterij beperkt tot 30 beelden per seconde). Dan zet het spel de details terug aan, want lagere kwaliteit helpt dan toch niet. Een scherm of browser die minder dan 60 beelden per seconde toont (bv. 44), geldt als vlot zolang het spel dat ritme bijhoudt; losse haperingen tellen niet mee. Haalt het spel het ritme van het scherm niet, maar is het ook niet echt traag, dan probeert het af en toe een hogere stand. Loopt die ongeveer even vlot, dan blijft ze: de vertraging zat dan niet in het tekenen. Was een hogere stand te zwaar, dan probeert het spel die na 20 seconden en na 1 minuut opnieuw; lukt het twee keer niet, dan blijft het die stand tijdens dat bezoek met rust laten.
 - **Sterke grafische kaart:** op een computer vraagt het spel de browser om de aparte grafische kaart te gebruiken in plaats van de zuinige chip in de processor. Loopt het spel op de hoogste stand vlot aan het volle ritme van het scherm, dan schakelt het naar **ultra**: scherper beeld (meer pixels dan het scherm zelf) en schaduwen met dubbele resolutie. Wordt het daardoor merkbaar trager, dan gaat het terug (na twee pogingen niet meer). Tablets en gsm's krijgen geen ultra. Op een computer met een recente browser tekent het spel met **WebGPU**, de opvolger van WebGL; op tablets, gsm's en oudere browsers blijft het WebGL, en start WebGPU niet, dan schakelt het spel vanzelf terug. Met `?renderer=webgl` of `?renderer=webgpu` achter het adres kies je zelf; met **F** zie je welke techniek en welke kaart gebruikt worden. Een website kan de grafische kaart niet zelf kiezen: ze kan er alleen om vragen. Tekent de browser toch met de ingebouwde chip van de processor (of zonder kaart), dan staat dat onderaan het menu, met de stappen voor jouw besturingssysteem (Windows, macOS, Linux) om de sterke kaart te gebruiken. Op Windows geeft de melding ook een PowerShell-commando om te kopiëren: het zet dezelfde instelling ("Hoge prestaties"), alleen voor de browser waarin je speelt (Chrome, Edge, Firefox, Brave of Opera), in het register van de gebruiker zelf (`HKCU\Software\Microsoft\DirectX\UserGpuPreferences`), zonder beheerdersrechten. Met × verdwijnt de melding voorgoed op die computer.
@@ -211,17 +214,17 @@ src/
     drills.ts   shoot-out en de trainingen met pogingen
     weather.ts  regen en avond
     simtest.ts  spelregeltests
-  render/     Three.js-weergave: stadion, spelers, scheidsrechters, HUD, geluid, kwaliteit
+  render/     Three.js-weergave: stadion, spelers, scheidsrechters, HUD, geluid, omroeper (announcer.ts), kwaliteit
   camera/     camerastandpunten
   input/      toetsenbord, controller, aanraakscherm
   net/        multiplayer: verbinding, lobby, spraak (WebRTC)
   racket/     tennis en padel: telling, bal, slagen en computerspelers (sim.ts), weergave (view.ts), scorebord (hud.ts), tests (racktest.ts)
   game/       de spelvormen rond de wedstrijd: online spelen (online.ts), tennis en padel (racket-mode.ts),
               trainingen en ranglijst (training.ts), toernooi (tournament.ts, cup.ts), menukeuzes (settings.ts)
-  ui/         schermen: einde wedstrijd, training, toernooi, toetsen
+  ui/         schermen: einde wedstrijd, opstelling bij de opkomst, training, toernooi, toetsen
 scripts/      test.mjs: de tests in Node
 deploy/       serve.py (server, lobby, ranglijst, statistieken, beheer), test_serve.py en het deployvenster
-public/       spelermodel en favicon
+public/       spelermodel, sponsorlogo's, publieksgeluiden (sounds/) en favicon
 ```
 
 Gebouwd met [Three.js](https://threejs.org), TypeScript en [Vite](https://vitejs.dev).
@@ -229,4 +232,5 @@ Gebouwd met [Three.js](https://threejs.org), TypeScript en [Vite](https://vitejs
 ## Met dank aan
 
 - Spelermodellen: [Universal Base Characters van Quaternius](https://quaternius.com) (CC0, zie `public/models/ubc/LICENSE-Quaternius-CC0.txt`).
+- Publieksgeluiden: [BigSoundBank](https://bigsoundbank.com) van Joseph Sardin (CC0, zie `public/sounds/LICENSE-BigSoundBank-CC0.txt`).
 - Hockey club Gantoise voor de kleuren. Het spel is een fanproject en geen officieel product van de club.

@@ -1,5 +1,5 @@
 import * as THREE from 'three'
-import { Match, type SimEvent, type UmpireSignal } from '../sim/match'
+import { INTRO, Match, type SimEvent, type UmpireSignal } from '../sim/match'
 import { MODE, PITCH } from '../sim/pitch'
 import { rules } from '../sim/category'
 import { attacksPositive, stickPoint } from '../sim/player'
@@ -168,6 +168,28 @@ const LUNGE = pose({ hx: 1.65, hy: 0.04, hz: -0.25, gx: 0.9, gy: 0.55, gz: -0.05
 const STUMBLE = pose({ hx: 0.35, hy: 0.7, hz: 0.45, gx: -0.05, gy: 1.15, gz: 0.3, lean: 0.02, crouch: 0.04, shift: -0.22, yaw: -0.35, tilt: 0.16 })
 const TRAP = pose({ hx: 0.8, hy: 0.03, hz: 0.04, gx: 0.42, gy: 0.78, gz: 0.1, roll: 0.7, lean: 0.58, crouch: 0.22, rightT: 0.36, shift: 0.08 })
 const SAVE = pose({ hx: 0.7, hy: 0.04, hz: 0.6, gx: 0.3, gy: 0.7, gz: 0.5, lean: 0.55, crouch: 0.34, shift: 0.12, rightT: 0.1, oneHand: 1 })
+/** Celebrating: the stick held high in the right hand, blade up. */
+const CHEER = pose({ hx: 0.3, hy: 2.85, hz: 0.55, gx: 0.12, gy: 1.9, gz: 0.32, lean: -0.06, crouch: 0.02, rightT: 0.04, oneHand: 1 })
+/** Arms spread like wings: the stick held straight out to the right. */
+const PLANE = pose({ hx: 0.15, hy: 1.5, hz: 1.6, gx: 0.1, gy: 1.45, gz: 0.4, lean: 0.22, crouch: 0.08, rightT: 0.03, oneHand: 1 })
+/** A goal against: back bent, the stick trailing. */
+const DOWNCAST = pose({ hx: 0.5, hy: 0.03, hz: 0.32, gx: 0.2, gy: 0.95, gz: 0.28, lean: 0.62, crouch: 0.06, rightT: 0.04, oneHand: 1 })
+/** Line-up: standing straight, the stick upright at the right side with the blade on the turf. */
+const LINEUP = pose({ hx: 0.16, hy: 0.04, hz: 0.42, gx: 0.12, gy: 1.0, gz: 0.34, lean: 0.06, crouch: 0, rightT: 0.06, oneHand: 1 })
+
+/**
+ * What a player does during the walk-out and after a goal: 'line' (walk on and stand in the
+ * line-up), 'scorer', 'mate' (the scorer's team-mates), 'down' (the team that conceded).
+ */
+type Cheer = 'line' | 'scorer' | 'mate' | 'down'
+
+function cheerOf(p: Player, match: Match): Cheer | null {
+  const intro = match.introAt
+  if (intro >= 0) return intro < INTRO.lineTo ? 'line' : null
+  if (!match.celebrating || match.scorerIndex < 0) return null
+  if (p.team !== match.goalTeam) return 'down'
+  return p.index === match.scorerIndex ? 'scorer' : 'mate'
+}
 
 interface Action {
   kind: SimEvent['kind'] | 'robbed'
@@ -351,6 +373,11 @@ interface Limb {
   sleeve?: THREE.Mesh
 }
 
+/** Name, shirt number, skin and whether they keep goal: what a player's model is made from. */
+function identityOf(p: Player): string {
+  return `${p.name}#${p.number}#${p.skin}#${p.role === 'GK' ? 'GK' : ''}`
+}
+
 class Rig {
   /** Face mask on or off (field players defending a penalty corner). */
   setMask(on: boolean): void {
@@ -369,6 +396,8 @@ class Rig {
   readonly aim: THREE.Mesh
   readonly gk: boolean
   readonly team: number
+  /** Who this model was dressed for (see `identityOf`): another player in the spot needs a new one. */
+  readonly who: string
   /** The rigged 3D body, once the model has loaded (otherwise the simple shapes are shown). */
   readonly body: ModelBody | null = null
   /** The face mask on the simple shapes (field players only). */
@@ -419,8 +448,29 @@ class Rig {
   private readonly pole = new THREE.Vector3()
   private readonly baseBuf = pose({})
   private readonly targetBuf = pose({})
+  private readonly cheerBuf = pose({})
+  private readonly cheerTarget = pose({})
+  /** Celebration / line-up (see `cheerOf`): which, how far it is blended in, and its seconds. */
+  private cheer: Cheer | null = null
+  private cheerW = 0
+  private cheerT = 0
+  /** Knee slide: how far down on the knees (0..1). */
+  private kneel = 0
+  /** Height of a celebration jump this frame (m). */
+  private hop = 0
+  /** High five: the meeting point of the hands (player-local), and the open palm's direction. */
+  private readonly five = new THREE.Vector3()
+  private fiveOn = false
+  private readonly palmT: [THREE.Vector3 | null, THREE.Vector3 | null] = [null, null]
+  private readonly palmDir = new THREE.Vector3()
+  private readonly cheerAim = new THREE.Vector3()
+  /** Line-up: a per-player offset, so the waves don't all start at once. */
+  private readonly waveDelay = Math.floor(Math.random() * 7)
+  /** The scorer is flying like a plane (arms out). */
+  private plane = false
 
   constructor(p: Player, opp: OpponentTeam, template: BodyTemplate | null = null) {
+    this.who = identityOf(p)
     const kit = kitOf(p, opp)
     this.gk = p.role === 'GK'
     this.team = p.team
@@ -856,6 +906,7 @@ class Rig {
         target = mix(k0.pose ?? base, k1.pose ?? base, u, this.targetBuf)
       }
     }
+    target = this.celebrationPose(p, match, dt, speed, target)
     const rate = this.action ? 1 : 1 - Math.exp(-14 * dt)
     mix(this.pose, target, rate, this.pose)
     const ps = this.pose
@@ -865,6 +916,15 @@ class Rig {
     // The hips dip while a foot carries the body and float up in between (in the air when running).
     const dip = Math.max(_feet[0].load, _feet[1].load) * (0.015 + speed * 0.006) * Math.min(1, speed / 1.2)
     this.P.set(ps.shift * 0.6, this.hipH - ps.crouch - (this.gk ? 0.04 : 0) - dip - 0.012 * k, 0)
+    // Celebrations: a jump lifts the whole body; a knee slide brings the hips down to the knees.
+    const standingY = this.P.y
+    this.P.y += this.hop
+    if (this.kneel > 0) this.P.y += (this.hipH * 0.56 - this.P.y) * this.kneel
+    // The stick poses are made for a standing player: a raised stick goes up and down with the
+    // body (and back with the shoulders as the body leans back on the knees), or it would hang
+    // in the air above a kneeling player.
+    const bodyRise = this.P.y - standingY
+    const bodyBack = -0.18 * this.kneel
     this.shorts.position.set(this.P.x, this.P.y - 0.035, 0)
     this.shorts.rotation.set(0, ps.yaw * 0.3, -(ps.lean + k * 0.08) * 0.25)
 
@@ -872,17 +932,19 @@ class Rig {
     this.spine.position.copy(this.P)
     const spineTilt = ps.tilt + Math.sin(this.gait) * 0.04 * k
     const spineYaw = ps.yaw + Math.sin(this.gait) * 0.08 * k * (1 - this.oneHand * 0.3)
-    const spineLean = ps.lean + k * 0.08
+    // On the knees the back leans backwards, arms in the air.
+    const spineLean = ps.lean + k * 0.08 + (-0.3 - ps.lean - k * 0.08) * this.kneel
     this.spine.rotation.set(spineTilt, spineYaw, -spineLean, 'YZX')
     this.spine.updateMatrix()
     // Head keeps an eye on the ball.
     const look = Math.atan2(-ballLocal.z, ballLocal.x) - ps.yaw
-    this.headYaw = Math.max(-0.9, Math.min(0.9, look))
+    // Celebrating or lining up, the head looks ahead instead of at the ball.
+    this.headYaw = Math.max(-0.9, Math.min(0.9, look)) * (1 - this.cheerW)
     this.head.rotation.set(0, this.headYaw, ps.lean * 0.6)
 
     // Stick from the pose: heel at H, shaft pointing toward the grip hint.
-    this.H.set(ps.hx, ps.hy, ps.hz)
-    this.G.set(ps.gx, ps.gy, ps.gz)
+    this.H.set(ps.hx + bodyBack, ps.hy + bodyRise, ps.hz)
+    this.G.set(ps.gx + bodyBack, ps.gy + bodyRise, ps.gz)
     _dir.subVectors(this.H, this.G).normalize()
     this.G.copy(this.H).addScaledVector(_dir, -STICK_LEN)
     if (this.body) this.bendToStick(spineLean, dt)
@@ -919,6 +981,7 @@ class Rig {
         if (this.oneHand > 0.01) {
           // Free left arm pumping with the stride.
           this.free.set(Math.sin(this.gait) * 0.3 + 0.05, -0.42, -0.08).add(this.S)
+          if (this.cheerW > 0.001) this.freeArm(this.free)
           this.tgt.lerp(this.free, this.oneHand)
         }
       } else {
@@ -926,8 +989,9 @@ class Rig {
         this.tgt.copy(this.G).addScaledVector(this.shaftT, Math.max(0.06, ps.rightT * STICK_LEN))
       }
       this.handT[i].copy(this.tgt)
-      // The left hand lets go of the stick while it swings free.
-      this.gripT[i] = i === 0 ? 1 - this.oneHand : 1
+      // The left hand lets go of the stick while it swings free (a fist when punching the air).
+      this.gripT[i] = i === 0 ? 1 - this.oneHand + this.oneHand * this.cheerW * (this.fiveOn || this.cheer === 'line' ? 0 : 0.5) : 1
+      this.palmT[0] = this.fiveOn && this.cheerW > 0.5 ? this.palmDir : null
       this.pole.set(-0.35, -0.5, side * 0.9)
       ik(this.S, this.tgt, UPPER_ARM, FOREARM, this.pole, this.mid, this.end)
       seg(arm.upper, this.S, this.mid, 0.048 * bulk)
@@ -962,13 +1026,19 @@ class Rig {
       // Sideways steps are shorter, and a foot never crosses the body's midline.
       let fz = side * width + lvz * along * 0.6
       fz = side < 0 ? Math.min(fz, -0.06) : Math.max(fz, 0.06)
-      let fy = 0.045 + lift
+      let fy = 0.045 + lift + this.hop
       // Goalkeeper kick save: the leg on the ball side shoots out.
       if (this.action?.kind === 'save' && side === this.action.side) {
         const u = Math.sin(Math.min(1, this.action.t / 0.45) * Math.PI)
         fx += 0.25 * u
         fz += side * 0.6 * u
         fy += 0.2 * u
+      }
+      if (this.kneel > 0) {
+        // Knee slide: the feet behind, toes down, the knees on the turf.
+        fx += (-0.52 - fx) * this.kneel
+        fz += (side * 0.16 - fz) * this.kneel
+        fy += (0.07 - fy) * this.kneel
       }
       this.tgt.set(fx, fy, fz)
       this.footT[i].set(fx, fy, fz)
@@ -987,7 +1057,7 @@ class Rig {
       leg.joint.scale.setScalar(this.gk ? 0.11 : 0.066)
       leg.end.position.set(this.end.x + 0.05, Math.max(0.045, this.end.y - 0.01), this.end.z)
       leg.end.rotation.set(0, Math.atan2(-lvz, Math.max(0.2, lvx)) * k * 0.6, foot.pitch * Math.min(1, speed / 2))
-      this.footPitch[i] = foot.pitch * Math.min(1, speed / 2)
+      this.footPitch[i] = foot.pitch * Math.min(1, speed / 2) * (1 - this.kneel) - 1.3 * this.kneel
     }
 
     if (this.body) {
@@ -1002,7 +1072,130 @@ class Rig {
         footPitch: this.footPitch,
         shaft: this.shaftT,
         grip: this.gripT,
+        palms: this.palmT,
       })
+    }
+  }
+
+  /**
+   * The walk-out's line-up and the goal celebrations, laid over the normal pose: which pose to
+   * blend towards, how high to jump and how far down on the knees. Also works out a high five
+   * with a team-mate close by (see `freeArm`).
+   */
+  private celebrationPose(p: Player, match: Match, dt: number, speed: number, target: Pose): Pose {
+    const now = cheerOf(p, match)
+    if (now) {
+      this.cheer = now
+      this.cheerT = now === 'line' ? match.introAt : match.celebrationTime
+    }
+    this.cheerW += ((now ? 1 : 0) - this.cheerW) * Math.min(1, dt * (now ? 5 : 3))
+    this.hop = 0
+    this.fiveOn = false
+    this.plane = false
+    let kneel = 0
+    if (this.cheerW < 0.001 || !this.cheer) {
+      this.cheerW = 0
+      this.kneel = 0
+      return target
+    }
+    const t = this.cheerT
+    const style = match.celebrationStyle
+    const scorer = match.scorerIndex >= 0 ? match.players[match.scorerIndex] : null
+    const toScorer = scorer && scorer !== p ? Math.hypot(scorer.x - p.x, scorer.z - p.z) : Infinity
+    // Jumps: each player on their own rhythm.
+    const jump = (height: number) => Math.abs(Math.sin(t * 7.5 + p.index * 1.3)) * height
+    let to: Pose | null = null
+    switch (this.cheer) {
+      case 'line':
+        to = LINEUP
+        break
+      case 'down':
+        to = DOWNCAST
+        break
+      case 'mate':
+        if (this.gk) to = CHEER
+        else if (toScorer < 4) {
+          to = CHEER
+          if (speed < 2.5) this.hop = jump(0.2)
+        }
+        if (toScorer < 1.9 && scorer) this.highFive(p, scorer)
+        break
+      case 'scorer': {
+        to = style === 'plane' && t > 0.5 && t < 3 ? PLANE : CHEER
+        if (style === 'slide') kneel = smooth(Math.min(1, Math.max(0, (t - 1.15) / 0.25)))
+        else if (style === 'fist' && speed < 1.5) this.hop = jump(0.26)
+        // A team-mate close by: a high five (not on the knees).
+        if (kneel < 0.5) {
+          let best: Player | null = null
+          let bestD = 1.9
+          for (const q of match.players) {
+            if (q === p || q.team !== p.team || q.role === 'GK' || match.isParked(q.index)) continue
+            const d = Math.hypot(q.x - p.x, q.z - p.z)
+            if (d < bestD) {
+              bestD = d
+              best = q
+            }
+          }
+          if (best) this.highFive(p, best)
+        }
+        break
+      }
+    }
+    this.kneel = kneel * this.cheerW
+    this.hop *= this.cheerW
+    if (!to) return target
+    const pumped = copyInto(this.cheerTarget, to)
+    if (to === CHEER && this.cheer === 'scorer' && style === 'fist') {
+      // Punching the air with the stick.
+      const pump = Math.sin(t * 9) * 0.12
+      pumped.hy += pump
+      pumped.gy += pump
+    }
+    if (to === PLANE) {
+      this.plane = true
+      pumped.tilt = (p.x > 0 ? -1 : 1) * 0.25
+    }
+    return mix(target, pumped, this.cheerW, this.cheerBuf)
+  }
+
+  /** Reach the free (left) hand to the point between this player and `other`, head high. */
+  private highFive(p: Player, other: Player): void {
+    const c = Math.cos(p.facing)
+    const s = Math.sin(p.facing)
+    const dx = (other.x - p.x) / 2
+    const dz = (other.z - p.z) / 2
+    // World to this player's frame (+X forward, +Z right).
+    this.five.set(dx * c + dz * s, 1.95, -dx * s + dz * c)
+    const len = Math.hypot(this.five.x, this.five.z) || 1
+    this.palmDir.set(this.five.x / len, 0.3, this.five.z / len).normalize()
+    this.fiveOn = true
+  }
+
+  /** The free left arm while celebrating or lining up (blended in by `cheerW`). */
+  private freeArm(free: THREE.Vector3): void {
+    const t = this.cheerT
+    const w = this.cheerW
+    if (this.fiveOn) {
+      free.lerp(this.five, w)
+      return
+    }
+    switch (this.cheer) {
+      case 'line': {
+        // A wave to the stand once the line stands, each player a moment after the one before.
+        const from = INTRO.walkTo + 0.5 + (this.waveDelay % 7) * 0.09
+        const wave = smooth(Math.min(1, Math.max(0, (t - from) / 0.3))) * smooth(Math.min(1, Math.max(0, (from + 1.9 - t) / 0.3)))
+        this.cheerAim.set(0.12, 0.55, -0.28 + Math.sin(t * 11 + this.waveDelay) * 0.12).add(this.S)
+        free.lerp(this.cheerAim, wave * w)
+        break
+      }
+      case 'down':
+        this.cheerAim.set(0.04, -0.5, -0.04).add(this.S)
+        free.lerp(this.cheerAim, w)
+        break
+      default:
+        if (this.plane) this.cheerAim.set(0.02, 0.02, -0.62).add(this.S)
+        else this.cheerAim.set(0.1, 0.58 + Math.sin(t * 9) * 0.06, -0.12).add(this.S)
+        free.lerp(this.cheerAim, w)
     }
   }
 
@@ -1621,6 +1814,12 @@ export class Actors {
     this.handleEvents(match)
     const ball = match.ball
     match.players.forEach((p, i) => {
+      // A different player in this spot (a new match shuffles the squad and picks another keeper;
+      // online the host decides): dress the model for them, so the shirt number is theirs.
+      if (this.rigs[i] && this.rigs[i].who !== identityOf(p)) {
+        this.scene.remove(this.rigs[i].root)
+        this.rigs[i] = this.makeRig(p)
+      }
       const rig = this.rigs[i]
       // Ball position in this player's frame, for head tracking.
       const c = Math.cos(p.facing)
@@ -1647,6 +1846,10 @@ export class Actors {
     })
 
     const me = match.players[match.controlled]
+    // Not during the walk-out and the goal celebration: nothing to steer then.
+    const ceremony = match.introAt >= 0 || match.celebrating
+    this.ring.visible = !ceremony
+    this.marker.visible = !ceremony
     const pulse = 1 + Math.sin(this.t * 6) * 0.06
     this.ring.position.set(me.x, 0.04, me.z)
     this.ring.scale.setScalar(pulse)
@@ -1662,7 +1865,7 @@ export class Actors {
     const others = match.others.filter((h) => h.controlled >= 0)
     this.otherRings.forEach((ring, k) => {
       const other = others[k]
-      ring.visible = other !== undefined
+      ring.visible = other !== undefined && !ceremony
       if (!other) return
       const o = match.players[other.controlled]
       ring.position.set(o.x, 0.04, o.z)

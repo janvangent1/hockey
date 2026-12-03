@@ -14,8 +14,9 @@ import { Post } from './render/post'
 import { loadBodyTemplate, type BodyTemplate } from './render/body'
 import { Sound } from './render/audio'
 import { Replay } from './render/replay'
+import { Announcer } from './render/announcer'
 import { fallBackToWebgl, GFX } from './render/gfx'
-import { Match } from './sim/match'
+import { INTRO, Match } from './sim/match'
 import { DIFFICULTIES, DIFFICULTY_ORDER, VERSUS, type DifficultyId } from './sim/difficulty'
 import { OPPONENTS, OPPONENT_ORDER, type OpponentId, type OpponentTeam } from './sim/teams'
 import { MODE, setGameMode, type GameMode } from './sim/pitch'
@@ -36,6 +37,7 @@ import { aimWithMouse } from './game/mouse-aim'
 import { LobbyNotice } from './game/lobby-notice'
 import { FullTime } from './ui/fulltime'
 import { KeysView } from './ui/keys-view'
+import { LineupCard } from './ui/lineup'
 
 /*
  * The game's start: the renderer, the scene, the match and the menu, and the frame loop. The modes
@@ -177,6 +179,10 @@ window.addEventListener('keydown', (event) => {
   // By letter, not position: M sits elsewhere on AZERTY.
   if (event.key.toLowerCase() === 'm' && !event.repeat) sound.toggleMute()
 })
+// The stadium announcer and the parents along the side-line (the browser's Dutch voice).
+const announcer = new Announcer()
+// The crowd after a goal quietens down as soon as the announcer speaks.
+announcer.onSpeak = () => sound.duckCrowd()
 /** The player model, once loaded (tennis and padel use the same figures). */
 let bodyTemplate: BodyTemplate | null = null
 // The rigged player model loads in the background; until then the simple players are shown.
@@ -280,6 +286,7 @@ const keysView = new KeysView(hud.slot('keys'), app.querySelector('#menu .menuA'
 /* ------------------------------------------------------------------ replays */
 
 const replay = new Replay()
+const lineup = new LineupCard(app)
 const replayBox = document.createElement('div')
 replayBox.className = 'replay'
 replayBox.innerHTML = '<div class="replay-bar top"></div><div class="replay-bar bottom"></div><div class="replay-tag">HERHALING</div><div class="replay-skip"></div>'
@@ -482,7 +489,8 @@ function startMatch(tournament = false, final = false): void {
   match.difficulty = DIFFICULTIES[settings.difficulty]
   match.shootoutOnDraw = tournament ? final : settings.shootout
   match.restartOnPress = !tournament
-  match.startMatch()
+  // The teams walk out first; a press skips it.
+  match.startMatch(true)
   replay.reset()
   fullTime.hide()
   closeMenu()
@@ -523,6 +531,7 @@ function resume(): void {
 
 function openPause(): void {
   g.menuMode = 'pause'
+  announcer.stop()
   fullTime.hide()
   keysView.close()
   // Tennis or padel: its own pause sheet (carry on, start again, back to the menu), also when
@@ -669,7 +678,7 @@ const quality = new AutoQuality(
 )
 quality.start()
 
-const perf = new PerfMeter(app, renderer, () => quality, () => online.networkLine() + inputLine())
+const perf = new PerfMeter(app, renderer, () => quality, () => online.networkLine() + inputLine() + announcer.statusLine())
 adviseGpu(hud, () => perf.gpuName())
 
 /** The input line under F: which device plays, and whether mouse movements arrive while running. */
@@ -737,6 +746,8 @@ function reportMatch(): void {
 
 let last = performance.now()
 let acc = 0
+/** Seconds into the walk-out at the last frame (-1: none), to start the applause once. */
+let lastIntroAt = -1
 /** Button taps from frames where no physics step ran (high refresh rate screens), kept for the next step. */
 let carry: InputActions | null = null
 
@@ -841,6 +852,14 @@ function frame(now: number): void {
     sound.onEvent(e)
     haptics.onEvent(e, match, controls.lastDevice)
   }
+  announcer.watch(match, match.events, sound.muted || g.menuMode !== null)
+  // The crowd welcomes the teams as they walk on.
+  const introAt = match.introAt
+  if (lastIntroAt < INTRO.walkFrom && introAt >= INTRO.walkFrom) sound.applause(0.6)
+  lastIntroAt = introAt
+  lineup.update(match, controls.lastDevice, g.menuMode !== null)
+  // The panels make way for the celebration (style.css).
+  app.classList.toggle('celebrating', match.celebrating && g.menuMode === null)
   // Zoom only while playing; asks made in a menu (scrolling a list) are dropped.
   const zoom = controls.takeZoom(dt)
   if (g.menuMode === null && zoom !== 0) camera.zoomBy(zoom)
@@ -864,7 +883,9 @@ function frame(now: number): void {
   } else if (g.menuMode === 'start' && !role) {
     // Start menu: an aerial view of the whole ground behind the menu.
     camera.overview(dt)
-  } else camera.update(match, dt, actors.umpireFocus())
+  } else if (match.introAt >= 0 && match.introAt < INTRO.lineTo) camera.intro(match, dt)
+  else if (match.celebrating && match.scorerIndex >= 0) camera.celebrate(match, dt)
+  else camera.update(match, dt, actors.umpireFocus())
   actors.setCamera(camera.camera.position)
   world.update(dt, shown, camera.camera)
   hud.update(match, controls.lastDevice, controls.padConnected)

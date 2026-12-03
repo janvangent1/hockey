@@ -1,0 +1,9 @@
+Crowd sounds from BigSoundBank (https://bigsoundbank.com), by Joseph Sardin and contributors.
+License: CC0 (public domain), see https://bigsoundbank.com/licenses.html
+Downloaded on 2026-12-03 as MP3, unchanged except for the file names:
+
+cheer-teens-1.mp3   "Shouts and applauses of teens #1" (sound 236)   https://bigsoundbank.com/shouts-and-applauses-of-teens-1-s0236.html
+cheer-teens-2.mp3   "Shouts and applauses of teens #2" (sound 237)   https://bigsoundbank.com/shouts-and-applauses-of-teens-2-s0237.html
+cheer-bar.mp3       "Applause: Concert bar #1" (sound 2479)          https://bigsoundbank.com/applause-concert-bar-1-s2479.html
+applause-150.mp3    "Applause: 150 people" (sound 19)                https://bigsoundbank.com/applause-150-people-s0019.html
+applause-40.mp3     "Applause from 40 People #6" (sound 3522)        https://bigsoundbank.com/applause-from-40-people-6-s3522.html

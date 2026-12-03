@@ -1,9 +1,9 @@
 import { readStandardPad, applyDeadzone } from '../input/controls'
-import { Match, PASS_MAX_SPEED, SUB_INTERVAL } from './match'
+import { CELEBRATE_SECONDS, INTRO, introLine, Match, PASS_MAX_SPEED, SUB_INTERVAL } from './match'
 import { DIFFICULTIES } from './difficulty'
 import { inCircle, MODE, PITCH, setGameMode } from './pitch'
 import { centerRestart, evaluateBallOut, freeHit, penaltyCorner, restartForFoul } from './rules'
-import { clampGoalkeeper } from './player'
+import { clampGoalkeeper, stickPoint } from './player'
 import { CATEGORIES, category, keeperReach, rules, setCategory } from './category'
 import { chooseStrike, desireFor, pressersOf } from './ai'
 import { skillsOf, specialityOf } from './skills'
@@ -59,6 +59,31 @@ function runChecks(): string[] {
   step(goal, 90)
   check('circle shot scores', goal.score[0] === 1 && goal.score[1] === 0, failures)
   check('scorer is named', goal.scorer === striker.name && goal.scorer !== '', failures)
+
+  // A team-mate standing just beside the line of a shot on goal lets it through: no unseen touch
+  // that would make them the scorer (the announcer called the wrong name).
+  for (const off of [0.3, 0.6]) {
+    const screen = new Match()
+    screen.debugForcePlay()
+    const shooter = screen.playerByRole(0, 'ST')
+    const mate = screen.players.find((p) => p.team === 0 && p.role !== 'GK' && p !== shooter) as Player
+    shooter.x = 40
+    shooter.z = 0
+    shooter.facing = 0
+    mate.x = 44
+    mate.z = 0
+    mate.facing = -Math.PI / 2
+    const s = stickPoint(mate)
+    mate.x += 44 - s.x
+    mate.z += off - s.z
+    mate.retrap = 0
+    screen.ball.x = 40.7
+    screen.ball.z = 0
+    screen.ball.y = 0.2
+    screen.strike(shooter, 1, 0, 1, true)
+    step(screen, 90)
+    check(`shot past a team-mate ${off} m away counts for the shooter`, screen.score[0] === 1 && screen.scorer === shooter.name, failures, `scorer ${screen.scorer}`)
+  }
 
   const missed = evaluateBallOut(
     { prevX: 45, prevY: 0.2, prevZ: 0, x: 46.2, y: 0.2, z: 0 },
@@ -677,12 +702,64 @@ function runChecks(): string[] {
   kg.ball.z = 0
   kg.strike(kgSt, 1, 0, 1, true)
   let kgSet = false
-  for (let i = 0; i < 60 * 6 && !kgSet; i++) {
+  let kgCelebrated = false
+  let kgScorerRan = 0
+  for (let i = 0; i < 60 * 10 && !kgSet; i++) {
     kg.playerByRole(1, 'GK').z = 20
     step(kg, 1)
+    if (kg.celebrating) {
+      kgCelebrated = true
+      const scorer = kg.players[kg.scorerIndex]
+      if (scorer) kgScorerRan = Math.max(kgScorerRan, Math.hypot(scorer.x - (PITCH.halfL - 9), scorer.z))
+    }
     kgSet = kg.phase === 'set' && kg.score[0] === 1
   }
   check('after a goal: centre pass with everyone in their own half', kgSet && ownHalf(kg), failures)
+  check('after a goal: the scorer is known and celebrates (runs off)', kgCelebrated && kg.scorerIndex === kgSt.index && kgScorerRan > 4, failures)
+
+  // A press cuts the celebration short (alone), but not in the first moment after the goal.
+  const cs = new Match()
+  cs.debugForcePlay()
+  const csSt = cs.playerByRole(0, 'ST')
+  csSt.x = PITCH.halfL - 9
+  csSt.z = 0
+  csSt.facing = 0
+  cs.ball.x = csSt.x + 0.85
+  cs.ball.z = 0
+  cs.strike(csSt, 1, 0, 1, true)
+  for (let i = 0; i < 60 * 4 && cs.phase !== 'goal'; i++) {
+    cs.playerByRole(1, 'GK').z = 20
+    step(cs, 1)
+  }
+  const pass = { ...emptyActions(), pass: true }
+  step(cs, 1, pass)
+  const csEarly = cs.celebrating
+  step(cs, 60)
+  step(cs, 1, pass)
+  check('celebration: an early press does not skip it, a later one does', cs.phase === 'goal' && csEarly && !cs.celebrating && cs.celebrationTime < CELEBRATE_SECONDS + 0.1, failures)
+
+  // Walk-out: the teams start in front of the stand, line up, then the centre pass as always.
+  // (Stepped directly: `step` moves the opponents' keeper aside.)
+  const walk = (m: Match, n: number, actions: InputActions = emptyActions()) => {
+    for (let i = 0; i < n; i++) m.step(1 / 60, actions, BASIS_EAST)
+  }
+  const wo = new Match()
+  wo.startMatch(true)
+  const { startZ, lineZ } = introLine()
+  check('walk-out: the teams start at the side-line', wo.introAt === 0 && wo.players.every((q) => wo.isParked(q.index) || Math.abs(q.z - startZ) < 0.01), failures)
+  const woClock = wo.clock
+  walk(wo, Math.round(60 * (INTRO.walkTo + 1)))
+  check('walk-out: lined up, the clock stands still', wo.intro && wo.clock === woClock && wo.players.every((q) => wo.isParked(q.index) || Math.abs(q.z - lineZ) < 0.3), failures)
+  const woSnap = new Match()
+  woSnap.applySnapshot(wo.makeSnapshot([]))
+  check('walk-out: the guest sees it too', woSnap.intro && Math.abs(woSnap.introAt - wo.introAt) < 0.02, failures)
+  walk(wo, Math.round(60 * (INTRO.total - INTRO.walkTo)))
+  check('walk-out: then the centre pass with everyone in their own half', !wo.intro && wo.phase === 'set' && ownHalf(wo), failures)
+  const ws = new Match()
+  ws.startMatch(true)
+  walk(ws, 30)
+  walk(ws, 1, pass)
+  check('walk-out: a press skips it', !ws.intro && ws.phase === 'set' && ownHalf(ws), failures)
 
   // Free hit: opponents keep 5 m (outdoor), also next to the side-line.
   const fh = new Match()

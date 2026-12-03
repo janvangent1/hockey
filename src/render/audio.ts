@@ -2,10 +2,21 @@ import type { SimEvent } from '../sim/match'
 import { rules } from '../sim/category'
 
 /**
- * Game sounds, synthesised live with the Web Audio API (no sound files):
+ * Crowd recordings in public/sounds/ (CC0, from BigSoundBank; see README):
+ * - cheer-teens-1/2: a group shouting "yeah" and clapping (4 and 5.5 s),
+ * - cheer-bar: a small audience cheering and whooping (6.5 s, peak at 1.5-3 s),
+ * - applause-150: 150 people applauding (25 s, steady from 2 to 20 s),
+ * - applause-40: about 40 people applauding (15 s, clapping from 1.6 to 10 s).
+ */
+const CLIPS = ['cheer-teens-1', 'cheer-teens-2', 'cheer-bar', 'applause-150', 'applause-40'] as const
+
+/**
+ * Game sounds, mostly synthesised live with the Web Audio API:
  * - stick on ball: the short, dry "tok" of a hard hockey ball off a carbon stick,
  * - the umpire's pea whistle (with its trill), short for a decision, long for a goal,
- *   three blasts at the end of a period.
+ *   three blasts at the end of a period,
+ * - the crowd after a goal and at the walk-out: real recordings (CLIPS), synthesised until they
+ *   have loaded.
  * Browsers only allow audio after a key press or click, so `unlock()` is called on input.
  */
 export class Sound {
@@ -26,6 +37,7 @@ export class Sound {
       this.noise = this.ctx.createBuffer(1, len, this.ctx.sampleRate)
       const data = this.noise.getChannelData(0)
       for (let i = 0; i < len; i++) data[i] = Math.random() * 2 - 1
+      this.loadClips(this.ctx)
     }
     if (this.ctx.state === 'suspended') void this.ctx.resume()
   }
@@ -108,6 +120,141 @@ export class Sound {
     }
   }
 
+  /** Applause from the stand (the teams walking out). `intensity` 0..1. */
+  applause(intensity: number): void {
+    if (!this.ctx) return
+    const big = this.clips.get('applause-150')
+    if (!big) {
+      this.cheer(intensity)
+      return
+    }
+    // A stretch from the steady middle of the 150-people recording, swelling in and dying away.
+    this.play(big, { offset: 1.5 + Math.random() * 6, duration: 7, gain: 1.6 * intensity, fadeIn: 0.8, fadeOut: 2.4 })
+  }
+
+  /** Decoded crowd recordings by name (see CLIPS); empty until they have loaded. */
+  private readonly clips = new Map<string, AudioBuffer>()
+  private clipsRequested = false
+
+  /** Fetch and decode the crowd recordings once; until then (or if it fails) the crowd is synthesised. */
+  private loadClips(ctx: AudioContext): void {
+    if (this.clipsRequested) return
+    this.clipsRequested = true
+    for (const name of CLIPS) {
+      fetch(`${import.meta.env.BASE_URL}sounds/${name}.mp3`)
+        .then((r) => (r.ok ? r.arrayBuffer() : Promise.reject(new Error(`${r.status}`))))
+        .then((data) => ctx.decodeAudioData(data))
+        .then((buffer) => this.clips.set(name, buffer))
+        .catch((err: unknown) => console.warn(`sound ${name} not loaded, using the synthesised crowd:`, err))
+    }
+  }
+
+  /**
+   * Play part of a recording: from `offset` for `duration` seconds, faded in and out, a little
+   * left or right (`pan` -1..1), `delay` seconds from now, slightly faster or slower (`rate`).
+   */
+  private play(buffer: AudioBuffer, o: { offset?: number; duration?: number; gain: number; fadeIn?: number; fadeOut?: number; pan?: number; delay?: number; rate?: number; out?: AudioNode }): void {
+    const ctx = this.ctx
+    const out = o.out ?? this.master
+    if (!ctx || !out) return
+    const rate = o.rate ?? 0.97 + Math.random() * 0.06
+    const offset = Math.min(o.offset ?? 0, buffer.duration - 0.1)
+    const duration = Math.min(o.duration ?? buffer.duration, (buffer.duration - offset) / rate)
+    const t0 = ctx.currentTime + 0.02 + (o.delay ?? 0)
+    const fadeIn = Math.min(o.fadeIn ?? 0.01, duration / 2)
+    const fadeOut = Math.min(o.fadeOut ?? 0.3, duration - fadeIn)
+    const src = ctx.createBufferSource()
+    src.buffer = buffer
+    src.playbackRate.value = rate
+    const g = ctx.createGain()
+    g.gain.setValueAtTime(0, t0)
+    g.gain.linearRampToValueAtTime(o.gain, t0 + fadeIn)
+    g.gain.setValueAtTime(o.gain, t0 + duration - fadeOut)
+    g.gain.linearRampToValueAtTime(0, t0 + duration)
+    let node: AudioNode = src.connect(g)
+    if (o.pan && ctx.createStereoPanner) {
+      const p = ctx.createStereoPanner()
+      p.pan.value = o.pan
+      node = node.connect(p)
+    }
+    node.connect(out)
+    src.start(t0, offset)
+    src.stop(t0 + duration + 0.05)
+  }
+
+  /** The volume stage of the crowd after the last goal (see `goalBus`), until it has gone quiet. */
+  private crowdBus: GainNode | null = null
+
+  /**
+   * A volume stage for the crowd after a goal: full for `holdFor` seconds, then dying away by
+   * `endAt`. When the announcer starts speaking sooner, `duckCrowd` brings it down at once.
+   */
+  private goalBus(holdFor: number, endAt: number): GainNode | null {
+    const ctx = this.ctx
+    const out = this.master
+    if (!ctx || !out) return null
+    const t = ctx.currentTime
+    const bus = ctx.createGain()
+    bus.gain.setValueAtTime(1, t)
+    bus.gain.setValueAtTime(1, t + holdFor)
+    bus.gain.linearRampToValueAtTime(0, t + endAt)
+    bus.connect(out)
+    this.crowdBus = bus
+    // Let go of the stage once it has gone quiet (a duck only makes it end sooner).
+    setTimeout(() => {
+      bus.disconnect()
+      if (this.crowdBus === bus) this.crowdBus = null
+    }, (endAt + 1) * 1000)
+    return bus
+  }
+
+  /** The announcer starts speaking: the crowd after a goal drops quickly and dies away under him. */
+  duckCrowd(): void {
+    const ctx = this.ctx
+    const bus = this.crowdBus
+    if (!ctx || !bus) return
+    this.crowdBus = null
+    const t = ctx.currentTime
+    const g = bus.gain
+    g.cancelScheduledValues(t)
+    g.setValueAtTime(g.value, t)
+    g.linearRampToValueAtTime(Math.min(g.value, 0.25), t + 0.4)
+    g.linearRampToValueAtTime(0, t + 3)
+  }
+
+  /**
+   * The crowd after a goal, from recordings (CC0, see README): for Gantoise two groups shouting
+   * "yeah" and clapping on either side, cheering with whoops under them and the whole stand
+   * applauding on; for the visitors only the polite clapping of a small group. False when the
+   * recordings aren't there (yet).
+   */
+  private cheerRecorded(intensity: number): boolean {
+    const teens1 = this.clips.get('cheer-teens-1')
+    const teens2 = this.clips.get('cheer-teens-2')
+    const bar = this.clips.get('cheer-bar')
+    const big = this.clips.get('applause-150')
+    const small = this.clips.get('applause-40')
+    if (intensity >= 0.7) {
+      if (!teens1 || !teens2 || !bar || !big) return false
+      // Loud for the goal itself; down as soon as the announcer speaks (duckCrowd).
+      const out = this.goalBus(3.5, 7)
+      if (!out) return false
+      const flip = Math.random() < 0.5 ? 1 : -1
+      this.play(teens1, { gain: 1.0 * intensity, pan: -0.45 * flip, fadeOut: 0.8, out })
+      this.play(teens2, { gain: 1.25 * intensity, pan: 0.45 * flip, delay: 0.1 + Math.random() * 0.15, fadeOut: 1, out })
+      this.play(bar, { offset: 0.4, gain: 0.7 * intensity, delay: 0.05, fadeOut: 1.5, out })
+      this.play(big, { offset: 3 + Math.random() * 8, duration: 7, gain: 1.1 * intensity, delay: 0.2, fadeIn: 0.6, fadeOut: 2.5, out })
+      return true
+    }
+    if (!small) return false
+    // The visitors' goal: the announcer speaks almost at once, so the clapping drops quickly.
+    const out = this.goalBus(1.5, 4.5)
+    if (!out) return false
+    // The steady clapping of the 40-people recording starts about 1.6 s in.
+    this.play(small, { offset: 1.6 + Math.random(), duration: 4, gain: 4 * intensity, fadeIn: 0.15, fadeOut: 1.5, out })
+    return true
+  }
+
   /** Stick strikes ball. `strength` 0..1; `pitch` lowers the click for soft touches. */
   /** The audio graph for other sound makers (tennis and padel), once the browser allows sound. */
   get graph(): { ctx: AudioContext; out: GainNode; noise: AudioBuffer } | null {
@@ -175,6 +322,7 @@ export class Sound {
     const ctx = this.ctx
     const out = this.master
     if (!ctx || !out || !this.noise) return
+    if (this.cheerRecorded(intensity)) return
     const t0 = ctx.currentTime + 0.05
     const length = 3.4
 

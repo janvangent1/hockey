@@ -1820,6 +1820,136 @@ body.training .status {
   transition: opacity 0.25s;
 }
 
+/* Walk-out before the match (ui/lineup.ts): the line-up card and a skip hint; the
+   match panels wait until the teams break up. */
+#app.intro #hud .hints,
+#app.intro #hud .status,
+#app.intro #hud .playercard,
+#app.intro #hud .staminabar,
+#app.intro #hud .power,
+#app.intro #hud .minimap,
+#app.intro #hud .bench,
+#app.celebrating #hud .hints,
+#app.celebrating #hud .playercard,
+#app.celebrating #hud .staminabar,
+#app.celebrating #hud .power {
+  opacity: 0;
+  transition: opacity 0.3s;
+}
+
+.lineup {
+  position: absolute;
+  left: 50%;
+  bottom: 34px;
+  transform: translate(-50%, 16px);
+  width: min(820px, calc(100vw - 24px));
+  box-sizing: border-box;
+  padding: 10px 16px 12px;
+  background: rgba(10, 24, 52, 0.9);
+  border-radius: 14px;
+  border-top: 4px solid var(--accent);
+  box-shadow: 0 14px 40px rgba(0, 0, 0, 0.4);
+  color: #fff;
+  pointer-events: none;
+  opacity: 0;
+  transition: opacity 0.35s, transform 0.35s;
+}
+
+.lineup.show {
+  opacity: 1;
+  transform: translate(-50%, 0);
+}
+
+.lineup > small {
+  display: block;
+  text-align: center;
+  font-size: 11px;
+  letter-spacing: 0.16em;
+  text-transform: uppercase;
+  color: var(--accent);
+}
+
+.lineup .lucols {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 18px;
+}
+
+.lineup h3 {
+  margin: 2px 0 6px;
+  padding-bottom: 4px;
+  font-size: 16px;
+  border-bottom: 3px solid var(--north);
+}
+
+.lineup .away h3 {
+  border-color: var(--harbour);
+  text-align: right;
+}
+
+.lineup ul {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  columns: 2;
+  column-gap: 14px;
+  font-size: 14px;
+}
+
+.lineup li {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  padding: 2px 0;
+  break-inside: avoid;
+}
+
+.lineup .n {
+  flex: none;
+  width: 24px;
+  height: 20px;
+  border-radius: 5px;
+  display: grid;
+  place-items: center;
+  font-weight: 800;
+  font-size: 12px;
+  background: var(--north);
+  color: var(--navy);
+}
+
+.lineup .away .n {
+  background: var(--harbour);
+  color: var(--harbour-text);
+}
+
+.lineup em {
+  font-style: normal;
+  font-size: 11px;
+  color: #93a4c4;
+}
+
+.introskip {
+  position: absolute;
+  right: 16px;
+  bottom: 12px;
+  color: rgba(255, 255, 255, 0.85);
+  font-size: 14px;
+  text-shadow: 0 1px 3px #000;
+  pointer-events: none;
+  opacity: 0;
+  transition: opacity 0.3s;
+}
+
+.introskip.show {
+  opacity: 1;
+}
+
+@media (max-height: 560px) {
+  .lineup { bottom: 6px; padding: 6px 12px; }
+  .lineup ul { font-size: 12px; }
+  .lineup h3 { font-size: 14px; margin-bottom: 3px; }
+}
+
 /* Soft darkening towards the edges of the 3D view (TV look). */
 .vignette {
   position: absolute;

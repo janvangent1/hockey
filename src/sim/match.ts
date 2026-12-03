@@ -52,6 +52,39 @@ export const SUB_INTERVAL = 60
 
 const GRAVITY = 12
 
+/**
+ * After a goal: seconds of celebration (the scorer runs off, the team-mates chase them), then
+ * seconds of walking back for the centre pass. Alone, a button press cuts the celebration short.
+ */
+export const CELEBRATE_SECONDS = 3.6
+const GOAL_WALK = 2.2
+/** A shot on goal slower than this (m/s) is a loose ball again, for team-mates too. */
+const SHOT_LET_THROUGH_BELOW = 7
+/** A press only skips the celebration after this long (the shot's own button press must not). */
+const CELEBRATE_SKIP_AFTER = 0.8
+
+/**
+ * The walk-out before the first centre pass (seconds from its start): both teams walk on from
+ * the main stand's side, line up facing the stand, then jog to their places. A press skips it.
+ */
+export const INTRO = { walkFrom: 0.8, walkTo: 5.4, lineTo: 9, total: 11 } as const
+/** Walking pace during the walk-out (m/s). */
+const INTRO_WALK = 1.9
+/** Gap between two players in the line-up (m). */
+const INTRO_GAP = 1.25
+
+/**
+ * Where the walk-out starts (just outside the side-line, in front of the boards; in the hall on
+ * the line itself) and where the teams line up, as z. The stand is on the z < 0 side.
+ */
+export function introLine(): { startZ: number; lineZ: number } {
+  return MODE.indoor ? { startZ: -(PITCH.halfW - 0.4), lineZ: -(PITCH.halfW - 4.5) } : { startZ: -(PITCH.halfW + 2.6), lineZ: -(PITCH.halfW - 6) }
+}
+
+/** The goal celebrations a scorer can do. */
+export type CelebrationStyle = 'fist' | 'slide' | 'plane'
+const CELEBRATION_STYLES: CelebrationStyle[] = ['fist', 'slide', 'plane']
+
 /** Pass speed in m/s: a tap gives the minimum, a full hold the maximum. */
 export const PASS_MIN_SPEED = 10
 export const PASS_MAX_SPEED = 24
@@ -85,6 +118,8 @@ export interface SimEvent {
   team?: TeamId
   x?: number
   z?: number
+  /** For a substitution: the name of the player who went off (`player` is the one who came on). */
+  name?: string
 }
 
 /**
@@ -133,6 +168,10 @@ export interface NetSnapshot {
   w?: number[]
   /** Full time: the match statistics for the end screen. */
   sx?: StatsSummary
+  /** The player who scored the last goal (index), for the celebration. */
+  gs?: number
+  /** Seconds into the walk-out, while it is on. */
+  in?: number
 }
 
 /** One remote human's input for a simulation step (multiplayer host). */
@@ -291,6 +330,15 @@ export class Match {
   opponent: OpponentTeam = OPPONENTS.leeuwen
   /** Name of the player who scored the last goal. */
   scorer = ''
+  /** Index of the player who scored the last goal (-1 = nobody to celebrate). */
+  scorerIndex = -1
+  /** Where the scorer runs to celebrate. */
+  private celebrateSpot = { x: 0, z: 0 }
+  /** The walk-out before the match is on, and how far it is (seconds). */
+  intro = false
+  introClock = 0
+  /** Walk-out: where each player stands in the line-up (player index -> spot). */
+  private readonly introSpots = new Map<number, { x: number; z: number }>()
   /** Last player of each team to play the ball (to credit goals). */
   private lastTouchBy: [number, number] = [-1, -1]
   /** A stoppage: play is frozen for a moment to show what the umpire whistled for. */
@@ -328,6 +376,12 @@ export class Match {
   private deliberateOut = false
   /** A lifted ball in the air: who played it, from where, and whether it was a shot at goal. */
   private highBall: { team: TeamId; by: number; x: number; z: number; atGoal: boolean } | null = null
+  /**
+   * A shot on goal from the circle is on its way: the shooter's team-mates let it through rather
+   * than brush it with the stick (an unseen touch would make them the scorer). Ends when anyone
+   * plays the ball, at a restart, or once the ball has slowed down (a rebound is anyone's ball).
+   */
+  private shotOnGoal: TeamId | null = null
   /** A penalty stroke being taken: until when, and which goal. */
   private strokeLive: { team: TeamId; goalPositive: boolean; until: number } | null = null
   private eligiblePos = false
@@ -368,7 +422,11 @@ export class Match {
     return this.receivedStats ?? this.stats.summary(this.score)
   }
 
-  startMatch(): void {
+  /** `intro`: the teams walk out and line up first (see INTRO). */
+  startMatch(intro = false): void {
+    this.intro = false
+    this.introClock = 0
+    this.scorerIndex = -1
     this.syncShape()
     this.stats.reset()
     this.receivedStats = null
@@ -388,6 +446,101 @@ export class Match {
     this.resetSquad()
     this.teleportFormation()
     this.applyRestart(centerRestart(0))
+    if (intro) this.beginIntro()
+  }
+
+  /** Seconds into the walk-out, or -1 when there is none. */
+  get introAt(): number {
+    return this.intro ? this.introClock : -1
+  }
+
+  /** The goal celebration is on (after it, everyone walks back for the centre pass). */
+  get celebrating(): boolean {
+    return this.phase === 'goal' && this.phaseTime > GOAL_WALK
+  }
+
+  /** Seconds since the last goal while its celebration is on. */
+  get celebrationTime(): number {
+    return CELEBRATE_SECONDS + GOAL_WALK - this.phaseTime
+  }
+
+  /** How the last scorer celebrates: changes from goal to goal (the same on every screen online). */
+  get celebrationStyle(): CelebrationStyle {
+    const i = this.scorerIndex < 0 ? 0 : this.scorerIndex * 5 + this.score[0] + this.score[1]
+    return CELEBRATION_STYLES[i % CELEBRATION_STYLES.length]
+  }
+
+  /**
+   * Walk-out: the teams stand in a line on the stand's side, just off the pitch, each on one side
+   * of the middle (keeper first, then by shirt number), facing the pitch. Gantoise on the +x side:
+   * on the left as the camera sees the line-up from the stand, as on the line-up card.
+   */
+  private beginIntro(): void {
+    this.intro = true
+    this.introClock = 0
+    this.introSpots.clear()
+    const { startZ, lineZ } = introLine()
+    for (const team of [0, 1] as TeamId[]) {
+      const own = team === 0 ? 1 : -1
+      const line = this.players
+        .filter((p) => p.team === team && !this.parked.has(p.index))
+        .sort((a, b) => (a.role === 'GK' ? -1 : b.role === 'GK' ? 1 : a.number - b.number))
+      line.forEach((p, k) => {
+        const x = own * (1.4 + k * INTRO_GAP)
+        this.introSpots.set(p.index, { x, z: lineZ })
+        p.x = x
+        p.z = startZ
+        p.vx = 0
+        p.vz = 0
+        p.facing = Math.PI / 2
+      })
+    }
+  }
+
+  /** One step of the walk-out. Any human's press skips the rest of it. */
+  private introStep(dt: number, actions: InputActions, remote: readonly (RemoteInput | null)[]): void {
+    this.introClock += dt
+    const t = this.introClock
+    const press = (a: InputActions) => a.pass || a.shoot || a.tackle
+    const skip = t > 0.3 && ((!this.spectate && press(actions)) || remote.some((r) => r !== null && press(r.actions)))
+    if (skip || t >= INTRO.total) {
+      this.intro = false
+      this.applyRestart(centerRestart(0))
+      return
+    }
+    for (const p of this.players) {
+      if (this.parked.has(p.index)) continue
+      const spot = this.introSpots.get(p.index)
+      if (!spot) continue
+      if (t < INTRO.lineTo) {
+        // Walk on side by side (not before the start), then stand and face the stand.
+        const dx = spot.x - p.x
+        const dz = spot.z - p.z
+        const d = hypot(dx, dz)
+        if (t < INTRO.walkFrom || d < 0.05) {
+          accelerate(p, 0, 0, dt)
+          if (t >= INTRO.walkTo) turnToward(p, -Math.PI / 2, dt * 0.35)
+          continue
+        }
+        const speed = Math.min(INTRO_WALK, d * 3)
+        accelerate(p, (dx / d) * speed, (dz / d) * speed, dt)
+        turnToward(p, Math.atan2(dz, dx), dt)
+      } else {
+        // Break up and jog to the places for the centre pass.
+        const to = this.kickoffSpot(p)
+        const dx = to.x - p.x
+        const dz = to.z - p.z
+        const d = hypot(dx, dz)
+        if (d < 0.3) {
+          accelerate(p, 0, 0, dt)
+          turnToward(p, attacksPositive(p.team, this.team0AttacksPositive) ? 0 : Math.PI, dt)
+          continue
+        }
+        const speed = Math.min(SPRINT, Math.max(JOG * 0.6, d / Math.max(0.4, INTRO.total - t - 0.2)))
+        accelerate(p, (dx / d) * speed, (dz / d) * speed, dt)
+        turnToward(p, Math.atan2(dz, dx), dt)
+      }
+    }
   }
 
   /** Open play with the current player and ball positions. Used by rule tests. */
@@ -424,7 +577,8 @@ export class Match {
   banner(): string {
     if (this.session?.result) return this.session.result.title
     if (this.stopTime > 0) return this.stopTitle
-    if (this.phase === 'goal') return `Goal  ·  ${this.teamName(this.goalTeam)}`
+    // The banner opens the celebration, then makes way for it.
+    if (this.phase === 'goal') return this.celebrationTime < 1.8 ? `Goal  ·  ${this.teamName(this.goalTeam)}` : ''
     if (this.phase === 'full') return 'Einde wedstrijd'
     if (this.phase === 'break') return this.message
     return ''
@@ -455,6 +609,11 @@ export class Match {
     }
     this.whistleCool = Math.max(0, this.whistleCool - dt)
 
+    if (this.intro) {
+      this.introStep(dt, actions, remote)
+      return
+    }
+
     // Whistle: everything stands still while the decision is shown, then the restart follows.
     if (this.stopTime > 0) {
       this.stopTime -= dt
@@ -470,8 +629,12 @@ export class Match {
     }
 
     if (this.phase === 'goal') {
+      // Alone, a press cuts the celebration short (online everyone sees it whole).
+      const skip = !this.spectate && !this.others.length && (actions.pass || actions.shoot || actions.tackle)
+      if (this.celebrating && skip && this.celebrationTime > CELEBRATE_SKIP_AFTER) this.phaseTime = GOAL_WALK
       this.phaseTime -= dt
-      this.walkToKickoff(dt, otherTeam(this.goalTeam))
+      if (this.celebrating) this.celebrate(dt)
+      else this.walkToKickoff(dt, otherTeam(this.goalTeam))
       if (this.phaseTime <= 0) {
         if (this.endAfterGoal) this.endQuarter()
         else this.applyRestart(centerRestart(otherTeam(this.goalTeam)))
@@ -1069,12 +1232,19 @@ export class Match {
   private scoreGoal(team: TeamId): void {
     const by = this.lastTouchBy[team]
     this.scorer = by >= 0 ? this.players[by].name : ''
+    this.scorerIndex = by >= 0 && !this.parked.has(by) ? by : -1
     this.stats.onGoal(team, by >= 0 ? this.players[by] : null, this.time)
     this.score[team] += 1
     this.goalTeam = team
     this.emit({ kind: 'whistle', player: -1, power: 1, signal: 'goal', team, x: 0, z: 0 })
     this.phase = 'goal'
-    this.phaseTime = 2.15
+    this.phaseTime = CELEBRATE_SECONDS + GOAL_WALK
+    if (by >= 0) {
+      // The scorer runs off towards the main stand (z < 0), staying on this end of the pitch.
+      const s = this.players[by]
+      const reach = PITCH.halfL - (MODE.indoor ? 3 : 6)
+      this.celebrateSpot = { x: clamp(s.x * 0.85, -reach, reach), z: -(PITCH.halfW - (MODE.indoor ? 1.8 : 3)) }
+    }
     this.endAfterGoal = this.clock <= 0.02
     this.ball.vx = 0
     this.ball.vy = 0
@@ -1633,6 +1803,7 @@ export class Match {
     let bestD = Infinity
     for (const p of this.players) {
       if (p.retrap > 0) continue
+      if (p.team === this.shotOnGoal) continue
       if (this.session?.mayTrap && !this.session.mayTrap(this, p)) continue
       const stick = stickPoint(p)
       const d = hypot(this.ball.x - stick.x, this.ball.z - stick.z)
@@ -1642,8 +1813,9 @@ export class Match {
         bestD = d
       }
     }
-    if (!best) return
     const speed = hypot(this.ball.vx, this.ball.vz)
+    if (this.shotOnGoal !== null && speed < SHOT_LET_THROUGH_BELOW) this.shotOnGoal = null
+    if (!best) return
     // On easier levels opponents often fail to stop a fast ball going past them.
     const level = this.isHuman(best.index) ? FULL_STRENGTH : levelOf(best, this.difficulty)
     const stopChance = best.role === 'GK' ? level.keeperSaveChance : level.interceptChance
@@ -1887,6 +2059,13 @@ export class Match {
     for (const q of this.players) if (q !== p && Math.random() < Match.UNAWARE_CHANCE) this.unaware.add(q.index)
     p.hasBall = false
     this.onPlay(p, shot)
+    if (shot && inCircle(p.x, p.z, attacksPos)) {
+      // Heading between the posts (with a little margin)? Then it's a shot on goal.
+      const goalX = attacksPos ? PITCH.halfL : -PITCH.halfL
+      const ahead = (goalX - this.ball.x) / (dx || 1e-6)
+      const zAtLine = this.ball.z + dz * ahead
+      if (ahead > 0 && Math.abs(zAtLine) < PITCH.post + 1) this.shotOnGoal = p.team
+    }
     // Hit towards their own back-line by a defender in their own half: over it is "on purpose".
     const ownLine = attacksPos ? -1 : 1
     this.deliberateOut = p.role !== 'GK' && dx * ownLine > 0.6 && !inAttackingHalf(p.x, attacksPos)
@@ -1897,6 +2076,7 @@ export class Match {
   }
 
   private onPlay(p: Player, hit: boolean): void {
+    this.shotOnGoal = null
     this.lastTouch = p.team
     this.lastTouchBy[p.team] = p.index
     void hit
@@ -1927,6 +2107,7 @@ export class Match {
     if (this.sinceSub >= SUB_INTERVAL && this.bench.length && restart.kind !== 'corner' && restart.kind !== 'stroke') this.makeSubs()
     this.strokeLive = null
     this.highBall = null
+    this.shotOnGoal = null
     this.deliberateOut = false
     // Centre pass: everyone in their own half.
     if (restart.kind === 'center') this.teleportFormation()
@@ -2297,6 +2478,92 @@ export class Match {
     return { x: -PITCH.halfL + 2 + p.index * 1.5, z: PITCH.halfW + 40 }
   }
 
+  /**
+   * Goal celebration. The scorer runs off towards the stand: straight there with a fist in the
+   * air ('fist'), into a knee slide ('slide'), or in a wide curve with the arms spread ('plane').
+   * The team-mates chase the scorer and gather round; the keeper stays back. The other team walks
+   * back to its places, slowly. (The arms, the jumps and the slide itself are drawn by the renderer.)
+   */
+  private celebrate(dt: number): void {
+    const t = this.celebrationTime
+    const scorer = this.scorerIndex >= 0 ? this.players[this.scorerIndex] : null
+    const style = this.celebrationStyle
+    const mates = scorer ? this.players.filter((p) => p.team === scorer.team && p !== scorer && p.role !== 'GK' && !this.parked.has(p.index)) : []
+    for (const p of this.players) {
+      if (this.parked.has(p.index)) continue
+      if (!scorer || p.team !== this.goalTeam) {
+        // Heads down, a slow walk back.
+        const spot = this.kickoffSpot(p)
+        const dx = spot.x - p.x
+        const dz = spot.z - p.z
+        const d = hypot(dx, dz)
+        if (d < 0.3) accelerate(p, 0, 0, dt)
+        else {
+          const speed = Math.min(1.4, d)
+          accelerate(p, (dx / d) * speed, (dz / d) * speed, dt)
+          turnToward(p, Math.atan2(dz, dx), dt * 0.5)
+        }
+        continue
+      }
+      if (p === scorer) {
+        this.runScorer(p, style, t, dt)
+        continue
+      }
+      if (p.role === 'GK') {
+        // The keeper celebrates from the goal.
+        accelerate(p, 0, 0, dt)
+        turnToward(p, Math.atan2(scorer.z - p.z, scorer.x - p.x), dt)
+        continue
+      }
+      // Team-mates: after a moment's surprise, sprint to a place round the scorer.
+      const k = mates.indexOf(p)
+      const a = scorer.facing + Math.PI + ((k + 0.5) / Math.max(1, mates.length) - 0.5) * Math.PI * 1.6
+      const ring = 1.25 + (k % 2) * 0.55
+      const tx = scorer.x + Math.cos(a) * ring
+      const tz = scorer.z + Math.sin(a) * ring
+      const dx = tx - p.x
+      const dz = tz - p.z
+      const d = hypot(dx, dz)
+      if (t < 0.35 || d < 0.25) accelerate(p, scorer.vx * 0.9, scorer.vz * 0.9, dt)
+      else {
+        const speed = Math.min(SPRINT, d * 2.2 + hypot(scorer.vx, scorer.vz) * 0.8)
+        accelerate(p, (dx / d) * speed, (dz / d) * speed, dt)
+      }
+      const toScorer = Math.atan2(scorer.z - p.z, scorer.x - p.x)
+      turnToward(p, hypot(scorer.x - p.x, scorer.z - p.z) < 4 ? toScorer : Math.atan2(p.vz, p.vx), dt)
+      clampOutfield(p)
+    }
+  }
+
+  /** The scorer's own run (see `celebrate`). */
+  private runScorer(p: Player, style: CelebrationStyle, t: number, dt: number): void {
+    const dx = this.celebrateSpot.x - p.x
+    const dz = this.celebrateSpot.z - p.z
+    const d = hypot(dx, dz)
+    if (style === 'slide' && t > 1.25) {
+      // Down on the knees: glide on, slowing down.
+      const f = Math.exp(-1.7 * dt)
+      p.vx *= f
+      p.vz *= f
+      p.x += p.vx * dt
+      p.z += p.vz * dt
+    } else if (style === 'plane' && t > 0.5 && t < 3) {
+      // Arms spread, banking round in a wide curve.
+      const heading = Math.atan2(p.vz, p.vx) + (p.x > 0 ? 1 : -1) * 1.15 * dt
+      accelerate(p, Math.cos(heading) * 6.2, Math.sin(heading) * 6.2, dt)
+      turnToward(p, heading, dt)
+    } else if (d < 0.6 || t > 2.6) {
+      // Arrived: stand and celebrate facing the stand and the camera.
+      accelerate(p, 0, 0, dt)
+      turnToward(p, Math.atan2(-1, 0) + (p.x > 0 ? 0.6 : -0.6), dt * 0.5)
+    } else {
+      const speed = Math.min(style === 'slide' ? SPRINT : SPRINT * 0.85, d * 2)
+      accelerate(p, (dx / d) * speed, (dz / d) * speed, dt)
+      turnToward(p, Math.atan2(dz, dx), dt)
+    }
+    clampOutfield(p)
+  }
+
   /** After a goal: everyone jogs back to their own half for the centre pass. */
   private walkToKickoff(dt: number, kicker: TeamId): void {
     void kicker
@@ -2466,7 +2733,7 @@ export class Match {
       leaving.exhausted = 0
       this.stint.set(key(coming.name), 0)
       swaps.push(`${coming.name} ⇄ ${left.name}`)
-      this.emit({ kind: 'sub', player: leaving.index, power: 0 })
+      this.emit({ kind: 'sub', player: leaving.index, power: 0, team, name: left.name })
     }
     return swaps
   }
@@ -2563,6 +2830,8 @@ export class Match {
       mk: [...this.masked],
       w: [...this.windups].flatMap(([i, w]) => [i, r(1 - w.left / w.total)]),
       ...(this.phase === 'full' ? { sx: this.stats.summary(this.score) } : {}),
+      ...(this.scorerIndex >= 0 ? { gs: this.scorerIndex } : {}),
+      ...(this.intro ? { in: r(this.introClock) } : {}),
     }
   }
 
@@ -2630,6 +2899,9 @@ export class Match {
     })
     this.goalTeam = s.gt
     this.scorer = s.sc
+    this.scorerIndex = s.gs ?? -1
+    this.intro = s.in !== undefined
+    this.introClock = s.in ?? 0
     this.team0AttacksPositive = s.t0
     this.restart = s.mark ? { team: 0, kind: 'free', x: s.mark[0], z: s.mark[1], restrictCircle: false } : null
     this.bench = s.bench

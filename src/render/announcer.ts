@@ -1,0 +1,273 @@
+import { type Match, type SimEvent } from '../sim/match'
+import { MODE } from '../sim/pitch'
+
+/**
+ * The stadium announcer, spoken by the browser's own voice
+ * (Web Speech API: no sound files). Only with a Dutch voice: preferably Flemish (nl-BE), else one
+ * from the Netherlands. Without a Dutch voice the game stays silent rather than read Dutch
+ * with an English accent.
+ *
+ * The announcer: the welcome at the walk-out (not the line-up: reading all the names takes
+ * longer than the walk-out, the card shows them), goals (scorer, number and
+ * score), substitutions, penalty corners and strokes, half-time and full time: only when play
+ * has stopped, never during play. A parent shouts "Jaaa!" for a Gantoise goal, just before the
+ * announcer.
+ *
+ * The lines wait in our own queue and go to the browser one at a time, because of two quirks of
+ * Chrome and Edge: a line spoken right after `cancel()` is often dropped without a word (so after
+ * an interruption, such as a goal, the next line waits a moment), and now and then an utterance
+ * never reports its end (so one that takes far too long is let go). A voice that
+ * fails (an online voice without internet) is swapped for the next best one; F shows the voice
+ * and the last problem.
+ */
+
+interface Line {
+  text: string
+  /** Shouts from the side-line: higher and quicker, a little softer. */
+  shout?: boolean
+}
+
+const SHOUTS_GOAL = ['Jaaaa!', 'Goal!', 'Ja! Ja! Ja!']
+
+const pick = <T>(list: readonly T[]): T => list[Math.floor(Math.random() * list.length)]
+
+/** Spoken score, e.g. "Gantoise 2, Rode Leeuwen 1." */
+function scoreLine(match: Match): string {
+  return `${match.teamName(0)} ${match.score[0]}, ${match.teamName(1)} ${match.score[1]}.`
+}
+
+export class Announcer {
+  private voice: SpeechSynthesisVoice | null = null
+  /** Other Dutch voices for the parents (the announcer's own when there is only one). */
+  private parents: SpeechSynthesisVoice[] = []
+  private readonly synth: SpeechSynthesis | null = typeof speechSynthesis !== 'undefined' ? speechSynthesis : null
+  /** The walk-out's welcome has been spoken. */
+  private welcomed = false
+  private wasIntro = false
+  private hadSession = false
+  /** Lines waiting their turn (see `pump`). */
+  private queue: Line[] = []
+  /** The line being spoken (kept referenced, or Chrome may drop its events), and since when (ms). */
+  private current: SpeechSynthesisUtterance | null = null
+  private currentSince = 0
+  /** No new line before this time (ms): right after cancel() the next line is often dropped. */
+  private holdUntil = 0
+  /** Voices that failed this visit, and the last problem (for the F overlay). */
+  private readonly failed = new Set<string>()
+  /** Called when the announcer (not a shout) starts a line: the crowd quietens down for him. */
+  onSpeak: (() => void) | null = null
+  private lastProblem = ''
+
+  constructor() {
+    if (!this.synth) return
+    this.choose()
+    // Chrome and Edge load their voices a moment later.
+    this.synth.addEventListener?.('voiceschanged', () => this.choose())
+  }
+
+  /** Pick the voices, leaving out the ones that failed. */
+  private choose(): void {
+    const voices = (this.synth?.getVoices() ?? []).filter((v) => !this.failed.has(v.name))
+    this.voice = pickVoice(voices)
+    this.parents = voices.filter((v) => v.lang.toLowerCase().startsWith('nl') && v !== this.voice)
+  }
+
+  /** For the F overlay: which voice speaks, and the last problem. */
+  statusLine(): string {
+    const v = this.voice
+    const voice = v ? `${v.name} (${v.lang}${v.localService ? '' : ', online'})` : 'geen Nederlandse stem in deze browser'
+    return `\nomroeper: ${voice}${this.lastProblem ? ` · laatste fout: ${this.lastProblem}` : ''}`
+  }
+
+  /** Is there a Dutch voice to speak with? */
+  get available(): boolean {
+    return this.voice !== null
+  }
+
+  /** Stop talking (menu opened, match left, sound off). */
+  stop(): void {
+    if (!this.synth) return
+    if (this.current || this.queue.length || this.synth.speaking || this.synth.pending) {
+      this.synth.cancel()
+      this.holdUntil = performance.now() + 250
+    }
+    this.queue = []
+    this.current = null
+  }
+
+  /** Stop what is being said and say these lines instead (after the pause cancel() needs). */
+  private interrupt(lines: Line[]): void {
+    this.stop()
+    this.holdUntil = performance.now() + 250
+    this.queue.push(...lines)
+  }
+
+  /** Hand the next waiting line to the browser when it is free. Called every frame. */
+  private pump(): void {
+    const synth = this.synth
+    if (!synth || !this.voice) return
+    const now = performance.now()
+    if (this.current) {
+      // Stuck (the browser never said it finished): let it go.
+      if (now - this.currentSince < 15000) return
+      synth.cancel()
+      this.current = null
+      this.holdUntil = now + 250
+      return
+    }
+    if (now < this.holdUntil || !this.queue.length) return
+    if (synth.paused) synth.resume()
+    const line = this.queue.shift() as Line
+    const voice = line.shout && this.parents.length ? pick(this.parents) : this.voice
+    const u = new SpeechSynthesisUtterance(line.text)
+    u.voice = voice
+    u.lang = voice.lang
+    if (line.shout) {
+      // A different parent each time: another pitch.
+      u.pitch = 1.15 + Math.random() * 0.5
+      u.rate = 1.15
+      u.volume = 0.75
+    } else {
+      u.pitch = 0.95
+      u.rate = 1.02
+      u.volume = 1
+    }
+    if (!line.shout) u.onstart = () => this.onSpeak?.()
+    u.onend = () => {
+      if (this.current === u) this.current = null
+    }
+    u.onerror = (e) => {
+      if (this.current === u) this.current = null
+      if (e.error === 'interrupted' || e.error === 'canceled') return
+      // This voice doesn't work here (e.g. an online voice without internet): use another one.
+      this.lastProblem = `${voice.name}: ${e.error}`
+      console.warn('Announcer voice failed', voice.name, e.error)
+      this.failed.add(voice.name)
+      this.choose()
+    }
+    this.current = u
+    this.currentSince = now
+    synth.speak(u)
+  }
+
+  /**
+   * Every frame of a hockey match: what happened (`events`, as drained this frame) and the
+   * state, for the walk-out. `quiet`: sound off, a menu open or a replay showing.
+   */
+  watch(match: Match, events: readonly SimEvent[], quiet: boolean): void {
+    if (!this.synth || !this.voice) return
+    if (quiet) {
+      this.stop()
+      this.wasIntro = match.introAt >= 0
+      return
+    }
+    // Trainings and the shoot-out have their own rhythm: no announcer (but the whistle that ends
+    // a drawn match and starts the shoot-out is still announced).
+    const session = match.session !== null
+    const started = session && !this.hadSession
+    this.hadSession = session
+    if (match.training || (session && !started)) return
+    this.walkOut(match)
+    for (const e of events) this.onEvent(match, e, events)
+    this.pump()
+  }
+
+  private walkOut(match: Match): void {
+    const t = match.introAt
+    if (t >= 0 && !this.wasIntro) {
+      this.welcomed = false
+      this.stop()
+    }
+    // Skipped: stop the welcome halfway.
+    if (t < 0 && this.wasIntro) this.stop()
+    this.wasIntro = t >= 0
+    if (t < 0) return
+    if (!this.welcomed && t > 0.6) {
+      this.welcomed = true
+      const place = MODE.indoor ? 'in de sporthal van Gantoise' : 'in het Gantoise-stadion'
+      this.say({ text: `Goedemiddag, en welkom ${place}! Vandaag: ${match.teamName(0)} tegen ${match.teamName(1)}.` })
+    }
+  }
+
+  private onEvent(match: Match, e: SimEvent, all: readonly SimEvent[]): void {
+    if (e.kind === 'whistle') {
+      switch (e.signal) {
+        case 'goal': {
+          // The most important line: whatever was being said makes way.
+          const p = match.scorerIndex >= 0 ? match.players[match.scorerIndex] : null
+          const who = p && p.team === e.team ? ` Nummer ${p.number}… ${p.name}!` : ''
+          this.interrupt([
+            ...(e.team === 0 ? [{ text: pick(SHOUTS_GOAL), shout: true }] : []),
+            { text: `Doelpunt voor ${match.teamName(e.team ?? 0)}!${who}` },
+            { text: scoreLine(match) },
+          ])
+          break
+        }
+        case 'corner':
+          this.say({ text: `Strafcorner voor ${match.teamName(e.team ?? 0)}.` })
+          break
+        case 'stroke':
+          this.say({ text: `Strafbal voor ${match.teamName(e.team ?? 0)}!` })
+          break
+        case 'end':
+          this.say({ text: this.endLine(match) })
+          break
+        default:
+          break
+      }
+      return
+    }
+    if (e.kind === 'sub') {
+      // One sentence for all of a team's changes at this stop (said with the first of them).
+      const subs = all.filter((x) => x.kind === 'sub' && x.team === e.team && x.name)
+      if (subs[0] !== e || e.team === undefined) return
+      const parts = subs.map((x) => `${match.players[x.player]?.name ?? ''} voor ${x.name}`)
+      const list = parts.length > 1 ? `${parts.slice(0, -1).join(', ')} en ${parts[parts.length - 1]}` : parts[0]
+      this.say({ text: `Wissel bij ${match.teamName(e.team)}: ${list}.` })
+    }
+  }
+
+  /** The whistle at the end of a period: half-time, a quarter, or the end of the match. */
+  private endLine(match: Match): string {
+    if (match.session) return `Gelijkspel. ${scoreLine(match)} Er volgt een shoot-out!`
+    if (match.phase === 'full') {
+      const [a, b] = match.score
+      if (a === b) return `Einde van de wedstrijd. Gelijkspel, ${a} tegen ${b}.`
+      const winner = a > b ? 0 : 1
+      return `Einde van de wedstrijd! ${match.teamName(winner)} wint met ${Math.max(a, b)} tegen ${Math.min(a, b)}.`
+    }
+    if (match.message === 'Rust') return `Rust. ${scoreLine(match)}`
+    const n = ['eerste', 'tweede', 'derde', 'vierde'][match.quarter - 1] ?? ''
+    return `Einde van het ${n} kwart. ${scoreLine(match)}`
+  }
+
+  /** Put a line in the queue (spoken in turn, see `pump`). */
+  private say(line: Line): void {
+    if (this.synth && this.voice) this.queue.push(line)
+  }
+}
+
+/**
+ * The best Dutch voice: Flemish before Dutch from the Netherlands, and the natural-sounding
+ * ones (Edge's "Online (Natural)" voices, Google's) before the older robotic ones.
+ */
+export function pickVoice(voices: readonly SpeechSynthesisVoice[]): SpeechSynthesisVoice | null {
+  const score = (v: SpeechSynthesisVoice): number => {
+    const lang = v.lang.toLowerCase().replace('_', '-')
+    if (!lang.startsWith('nl')) return -1
+    let s = lang === 'nl-be' ? 10 : lang === 'nl-nl' ? 6 : 4
+    if (/natural|online|neural/i.test(v.name)) s += 3
+    else if (/google/i.test(v.name)) s += 2
+    return s
+  }
+  let best: SpeechSynthesisVoice | null = null
+  let bestScore = -1
+  for (const v of voices) {
+    const s = score(v)
+    if (s > bestScore) {
+      bestScore = s
+      best = v
+    }
+  }
+  return bestScore >= 0 ? best : null
+}
