@@ -211,7 +211,8 @@ def classify_agent(agent: str) -> dict[str, str]:
 class Stats(SavesSoon):
     """Counters kept in data/stats.json, written a few seconds after a change."""
 
-    KEYS = ("mode", "category", "difficulty", "opponent", "multiplayer")
+    KEYS = ("mode", "category", "difficulty", "opponent", "multiplayer", "drill")
+    STARTS = ("match_start", "training_start", "mp_start", "tennis_start", "padel_start")
     ALLOWED = {
         "type": {"match_start", "training_start", "mp_start", "match_end", "goal", "tennis_start", "padel_start"},
         "mode": {"outdoor", "indoor"},
@@ -219,6 +220,7 @@ class Stats(SavesSoon):
         "difficulty": {"easy", "normal", "hard"},
         "opponent": {"leeuwen", "draken", "panters", "zeemeeuwen"},
         "multiplayer": {"versus", "coop", "duo"},
+        "drill": {"gates", "corner", "passing", "keeper", "shootout"},
     }
 
     def __init__(self, path: Path):
@@ -226,7 +228,7 @@ class Stats(SavesSoon):
         self.path = path
         self.salt = secrets.token_hex(16)
         self.seen: dict[str, set[str]] = {}
-        self.data = {"visits": {}, "visitors": {}, "bots": {}, "agents": {}, "events": {}, "mode": {}, "category": {}, "difficulty": {}, "opponent": {}, "multiplayer": {}, "since": date.today().isoformat()}
+        self.data = {"visits": {}, "visitors": {}, "bots": {}, "agents": {}, "events": {}, "mode": {}, "category": {}, "difficulty": {}, "opponent": {}, "multiplayer": {}, "drill": {}, "daily": {}, "since": date.today().isoformat()}
         loaded = load_json(path, "stats")
         if loaded is not None:
             self.data.update(loaded)
@@ -254,6 +256,11 @@ class Stats(SavesSoon):
                 for group, value in kind.items():
                     bucket = day.setdefault(group, {})
                     bucket[value] = int(bucket.get(value, 0)) + 1
+                if kind["device"] != "bot":
+                    # The hour on the Pi's clock, for "when do they play".
+                    hours = day.setdefault("hour", {})
+                    hour = f"{time.localtime().tm_hour:02d}"
+                    hours[hour] = int(hours.get(hour, 0)) + 1
                 cutoff = (date.today() - timedelta(days=AGENT_DAYS)).isoformat()
                 for old in [d for d in agents if d < cutoff]:
                     del agents[old]
@@ -266,13 +273,28 @@ class Stats(SavesSoon):
         kind = payload.get("type")
         if kind not in self.ALLOWED["type"]:
             return
+        today = date.today().isoformat()
         with self.lock:
             self._bump("events", kind)
-            if kind in ("match_start", "mp_start", "training_start", "tennis_start", "padel_start"):
+            # The same counts per day as well ("goal", "mode.indoor", ...), for the last AGENT_DAYS days.
+            daily = self.data.setdefault("daily", {})
+            if today not in daily:
+                cutoff = (date.today() - timedelta(days=AGENT_DAYS)).isoformat()
+                for old in [d for d in daily if d < cutoff]:
+                    del daily[old]
+            day = daily.setdefault(today, {})
+            day[kind] = int(day.get(kind, 0)) + 1
+            if kind in self.STARTS:
                 for key in self.KEYS:
                     value = payload.get(key)
                     if value in self.ALLOWED[key]:
                         self._bump(key, value)
+                        day[f"{key}.{value}"] = int(day.get(f"{key}.{value}", 0)) + 1
+            if kind == "mp_start":
+                # Online hockey says field or hall; online tennis and padel don't.
+                game = "hockey" if payload.get("mode") in self.ALLOWED["mode"] else "racket"
+                self._bump("mp_game", game)
+                day[f"mp_game.{game}"] = int(day.get(f"mp_game.{game}", 0)) + 1
         self._save_soon()
 
     def snapshot(self) -> dict:
@@ -336,6 +358,14 @@ class Scores(SavesSoon):
         lower = SCORE_DRILLS[board[0]][0]
         entries.sort(key=lambda e: (e["score"] if lower else -e["score"], e.get("at", 0)))
         return [{"name": e["name"], "score": e["score"]} for e in entries[:BOARD_SIZE]]
+
+    def summary(self) -> list[dict]:
+        """Every board with names on it, in the game's order: how many names, and the top three."""
+        with self.lock:
+            sizes = {k: len(v) for k, v in self.boards.items() if v}
+        order = {d: i for i, d in enumerate(SCORE_DRILLS)}
+        keys = sorted(sizes, key=lambda k: (order[k.split(".")[0]], SCORE_MODES.index(k.split(".")[1]), CATEGORIES.index(k.split(".")[2])))
+        return [{"board": k, "names": sizes[k], "top": self.top(k)[:3]} for k in keys]
 
     def submit(self, key: object, name: object, score: object, who: str, now: float | None = None) -> bool:
         board = parse_board(key)
@@ -872,7 +902,11 @@ class Handler(SimpleHTTPRequestHandler):
             return self.reply(200, admin_html().encode(), "text/html; charset=utf-8")
         online, rooms = HUB.online()
         stats = STATS.snapshot() if STATS else {}
-        self.reply(200, stats_html(stats, online, rooms).encode(), "text/html; charset=utf-8")
+        boards = SCORES.summary() if SCORES else []
+        query = parse_qs(self.path.split("?", 1)[1] if "?" in self.path else "")
+        period = (query.get("periode") or ["30"])[0]
+        page = stats_html(stats, online, rooms, period, boards)
+        self.reply(200, page.encode(), "text/html; charset=utf-8", {"Cache-Control": "no-store"})
 
     # -- WebSocket (RFC 6455, text frames)
     def websocket(self) -> None:
@@ -959,53 +993,250 @@ class Handler(SimpleHTTPRequestHandler):
 
 # --------------------------------------------------------------------------- admin pages
 
+# Colours of the statistics page. The five series colours are checked for colour-blind readers
+# against the card colour (dataviz palette validator, dark mode, surface #13233f). A series keeps
+# its colour everywhere on the page: "Telefoon" is always orange, "Training" always orange too, but
+# never in the same chart.
+BLUE, ORANGE, AQUA, YELLOW, MAGENTA = "#338ced", "#e76624", "#00a888", "#d28e05", "#e24d8b"
+UNKNOWN = "#5d6f8f"
+
 STYLE = """
-body{font-family:Segoe UI,system-ui,sans-serif;background:#0b1a33;color:#e8eef7;margin:0;padding:24px}
-h1{margin:0 0 4px;font-size:26px} h2{font-size:16px;margin:22px 0 8px;color:#ffe08a;letter-spacing:.06em;text-transform:uppercase}
-.card{background:#13284d;border-radius:10px;padding:16px 18px;max-width:920px;margin:0 auto 14px}
-.kpis{display:flex;gap:12px;flex-wrap:wrap}.kpi{background:#0b1a33;border-radius:8px;padding:10px 14px;min-width:120px}
-.kpi b{display:block;font-size:24px}.kpi span{font-size:12px;opacity:.7}
-table{border-collapse:collapse;width:100%}td,th{padding:5px 8px;text-align:left;border-bottom:1px solid #22406f;font-size:14px}
-.bar{height:10px;background:#6cc0f0;border-radius:5px}
-input{font-size:16px;padding:8px 10px;border-radius:6px;border:none} button{font-size:16px;padding:8px 16px;border-radius:6px;border:none;background:#ffe08a;font-weight:700}
-.msg{color:#ff8a8a} .muted{opacity:.6;font-size:12px}
+:root{--page:#0b1629;--card:#13233f;--raise:#1b3054;--ink:#eef2f8;--ink2:#9fb0c8;--grid:#21375b;--base:#3a5580;--accent:#ffd45e;--good:#53c556;--bad:#ff8a80}
+*{box-sizing:border-box}
+body{font:14px/1.45 "Segoe UI",system-ui,-apple-system,sans-serif;background:var(--page);color:var(--ink);margin:0;padding:22px 16px 40px}
+.wrap{max-width:1100px;margin:0 auto}
+header{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:12px 20px;margin-bottom:16px}
+h1{font-size:22px;margin:0;font-weight:700;letter-spacing:-.01em} h1 b{color:var(--accent)}
+.sub{color:var(--ink2);font-size:12.5px;margin-top:2px}
+.tools{display:flex;flex-wrap:wrap;align-items:center;gap:10px}
+.live{display:inline-flex;align-items:center;gap:8px;background:var(--card);border-radius:999px;padding:7px 14px;font-size:13px;white-space:nowrap}
+.live i{width:8px;height:8px;border-radius:50%;background:var(--ink2)} .live.on i{background:var(--good);box-shadow:0 0 0 3px rgba(83,197,86,.18)}
+nav{display:flex;gap:2px;background:var(--card);border-radius:10px;padding:3px}
+nav a{color:var(--ink2);text-decoration:none;padding:6px 12px;border-radius:8px;font-size:13px;white-space:nowrap}
+nav a:hover{color:var(--ink);background:rgba(255,255,255,.04)} nav a.on{background:var(--raise);color:var(--ink);font-weight:600}
+.kpis{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:12px;margin-bottom:12px}
+.kpi{background:var(--card);border-radius:12px;padding:14px 16px}
+.kpi .k{color:var(--ink2);font-size:12.5px} .kpi .v{font-size:30px;font-weight:650;line-height:1.1;margin:6px 0 4px}
+.kpi .d{font-size:12px;color:var(--ink2)} .kpi .x{font-size:12px;color:var(--ink2);margin-top:2px}
+.up{color:var(--good)!important} .down{color:var(--bad)!important}
+.card{background:var(--card);border-radius:12px;padding:16px 18px 14px;margin-bottom:12px;min-width:0}
+.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,300px),1fr));gap:12px;margin-bottom:12px}
+.grid .card{margin:0}
+.grid.two{grid-template-columns:repeat(auto-fit,minmax(min(100%,420px),1fr))}
+h2{font-size:15px;margin:0;font-weight:650}
+h3{font-size:12px;margin:22px 0 8px;color:var(--ink2);text-transform:uppercase;letter-spacing:.08em;font-weight:600}
+.note{color:var(--ink2);font-size:12.5px;margin:2px 0 12px}
+.legend{display:flex;flex-wrap:wrap;gap:4px 14px;font-size:12.5px;color:var(--ink2);margin:-4px 0 12px}
+.legend span{display:inline-flex;align-items:center;gap:6px} .legend i{width:10px;height:10px;border-radius:2px}
+.empty{color:var(--ink2);font-size:13px;padding:26px 0;text-align:center}
+.cc{padding-left:34px}
+.plot{position:relative;height:var(--h,180px);border-bottom:1px solid var(--base)}
+.gl{position:absolute;left:0;right:0;border-top:1px solid var(--grid);height:0}
+.gl span{position:absolute;right:100%;margin-right:8px;transform:translateY(-50%);font-size:11px;color:var(--ink2);font-variant-numeric:tabular-nums}
+.cols{position:absolute;inset:0;display:flex;gap:2px}
+.col{flex:1;min-width:0;display:flex;flex-direction:column;justify-content:flex-end;border-radius:4px 4px 0 0;outline:none;cursor:default}
+.col:hover,.col:focus-visible{background:rgba(255,255,255,.06)}
+.col:hover .st,.col:focus-visible .st{filter:brightness(1.18)}
+.st{display:flex;flex-direction:column-reverse;width:100%;max-width:24px;margin:0 auto;border-radius:4px 4px 0 0;overflow:hidden}
+.st i{display:block;min-height:2px} .st i+i{border-bottom:2px solid var(--card);min-height:4px}
+.xax{position:relative;height:20px}
+.xax span{position:absolute;top:5px;font-size:11px;color:var(--ink2);transform:translateX(-50%);white-space:nowrap}
+.rank{display:grid;grid-template-columns:minmax(70px,auto) 1fr auto auto;gap:7px 10px;align-items:center;font-size:13px}
+.rank .l{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:150px}
+.rank .t{height:10px} .rank .t i{display:block;height:100%;border-radius:0 4px 4px 0;min-width:2px}
+.rank .n{text-align:right;font-variant-numeric:tabular-nums} .rank .p{text-align:right;color:var(--ink2);font-variant-numeric:tabular-nums;min-width:36px}
+table{border-collapse:collapse;width:100%;font-size:13px}
+th{color:var(--ink2);font-weight:600;font-size:12px;text-align:left}
+td,th{padding:6px 8px;border-bottom:1px solid var(--grid);white-space:nowrap}
+td.n,th.n{text-align:right;font-variant-numeric:tabular-nums}
+tr.we td:first-child{color:var(--accent)}
+.scroll{overflow-x:auto}
+details summary{cursor:pointer;font-weight:650;font-size:15px}
+details[open] summary{margin-bottom:12px}
+.split{border-top:1px solid var(--grid);margin:10px 0}
+.medal{display:inline-block;min-width:18px;color:var(--ink2);font-variant-numeric:tabular-nums}
+footer{color:var(--ink2);font-size:12px;margin-top:18px;line-height:1.6}
+#tip{position:fixed;z-index:9;pointer-events:none;background:#0a1426;border:1px solid rgba(255,255,255,.12);border-radius:8px;padding:8px 10px;font-size:12.5px;box-shadow:0 6px 20px rgba(0,0,0,.4);min-width:140px}
+#tip b{display:block;font-weight:600;color:var(--ink2);margin-bottom:4px}
+#tip .r{display:flex;align-items:center;gap:8px;line-height:1.6}
+#tip .r i{width:12px;height:2px;border-radius:1px;flex:none} #tip .r strong{min-width:22px;text-align:right;font-variant-numeric:tabular-nums}
+#tip .r span{color:var(--ink2)} #tip .f{border-top:1px solid var(--grid);margin-top:4px;padding-top:4px;color:var(--ink2)}
+.login{max-width:360px;margin:12vh auto 0}
+.login input{font:inherit;font-size:16px;padding:9px 12px;border-radius:8px;border:1px solid var(--base);background:var(--page);color:var(--ink);width:100%;margin:10px 0}
+.login button{font:inherit;font-size:15px;padding:9px 18px;border-radius:8px;border:none;background:var(--accent);color:#1b1400;font-weight:700;cursor:pointer}
+.msg{color:var(--bad)}
+.info{background:var(--card);border-left:3px solid var(--accent);border-radius:8px;padding:9px 14px;margin:0 0 12px;font-size:13px;color:var(--ink2)} .info a{color:var(--ink)}
+@media (max-width:560px){body{padding:14px 10px 30px} h1{font-size:19px} .kpis{grid-template-columns:1fr 1fr;gap:8px} .kpi{padding:12px} .kpi .v{font-size:24px}
+ .card{padding:14px 12px 12px} nav a{padding:6px 9px} .cc{padding-left:28px} .rank .l{max-width:110px}}
+"""
+
+# Shows the numbers of a column or row in a small box, on hover, tap and keyboard focus. Every value
+# is also in the table at the bottom of the page. Text goes in with textContent only.
+SCRIPT = """
+const tip=document.getElementById('tip');
+function show(el,x,y){
+  let d; try{d=JSON.parse(el.dataset.tip)}catch(e){return}
+  tip.replaceChildren();
+  const h=document.createElement('b'); h.textContent=d.t; tip.append(h);
+  for(const [label,value,color] of d.r){
+    const r=document.createElement('div'); r.className='r';
+    const k=document.createElement('i'); k.style.background=color||'transparent';
+    const v=document.createElement('strong'); v.textContent=value;
+    const l=document.createElement('span'); l.textContent=label;
+    r.append(k,v,l); tip.append(r);
+  }
+  if(d.f){const f=document.createElement('div'); f.className='f'; f.textContent=d.f; tip.append(f)}
+  tip.hidden=false;
+  const w=tip.offsetWidth, hh=tip.offsetHeight;
+  let left=x+14, top=y-hh-12;
+  if(left+w>innerWidth-8) left=x-w-14;
+  if(left<8) left=8;
+  if(top<8) top=y+16;
+  tip.style.left=left+'px'; tip.style.top=top+'px';
+}
+function hide(){tip.hidden=true}
+document.addEventListener('pointermove',e=>{const el=e.target.closest('[data-tip]'); el?show(el,e.clientX,e.clientY):hide()});
+document.addEventListener('pointerdown',e=>{const el=e.target.closest('[data-tip]'); el?show(el,e.clientX,e.clientY):hide()});
+document.addEventListener('focusin',e=>{const el=e.target.closest('[data-tip]'); if(!el) return hide(); const r=el.getBoundingClientRect(); show(el,r.left+r.width/2,r.top)});
+document.addEventListener('scroll',hide,{passive:true});
+// Fresh numbers every minute, unless the page is hidden or the reader is looking at something.
+setInterval(()=>{if(document.visibilityState==='visible'&&tip.hidden&&!document.querySelector('details[open]')) location.reload()},60000);
 """
 
 LABELS = {
-    "match_start": "Wedstrijden gestart", "training_start": "Trainingen gestart", "mp_start": "Multiplayer gestart",
-    "match_end": "Wedstrijden uitgespeeld", "goal": "Doelpunten",
-    "tennis_start": "Tennis gestart", "padel_start": "Padel gestart",
-    "outdoor": "Veldhockey", "indoor": "Zaalhockey", "easy": "Makkelijk", "normal": "Normaal", "hard": "Moeilijk",
+    "match_start": "Wedstrijd", "training_start": "Training", "mp_start": "Online", "tennis_start": "Tennis", "padel_start": "Padel",
+    "outdoor": "Veld", "indoor": "Zaal", "easy": "Makkelijk", "normal": "Normaal", "hard": "Moeilijk",
     "leeuwen": "Rode Leeuwen", "draken": "Groene Draken", "panters": "Zwarte Panters", "zeemeeuwen": "Oranje Zeemeeuwen",
-    "u10": "U10", "u12": "U12",
-    "versus": "Tegen elkaar", "coop": "Samen", "duo": "Ploegen",
-    "phone": "Telefoon", "tablet": "Tablet", "desktop": "Computer", "tv": "Tv", "bot": "Bots", "other": "Anders",
+    "u10": "U10", "u12": "U12", "senior": "Senioren",
+    "versus": "Tegen elkaar", "coop": "Samen tegen de computer", "duo": "Twee tegen twee",
+    "gates": "Poortjes", "corner": "Strafcorner", "passing": "Passen", "keeper": "Keeper", "shootout": "Shoot-out",
+    "phone": "Telefoon", "tablet": "Tablet", "desktop": "Computer", "tv": "Tv", "other": "Anders", "unknown": "Onbekend",
 }
+# A game's sort and its colour, in the same order in the chart, the legend and the lists.
+PLAYS = (("match_start", BLUE), ("training_start", ORANGE), ("mp_start", AQUA), ("tennis_start", YELLOW), ("padel_start", MAGENTA))
+DEVICES = (("desktop", BLUE), ("phone", ORANGE), ("tablet", AQUA), ("other", YELLOW), ("unknown", UNKNOWN))
+PERIODS = (("7", 7, "7 dagen"), ("30", 30, "30 dagen"), ("90", 90, "90 dagen"), ("alles", 0, "Alles"))
+WEEKDAYS = ("ma", "di", "wo", "do", "vr", "za", "zo")
+MONTHS = ("jan", "feb", "mrt", "apr", "mei", "jun", "jul", "aug", "sep", "okt", "nov", "dec")
+# How a training score reads on the leaderboard summary.
+SCORE_TEXT = {"gates": "{} s", "corner": "{}/10", "passing": "{} passes", "keeper": "{}/10 gered"}
 
 
 def admin_html(message: str = "", form: bool = True) -> str:
     msg = f'<p class="msg">{html.escape(message)}</p>' if message else ""
-    login = '<form method="post" action="/admin"><input type="password" name="password" placeholder="Wachtwoord" autofocus> <button>Inloggen</button></form>' if form else ""
+    login = '<form method="post" action="/admin"><input type="password" name="password" placeholder="Wachtwoord" autofocus><button>Inloggen</button></form>' if form else ""
     return f"""<!doctype html><html lang="nl"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Gantoise Hockey — admin</title><style>{STYLE}</style></head><body><div class="card" style="max-width:360px">
-<h1>Admin</h1><p class="muted">Statistieken van Gantoise Hockey</p>{msg}
+<title>Gantoise Hockey · admin</title><style>{STYLE}</style></head><body><div class="card login">
+<h1><b>Gantoise</b> Hockey</h1><p class="sub">Statistieken · alleen voor beheer</p>{msg}
 {login}
 </div></body></html>"""
 
 
-def table(title: str, counts: dict) -> str:
-    if not counts:
-        return f"<h2>{html.escape(title)}</h2><p class='muted'>Nog geen gegevens.</p>"
-    top = max(counts.values()) or 1
-    rows = "".join(
-        f"<tr><td>{html.escape(LABELS.get(k, k))}</td><td style='width:55%'><div class='bar' style='width:{100 * v / top:.0f}%'></div></td><td>{v}</td></tr>"
-        for k, v in sorted(counts.items(), key=lambda kv: -kv[1])
+def num(n: float, digits: int = 0) -> str:
+    """A number the Dutch way: 1.234 and 2,5."""
+    text = f"{n:,.{digits}f}"
+    return text.replace(",", " ").replace(".", ",").replace(" ", ".")
+
+
+def pct(part: float, whole: float) -> str:
+    return f"{round(100 * part / whole)}%" if whole else "—"
+
+
+def day_name(d: date, long: bool = False) -> str:
+    return f"{WEEKDAYS[d.weekday()]} {d.day} {MONTHS[d.month - 1]}{f' {d.year}' if long else ''}"
+
+
+def tip(title: str, rows: list, foot: str = "") -> str:
+    """The data-tip attribute: a title, rows of (label, value, colour) and a footer."""
+    data = {"t": title, "r": rows}
+    if foot:
+        data["f"] = foot
+    return html.escape(json.dumps(data, separators=(",", ":")), quote=True)
+
+
+def nice_top(value: float) -> tuple[float, float]:
+    """A round top for the y axis and its step: 0, 5, 10, 15 rather than 0, 4.3, 8.6, 12.9."""
+    if value <= 0:
+        return 1, 1
+    for step in (1, 2, 5, 10, 20, 25, 50, 100, 200, 250, 500, 1000, 2000, 2500, 5000, 10000, 20000, 50000):
+        if value / step <= 4:
+            return step * -(-value // step), step
+    step = 10 ** len(str(int(value / 4)))
+    return step * -(-value // step), step
+
+
+def column_chart(cols: list[dict], series: tuple, height: int = 180, every: int = 1) -> str:
+    """Stacked columns in plain HTML (so it scales to any width without stretching the text).
+
+    cols: [{"label": x-axis text or "", "tip": data-tip, "values": {series key: number}}]
+    series: ((key, colour), ...), bottom first.
+    """
+    if not any(sum(c["values"].values()) for c in cols):
+        return "<p class='empty'>Nog geen gegevens in deze periode.</p>"
+    top, step = nice_top(max(sum(c["values"].values()) for c in cols))
+    lines = "".join(
+        f"<div class='gl' style='bottom:{100 * v / top:.3f}%'><span>{num(v)}</span></div>"
+        for v in [step * i for i in range(int(top // step) + 1)]
     )
-    return f"<h2>{html.escape(title)}</h2><table>{rows}</table>"
+    bars = []
+    for c in cols:
+        total = sum(c["values"].values())
+        segs = "".join(
+            f"<i style='height:{100 * c['values'].get(key, 0) / total:.3f}%;background:{colour}'></i>"
+            for key, colour in series if c["values"].get(key, 0) > 0
+        ) if total else ""
+        bars.append(f"<div class='col' tabindex='0' data-tip=\"{c['tip']}\"><div class='st' style='height:{100 * total / top:.3f}%'>{segs}</div></div>")
+    n = len(cols)
+    labels = "".join(
+        f"<span style='left:{100 * (i + 0.5) / n:.3f}%'>{html.escape(c['label'])}</span>"
+        for i, c in enumerate(cols) if c["label"] and i % every == 0
+    )
+    return f"<div class='cc'><div class='plot' style='--h:{height}px'>{lines}<div class='cols'>{''.join(bars)}</div></div><div class='xax'>{labels}</div></div>"
+
+
+def legend(items: list[tuple[str, str]]) -> str:
+    return "<div class='legend'>" + "".join(f"<span><i style='background:{c}'></i>{html.escape(t)}</span>" for t, c in items) + "</div>"
+
+
+def ranked(counts: dict, colours: dict | None = None, order: tuple | None = None, keep: int = 6) -> str:
+    """A list of bars with count and share. Sorted by count, or in a fixed order (ages, levels)."""
+    counts = {k: int(v) for k, v in counts.items() if int(v) > 0}
+    if not counts:
+        return "<p class='empty'>Nog geen gegevens.</p>"
+    items = [(k, counts[k]) for k in order if k in counts] if order else sorted(counts.items(), key=lambda kv: -kv[1])
+    if not order and len(items) > keep:
+        rest = sum(v for _, v in items[keep - 1:])
+        items = items[:keep - 1] + [("other", rest)]
+    total = sum(counts.values())
+    most = max(v for _, v in items)
+    rows = []
+    for key, value in items:
+        colour = (colours or {}).get(key, BLUE)
+        label = LABELS.get(key, key)
+        rows.append(
+            f"<span class='l' title='{html.escape(label)}'>{html.escape(label)}</span>"
+            f"<span class='t'><i style='width:{100 * value / most:.1f}%;background:{colour}'></i></span>"
+            f"<span class='n'>{num(value)}</span><span class='p'>{pct(value, total)}</span>"
+        )
+    return "<div class='rank'>" + "".join(rows) + "</div>"
+
+
+def card(title: str, body: str, note: str = "") -> str:
+    note_html = f"<p class='note'>{note}</p>" if note else "<div style='height:12px'></div>"
+    return f"<div class='card'><h2>{html.escape(title)}</h2>{note_html}{body}</div>"
+
+
+def sum_days(source: dict, days: list[str]) -> dict:
+    out: dict[str, int] = {}
+    for d in days:
+        for k, v in source.get(d, {}).items():
+            if isinstance(v, (int, float)):
+                out[k] = out.get(k, 0) + int(v)
+    return out
 
 
 def agent_totals(agents: dict, days: list[str], group: str) -> dict:
-    """Sum one group (device, browser, os) over the given days, without bots."""
+    """Sum one group (device, browser, os, hour) over the given days, without bots."""
     out: dict[str, int] = {}
     for d in days:
         for k, v in agents.get(d, {}).get(group, {}).items():
@@ -1014,46 +1245,252 @@ def agent_totals(agents: dict, days: list[str], group: str) -> dict:
     return out
 
 
-def device_split(counts: dict) -> str:
-    parts = [f"{counts[k]} {LABELS[k].lower()}" for k in ("phone", "tablet", "desktop", "tv") if counts.get(k)]
-    return ", ".join(parts) or "—"
+def split(flat: dict, key: str) -> dict:
+    """{"mode.indoor": 3, "goal": 2} -> {"indoor": 3} for key "mode"."""
+    return {k.split(".", 1)[1]: v for k, v in flat.items() if k.startswith(key + ".")}
 
 
-def stats_html(s: dict, online: int, rooms: int) -> str:
+def played(events: dict) -> int:
+    return sum(int(events.get(k, 0)) for k, _ in PLAYS)
+
+
+def delta(now: int, before: int | None, words: str) -> str:
+    if before is None:
+        return "<div class='d'>&nbsp;</div>"
+    if before == 0:
+        return f"<div class='d'>{words}: 0</div>" if now == 0 else f"<div class='d'><span class='up'>▲ nieuw</span> · {words}: 0</div>"
+    change = round(100 * (now - before) / before)
+    if change == 0:
+        return f"<div class='d'>= gelijk aan {words}</div>"
+    arrow, cls = ("▲", "up") if change > 0 else ("▼", "down")
+    return f"<div class='d'><span class='{cls}'>{arrow} {abs(change)}%</span> t.o.v. {words}</div>"
+
+
+def stats_html(s: dict, online: int, rooms: int, period: str = "30", boards: list | None = None, today: date | None = None) -> str:
+    today = today or date.today()
     visits = s.get("visits", {})
     visitors = s.get("visitors", {})
     bots = s.get("bots", {})
     agents = s.get("agents", {})
-    today = date.today()
-    days = [(today - timedelta(days=i)).isoformat() for i in range(13, -1, -1)]
-    month = [(today - timedelta(days=i)).isoformat() for i in range(30)]
-    top = max([visits.get(d, 0) for d in days] + [1])
-    day_rows = "".join(
-        f"<tr><td>{d[8:]}/{d[5:7]}</td><td style='width:35%'><div class='bar' style='width:{100 * visits.get(d, 0) / top:.0f}%'></div></td>"
-        f"<td>{visits.get(d, 0)} bezoeken</td><td>{visitors.get(d, 0)} bezoekers</td>"
-        f"<td class='muted'>{html.escape(device_split(agents.get(d, {}).get('device', {})))}</td><td class='muted'>{bots.get(d, 0) or ''}{' bots' if bots.get(d) else ''}</td></tr>"
-        for d in days
-    )
-    ev = s.get("events", {})
-    kpis = [
-        ("Nu online", online), ("Open kamers", rooms),
-        ("Bezoeken totaal", sum(visits.values())), ("Bezoekers vandaag", visitors.get(today.isoformat(), 0)),
-        ("Wedstrijden", ev.get("match_start", 0)), ("Multiplayer", ev.get("mp_start", 0)),
-        ("Trainingen", ev.get("training_start", 0)), ("Doelpunten", ev.get("goal", 0)),
-        ("Tennis", ev.get("tennis_start", 0)), ("Padel", ev.get("padel_start", 0)),
+    daily = s.get("daily", {})
+    events_total = s.get("events", {})
+
+    # -- the days shown: the chosen period, but never before the first day with data
+    known = [d for d in visits if re.fullmatch(r"\d{4}-\d\d-\d\d", d)]
+    first = min([str(s.get("since") or today.isoformat())] + known)
+    try:
+        first_day = min(date.fromisoformat(first), today)
+    except ValueError:
+        first_day = today
+    if period not in {p for p, _, _ in PERIODS}:
+        period = "30"
+    length = dict((p, n) for p, n, _ in PERIODS)[period]
+    start = first_day if length == 0 else max(first_day, today - timedelta(days=length - 1))
+    span = (today - start).days + 1
+    days = [(start + timedelta(days=i)).isoformat() for i in range(span)]
+    # The period before, the same length, to compare with: only when there is data for all of it.
+    prev = [(start - timedelta(days=span - i)).isoformat() for i in range(span)] if length and (start - timedelta(days=span)) >= first_day else None
+    words = f"vorige {span} dagen" if prev else ""
+
+    # -- what was played: per day from the daily counts, or all time from the totals
+    daily_first = min(daily) if daily else None
+    if length == 0:
+        ev = dict(events_total)
+        choices = {k: dict(s.get(k, {})) for k in ("mode", "category", "difficulty", "opponent", "multiplayer", "drill", "mp_game")}
+        games_note = ""
+    else:
+        flat = sum_days(daily, days)
+        ev = {k: v for k, v in flat.items() if "." not in k}
+        choices = {k: split(flat, k) for k in ("mode", "category", "difficulty", "opponent", "multiplayer", "drill", "mp_game")}
+        games_note = "" if daily_first and daily_first <= days[0] else (
+            f"Spelgegevens worden per dag bijgehouden sinds {day_name(date.fromisoformat(daily_first))}. " if daily_first else
+            "Spelgegevens worden vanaf nu per dag bijgehouden. "
+        ) + "Kies <a href='?periode=alles'>Alles</a> voor de totalen sinds het begin."
+    prev_ev = None
+    if prev and daily_first and daily_first <= prev[0]:
+        prev_ev = {k: v for k, v in sum_days(daily, prev).items() if "." not in k}
+
+    # -- headline numbers
+    n_visitors = sum(int(visitors.get(d, 0)) for d in days)
+    n_visits = sum(int(visits.get(d, 0)) for d in days)
+    p_visitors = sum(int(visitors.get(d, 0)) for d in prev) if prev else None
+    p_visits = sum(int(visits.get(d, 0)) for d in prev) if prev else None
+    n_played = played(ev)
+    # Online hockey apart from online tennis and padel; older totals don't tell them apart.
+    hockey_online = int(choices["mp_game"].get("hockey", 0)) if choices["mp_game"] else int(ev.get("mp_start", 0))
+    n_matches = int(ev.get("match_start", 0)) + hockey_online
+    n_goals = int(ev.get("goal", 0))
+    n_online = int(ev.get("mp_start", 0))
+    p_matches = None
+    if prev_ev is not None:
+        p_flat = sum_days(daily, prev)
+        p_matches = int(prev_ev.get("match_start", 0)) + int(split(p_flat, "mp_game").get("hockey", 0))
+    today_iso, yesterday_iso = today.isoformat(), (today - timedelta(days=1)).isoformat()
+    tiles = [
+        ("Bezoekers", n_visitors, delta(n_visitors, p_visitors, words), f"vandaag {num(int(visitors.get(today_iso, 0)))} · gisteren {num(int(visitors.get(yesterday_iso, 0)))}"),
+        ("Bezoeken", n_visits, delta(n_visits, p_visits, words), f"{num(n_visits / n_visitors, 1)} per bezoeker" if n_visitors else ""),
+        ("Spellen gestart", n_played, delta(n_played, played(prev_ev) if prev_ev is not None else None, words), f"{num(n_played / n_visitors, 1)} per bezoeker" if n_visitors else ""),
+        ("Hockeywedstrijden", n_matches, delta(n_matches, p_matches, words), f"{pct(min(int(ev.get('match_end', 0)), n_matches), n_matches)} uitgespeeld" if n_matches else ""),
+        ("Doelpunten", n_goals, delta(n_goals, prev_ev.get("goal", 0) if prev_ev is not None else None, words), f"{num(n_goals / n_matches, 1)} per wedstrijd" if n_matches else ""),
+        ("Online gespeeld", n_online, delta(n_online, prev_ev.get("mp_start", 0) if prev_ev is not None else None, words), f"{pct(n_online, n_played)} van alle spellen" if n_played else ""),
     ]
-    kpi_html = "".join(f"<div class='kpi'><b>{v}</b><span>{html.escape(k)}</span></div>" for k, v in kpis)
+    kpi_html = "".join(f"<div class='kpi'><div class='k'>{k}</div><div class='v'>{num(v)}</div>{d}<div class='x'>{x or '&nbsp;'}</div></div>" for k, v, d, x in tiles)
+
+    # -- columns per day, or per week when the period is long
+    weekly = span > 92
+    def week(d: str) -> date:
+        day = date.fromisoformat(d)
+        return day - timedelta(days=day.weekday())
+
+    groups: list[list[str]] = []
+    for d in days:
+        if weekly and groups and week(groups[-1][0]) == week(d):
+            groups[-1].append(d)
+        else:
+            groups.append([d])
+    every = max(1, -(-len(groups) // 8))
+
+    def group_title(g: list[str]) -> str:
+        a, b = date.fromisoformat(g[0]), date.fromisoformat(g[-1])
+        return day_name(a, True) if len(g) == 1 else f"week van {day_name(a)} tot {day_name(b)}"
+
+    def group_label(g: list[str]) -> str:
+        a = date.fromisoformat(g[0])
+        return f"{a.day}/{a.month}"
+
+    device_names = {"desktop", "phone", "tablet"}
+    visit_cols, play_cols = [], []
+    used_devices, used_plays = set(), set()
+    for g in groups:
+        dev = agent_totals(agents, g, "device")
+        values = {k: dev.get(k, 0) for k in device_names}
+        values["other"] = sum(v for k, v in dev.items() if k not in device_names)
+        seen = sum(int(visitors.get(d, 0)) for d in g)
+        values["unknown"] = max(0, seen - sum(values.values()))  # days before devices were counted
+        used_devices |= {k for k, v in values.items() if v}
+        rows = [(LABELS[k], num(values[k]), c) for k, c in DEVICES if values.get(k)]
+        foot = f"{num(sum(int(visits.get(d, 0)) for d in g))} bezoeken · {num(sum(int(bots.get(d, 0)) for d in g))} bots"
+        visit_cols.append({"label": group_label(g), "values": values,
+                           "tip": tip(group_title(g), rows + [("totaal", num(seen), "")] if len(rows) > 1 else rows or [("bezoekers", "0", "")], foot)})
+        pe = {k: v for k, v in sum_days(daily, g).items() if "." not in k}
+        pvalues = {k: int(pe.get(k, 0)) for k, _ in PLAYS}
+        used_plays |= {k for k, v in pvalues.items() if v}
+        prow = [(LABELS[k], num(pvalues[k]), c) for k, c in PLAYS if pvalues[k]]
+        pfoot = f"{num(int(pe.get('goal', 0)))} doelpunten · {num(int(pe.get('match_end', 0)))} uitgespeeld" if pe.get("match_start") or pe.get("goal") else ""
+        play_cols.append({"label": group_label(g), "values": pvalues, "tip": tip(group_title(g), prow or [("gespeeld", "0", "")], pfoot)})
+
+    unit = "week" if weekly else "dag"
+    visit_card = card(
+        f"Bezoekers per {unit}",
+        legend([(LABELS[k], c) for k, c in DEVICES if k in used_devices]) + column_chart(visit_cols, DEVICES, 200, every),
+        "Unieke bezoekers per dag, naar toestel. Bots en linkvoorbeelden (WhatsApp, …) tellen niet mee.",
+    )
+    play_note = "Elke gestarte wedstrijd, training, online wedstrijd, tennis- of padelpartij."
+    if not daily_first or daily_first > days[0]:
+        play_note += f" Per dag bijgehouden sinds {day_name(date.fromisoformat(daily_first))}." if daily_first else " Wordt vanaf nu per dag bijgehouden."
+    play_card = card(
+        f"Gespeeld per {unit}",
+        legend([(LABELS[k], c) for k, c in PLAYS if k in used_plays]) + column_chart(play_cols, PLAYS, 160, every),
+        play_note,
+    )
+
+    # -- when: hour of the day and day of the week
+    agent_days = [d for d in days if d in agents]
+    hours = agent_totals(agents, agent_days, "hour")
+    hour_cols = [{"label": f"{h}u" if h % 6 == 0 else "", "values": {"v": int(hours.get(f"{h:02d}", 0))},
+                  "tip": tip(f"{h}:00 – {h}:59", [("bezoekers", num(int(hours.get(f'{h:02d}', 0))), BLUE)])} for h in range(24)]
+    peak = max(range(24), key=lambda h: int(hours.get(f"{h:02d}", 0))) if hours else None
+    hour_note = f"Unieke bezoekers per uur (klok van de Pi). Drukst rond {peak}:00." if peak is not None and hours.get(f"{peak:02d}") else "Unieke bezoekers per uur (klok van de Pi)."
+    per_weekday: list[list[int]] = [[] for _ in range(7)]
+    for d in days:
+        per_weekday[date.fromisoformat(d).weekday()].append(int(visitors.get(d, 0)))
+    week_cols = []
+    for i, values in enumerate(per_weekday):
+        avg = sum(values) / len(values) if values else 0
+        week_cols.append({"label": WEEKDAYS[i], "values": {"v": avg},
+                          "tip": tip(["maandag", "dinsdag", "woensdag", "donderdag", "vrijdag", "zaterdag", "zondag"][i],
+                                     [("bezoekers gemiddeld", num(avg, 1), BLUE)], f"over {len(values)} {'dag' if len(values) == 1 else 'dagen'}")})
+    when = (
+        "<div class='grid two'>"
+        + card("Per uur", column_chart(hour_cols, (("v", BLUE),), 130, 1) if hours else "<p class='empty'>Wordt vanaf nu bijgehouden.</p>", hour_note)
+        + card("Per weekdag", column_chart(week_cols, (("v", BLUE),), 130, 1), "Gemiddeld aantal unieke bezoekers op die dag.")
+        + "</div>"
+    )
+
+    # -- what is played
+    play_counts = {k: int(ev.get(k, 0)) for k, _ in PLAYS}
+    total_note = "Sinds het begin." if length == 0 else ""
+    what = "<div class='grid'>" + "".join([
+        card("Soort spel", ranked(play_counts, dict(PLAYS), tuple(k for k, _ in PLAYS)), total_note or "Gestarte spellen in deze periode."),
+        card("Veld of zaal · leeftijd", ranked(choices["mode"], order=("outdoor", "indoor")) + "<div class='split'></div>" + ranked(choices["category"], order=CATEGORIES),
+             "Wedstrijden en trainingen, alleen en online."),
+        card("Niveau", ranked(choices["difficulty"], order=("easy", "normal", "hard")), "Ook bij tennis en padel."),
+        card("Trainingen", ranked(choices["drill"], order=("gates", "corner", "passing", "keeper", "shootout")), "Welke training gekozen werd."),
+        card("Tegenstander", ranked(choices["opponent"]), "Bij wedstrijden tegen de computer."),
+        card("Samen online", ranked(choices["multiplayer"], order=("versus", "duo", "coop")), "Soort online kamer."),
+    ]) + "</div>"
+
+    # -- devices (at most 90 days are kept)
+    device_counts = agent_totals(agents, agent_days, "device")
+    devices_shown = {k if k in device_names else "other": 0 for k in device_counts}
+    for k, v in device_counts.items():
+        devices_shown[k if k in device_names else "other"] += v
+    agent_note = "Unieke bezoekers" + (" van de laatste 90 dagen" if length == 0 or length > 90 else "") + "."
+    who = "<div class='grid'>" + "".join([
+        card("Toestel", ranked(devices_shown, dict(DEVICES)), agent_note + " iPads tonen zich vaak als Mac."),
+        card("Browser", ranked(agent_totals(agents, agent_days, "browser")), agent_note),
+        card("Besturingssysteem", ranked(agent_totals(agents, agent_days, "os")), agent_note),
+    ]) + "</div>"
+
+    # -- leaderboards
+    if boards:
+        rows = []
+        for b in boards:
+            drill, mode, cat = b["board"].split(".")
+            fmt = SCORE_TEXT.get(drill, "{}")
+            best = " &nbsp; ".join(
+                f"<span class='medal'>{i + 1}.</span>{html.escape(e['name'])} <span style='color:var(--ink2)'>{html.escape(fmt.format(num(e['score'], 1) if drill == 'gates' else num(e['score'])))}</span>"
+                for i, e in enumerate(b["top"])
+            )
+            rows.append(f"<tr><td>{LABELS.get(drill, drill)}</td><td>{LABELS[mode]}</td><td>{LABELS[cat]}</td><td class='n'>{b['names']}</td><td>{best}</td></tr>")
+        boards_html = card("Klassementen", "<div class='scroll'><table><tr><th>Training</th><th>Veld/zaal</th><th>Leeftijd</th><th class='n'>Namen</th><th>Top 3</th></tr>" + "".join(rows) + "</table></div>",
+                           "De klassementen van de trainingen, sinds het begin.")
+    else:
+        boards_html = card("Klassementen", "<p class='empty'>Nog niemand op een klassement.</p>", "De klassementen van de trainingen.")
+
+    # -- every number per day, newest first
+    table_rows = []
+    for d in reversed(days):
+        dd = date.fromisoformat(d)
+        dev = agent_totals(agents, [d], "device")
+        pe = daily.get(d, {})
+        cells = [int(visitors.get(d, 0)), int(visits.get(d, 0)), int(bots.get(d, 0)), dev.get("desktop", 0), dev.get("phone", 0), dev.get("tablet", 0)]
+        cells += [int(pe.get(k, 0)) for k, _ in PLAYS] + [int(pe.get("goal", 0))]
+        table_rows.append(f"<tr{' class=we' if dd.weekday() >= 5 else ''}><td>{day_name(dd)}</td>" + "".join(f"<td class='n'>{num(c) if c else '·'}</td>" for c in cells) + "</tr>")
+    heads = ["Bezoekers", "Bezoeken", "Bots", "Computer", "Telefoon", "Tablet"] + [LABELS[k] for k, _ in PLAYS] + ["Doelpunten"]
+    table_html = (
+        "<div class='card'><details><summary>Alle cijfers per dag</summary><div class='scroll'><table><tr><th>Dag</th>"
+        + "".join(f"<th class='n'>{h}</th>" for h in heads) + "</tr>" + "".join(table_rows) + "</table></div></details></div>"
+    )
+
+    nav = "".join(f"<a href='?periode={p}'{' class=on' if p == period else ''}>{t}</a>" for p, _, t in PERIODS)
+    live_text = f"{online} online" + (f" · {rooms} open {'kamer' if rooms == 1 else 'kamers'}" if rooms else "")
+    shown = f"{day_name(date.fromisoformat(days[0]))} – {day_name(today)}" if span > 1 else day_name(today)
+    since_text = f"gegevens sinds {first_day.day} {MONTHS[first_day.month - 1]} {first_day.year}"
     return f"""<!doctype html><html lang="nl"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<meta http-equiv="refresh" content="30"><title>Gantoise Hockey — statistieken</title><style>{STYLE}</style></head><body>
-<div class="card"><h1>Gantoise Hockey — statistieken</h1><p class="muted">Sinds {html.escape(str(s.get('since', '')))} · ververst elke 30 s · bezoekers anoniem geteld (geen IP-adressen bewaard)</p>
-<div class="kpis">{kpi_html}</div></div>
-<div class="card"><h2>Bezoeken per dag (14 dagen)</h2><table>{day_rows}</table>
-<p class="muted">Bezoekers = unieke bezoekers per dag. Bots en linkvoorbeelden (WhatsApp, ...) tellen niet mee als bezoeker.</p></div>
-<div class="card"><p class="muted">Unieke bezoekers, laatste 30 dagen. iPads tonen zich meestal als Mac (computer).</p>
-{table('Toestel', agent_totals(agents, month, 'device'))}{table('Browser', agent_totals(agents, month, 'browser'))}{table('Besturingssysteem', agent_totals(agents, month, 'os'))}</div>
-<div class="card">{table('Spelvorm', s.get('mode', {}))}{table('Leeftijd', s.get('category', {}))}{table('Moeilijkheid', s.get('difficulty', {}))}</div>
-<div class="card">{table('Tegenstander', s.get('opponent', {}))}{table('Multiplayer', s.get('multiplayer', {}))}{table('Gebeurtenissen', ev)}</div>
-</body></html>"""
+<title>Gantoise Hockey · statistieken</title><style>{STYLE}</style></head><body><div class="wrap">
+<header><div><h1><b>Gantoise</b> Hockey · statistieken</h1><div class="sub">{shown} · {since_text} · bijgewerkt {time.strftime('%H:%M')}</div></div>
+<div class="tools"><span class="live{' on' if online else ''}"><i></i>{live_text}</span><nav>{nav}</nav></div></header>
+<div class="kpis">{kpi_html}</div>{f"<p class='info'>{games_note}</p>" if games_note else ""}
+{visit_card}{play_card}
+<h3>Wanneer</h3>{when}
+<h3>Wat wordt er gespeeld</h3>{what}
+<h3>Toestellen</h3>{who}
+<h3>Trainingen</h3>{boards_html}
+{table_html}
+<footer>Bezoekers worden anoniem geteld: per dag een versleutelde code die de volgende dag niet meer te herkennen is, geen IP-adressen.
+Een bezoeker die op twee dagen komt, telt twee keer. Bezoeken = elke keer dat de pagina geladen wordt. De pagina ververst elke minuut.</footer>
+</div><div id="tip" hidden></div><script>{SCRIPT}</script></body></html>"""
 
 
 # --------------------------------------------------------------------------- main

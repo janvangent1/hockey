@@ -2,12 +2,18 @@
 """Deploy the field hockey game to the Raspberry Pi over SSH.
 
 The match is built on this PC (Vite). The Pi only serves the files,
-on 127.0.0.1:8766 via systemd.
+on 127.0.0.1:8766 via systemd, beside the sites already there:
+
+  regenboog.jbouquet.be   -> localhost:3000  (pm2)
+  trackwise.jbouquet.be   -> localhost:8000  (systemd)
+  misio.jbouquet.be       -> localhost:8765  (systemd)
+  automation.jbouquet.be  -> localhost:8800  (systemd)
+  change.jbouquet.be      -> localhost:8810  (systemd)
+  hockey.jbouquet.be      -> localhost:8766  (this script)
 
 The Cloudflare public hostname is added once in the dashboard.
 This script does not edit nginx or cloudflared, and it does not
-restart other services. Ports and service names already in use on the
-Pi are read from deploy/deploy_config.json, which is not committed.
+restart regenboog, trackwise, misio, automation, or change control.
 
 Usage:
   .venv/Scripts/python deploy/deploy_hockey.py
@@ -15,7 +21,6 @@ Usage:
 
 from __future__ import annotations
 
-import base64
 import json
 import os
 import queue
@@ -35,20 +40,32 @@ PROJECT_ROOT = SCRIPT_DIR.parent
 CONFIG_FILE = SCRIPT_DIR / "deploy_config.json"
 DIST = PROJECT_ROOT / "dist"
 
-# Ports this game must not take. Further ports and service names live in
-# deploy/deploy_config.json (gitignored): reserved_ports, neighbor_ports,
-# neighbor_units, blocked_folders.
-BASE_RESERVED_PORTS = {
+# Ports already used by the other sites. Hockey must not take these.
+RESERVED_PORTS = {
     22: "SSH",
     53: "DNS",
     80: "nginx",
     443: "nginx",
+    3000: "regenboog",
+    3001: "regenboog",
+    8000: "trackwise",
+    8765: "misio",
+    8800: "automation",
+    8810: "change",
 }
-BASE_NEIGHBOR_PORTS = {
+
+# Watched so a hockey restart cannot quietly take a neighbour down.
+NEIGHBOR_PORTS = {
+    3000: "regenboog",
+    3001: "regenboog",
+    8000: "trackwise",
+    8765: "misio",
+    8800: "automation",
+    8810: "change",
     80: "nginx",
     443: "nginx",
 }
-BASE_NEIGHBOR_UNITS = ("cloudflared", "nginx")
+NEIGHBOR_UNITS = ("cloudflared", "trackwise", "nginx", "misio", "automation-tracker", "change-control")
 
 SERVICE_NAME = "hockey"
 DEFAULT_PORT = 8766
@@ -82,42 +99,6 @@ def save_config(data):
         pass
 
 
-def _port_map(raw):
-    out = {}
-    if not isinstance(raw, dict):
-        return out
-    for port, owner in raw.items():
-        try:
-            number = int(port)
-        except (TypeError, ValueError):
-            continue
-        out[number] = str(owner)
-    return out
-
-
-def neighbor_config(cfg=None):
-    """Ports and units already used on the Pi. Extra names come from the local config."""
-    data = load_config() if cfg is None else cfg
-    reserved = dict(BASE_RESERVED_PORTS)
-    reserved.update(_port_map(data.get("reserved_ports")))
-    neighbors = dict(BASE_NEIGHBOR_PORTS)
-    neighbors.update(_port_map(data.get("neighbor_ports")))
-    units = data.get("neighbor_units")
-    if isinstance(units, list) and units:
-        unit_names = tuple(str(name) for name in units)
-    else:
-        unit_names = BASE_NEIGHBOR_UNITS
-    blocked = data.get("blocked_folders")
-    if isinstance(blocked, list):
-        blocked_names = tuple(str(name).lower() for name in blocked)
-    else:
-        blocked_names = ()
-    return reserved, neighbors, unit_names, blocked_names
-
-
-RESERVED_PORTS, NEIGHBOR_PORTS, NEIGHBOR_UNITS, BLOCKED_FOLDERS = neighbor_config()
-
-
 def validate_remote_dir(remote_dir, username):
     path = remote_dir.strip().rstrip("/")
     if not path.startswith("/"):
@@ -129,8 +110,9 @@ def validate_remote_dir(remote_dir, username):
         raise ValueError(
             f"Remote folder must be a new directory inside {home}, such as {home}/hockey."
         )
+    blocked = ("regenboog", "trackwise", "misio", "automation", "change-control")
     lowered = path.lower()
-    for name in BLOCKED_FOLDERS:
+    for name in blocked:
         if name in lowered:
             raise ValueError(
                 f"Remote folder looks like the {name} site. Pick a separate folder, such as {home}/hockey."
@@ -219,25 +201,6 @@ def build_site(log):
         raise RuntimeError("The build finished without dist/index.html.")
 
 
-# Holds the /admin password on the Pi. Only root can read it; systemd passes it to serve.py.
-ADMIN_ENV_FILE = "/etc/hockey.env"
-
-
-def validate_admin_password(password):
-    """An empty password keeps whatever is set on the Pi. Any other password is fine: it is written
-    base64-encoded (see admin_env_line), so no character can clash with the env file."""
-    if "\n" in password or "\r" in password:
-        raise ValueError("The admin password cannot contain a line break.")
-    return password
-
-
-def admin_env_line(password):
-    """The line for /etc/hockey.env. Base64 holds only letters, digits, + / and =, so spaces, quotes,
-    $ and backslashes in the password reach serve.py unchanged (systemd reads those specially)."""
-    encoded = base64.b64encode(password.encode("utf-8")).decode("ascii")
-    return f"HOCKEY_ADMIN_PASSWORD_B64={encoded}"
-
-
 def service_unit(user, remote_dir, port, python_bin):
     return f"""[Unit]
 Description=Field hockey game
@@ -251,12 +214,7 @@ ExecStart={python_bin} {remote_dir}/serve.py --host 127.0.0.1 --port {port}
 Restart=always
 RestartSec=3
 Environment=PYTHONUNBUFFERED=1
-EnvironmentFile=-{ADMIN_ENV_FILE}
 MemoryMax=64M
-# A safety net for the SD card: should the server ever spill messages (an error in a loop),
-# journald keeps at most 100 lines per 30 s of this service and says how many it dropped.
-LogRateLimitIntervalSec=30s
-LogRateLimitBurst=100
 
 [Install]
 WantedBy=multi-user.target
@@ -415,7 +373,7 @@ def parse_snapshot(text):
         if not line or section is None:
             continue
         if section == "ports":
-            # ss local address is the 4th field: 0.0.0.0:8766 or [::]:22
+            # ss local address is the 4th field: 0.0.0.0:8000 or [::]:22
             fields = line.split()
             if len(fields) < 4:
                 continue
@@ -429,21 +387,19 @@ def parse_snapshot(text):
     return units, ports
 
 
-def snapshot_script():
-    names = " ".join(shlex.quote(name) for name in (*NEIGHBOR_UNITS, SERVICE_NAME))
-    return f"""
+SNAPSHOT_SCRIPT = r"""
 echo PORTS
 ss -ltnH || true
 echo UNITS
-for s in {names}; do
+for s in cloudflared trackwise nginx misio automation-tracker change-control hockey; do
   st=$(systemctl is-active "$s" 2>/dev/null || true)
-  echo "$s ${{st:-unknown}}"
+  echo "$s ${st:-unknown}"
 done
 """
 
 
 def snapshot(ssh):
-    code, out, err = ssh.run(snapshot_script())
+    code, out, err = ssh.run(SNAPSHOT_SCRIPT)
     if code != 0 and not out.strip():
         raise RuntimeError(f"Could not read service status from the Pi. {err.strip()}")
     return parse_snapshot(out)
@@ -472,7 +428,7 @@ def neighbour_regressions(before, after):
     return problems
 
 
-def install_service(ssh, remote_dir, port, admin_password, log):
+def install_service(ssh, remote_dir, port, log):
     code, out, err = ssh.run("command -v python3")
     python_bin = out.strip().splitlines()[0].strip() if out.strip() else ""
     if code != 0 or not python_bin.startswith("/"):
@@ -502,40 +458,6 @@ def install_service(ssh, remote_dir, port, admin_password, log):
     finally:
         sftp.close()
 
-    # The script reaches bash over stdin, so the password is never on a command line.
-    if admin_password:
-        admin_env = f"""(umask 077; printf '%s\\n' {shlex.quote(admin_env_line(admin_password))} > {ADMIN_ENV_FILE}.new)
-chown root:root {ADMIN_ENV_FILE}.new
-mv -f {ADMIN_ENV_FILE}.new {ADMIN_ENV_FILE}
-echo "ADMIN_PASSWORD_SET"
-"""
-    else:
-        admin_env = f"""if [ -s {ADMIN_ENV_FILE} ]; then echo "ADMIN_PASSWORD_KEPT"; else echo "ADMIN_PASSWORD_MISSING"; fi
-"""
-
-    # The statistics and the leaderboard live in data/ next to site/. The upload only replaces
-    # site/ and serve.py, so data/ stays; on top of that every deploy keeps a dated copy of both
-    # files in data/backups/ (the newest 20 of each), and makes sure the service may write there.
-    data_dir = shlex.quote(f"{remote_dir}/data")
-    owner = shlex.quote(ssh.username)
-    keep_data = f"""DATA={data_dir}
-install -d -o {owner} -g "$(id -gn {owner})" "$DATA"
-stamp=$(date +%Y%m%d-%H%M%S)
-for f in stats scores; do
-  if [ -s "$DATA/$f.json" ]; then
-    install -d -o {owner} -g "$(id -gn {owner})" "$DATA/backups"
-    cp -p "$DATA/$f.json" "$DATA/backups/$f-$stamp.json"
-    ls -1t "$DATA/backups/$f-"*.json | tail -n +21 | xargs -r rm -f
-  fi
-done
-chown -R {owner}:"$(id -gn {owner})" "$DATA"
-"""
-    report_data = """for f in stats scores; do
-  if [ -s "$DATA/$f.json" ]; then echo "DATA_KEPT $f.json $(stat -c %s "$DATA/$f.json") bytes"; else echo "DATA_NONE $f.json"; fi
-done
-echo "DATA_BACKUPS $(ls -1 "$DATA/backups" 2>/dev/null | wc -l)"
-"""
-
     script = f"""
 set -eu
 PORT={port}
@@ -547,7 +469,7 @@ if ss -ltnH "sport = :$PORT" | grep -q .; then
     exit 3
   fi
 fi
-{keep_data}{admin_env}install -m 644 /tmp/hockey.service /etc/systemd/system/{SERVICE_NAME}.service
+install -m 644 /tmp/hockey.service /etc/systemd/system/{SERVICE_NAME}.service
 rm -f /tmp/hockey.service
 systemctl daemon-reload
 systemctl enable {SERVICE_NAME}
@@ -568,18 +490,11 @@ if [ "$ok" != "1" ]; then
   exit 4
 fi
 echo "SERVICE_OK"
-{report_data}"""
+"""
     log("Installing the hockey service (other units are left running)...")
     code, out, err = ssh.sudo_bash(script, timeout=90)
     if out.strip():
         log(out.rstrip())
-    if "ADMIN_PASSWORD_MISSING" in out:
-        log("No admin password is set on the Pi, so /admin is switched off. Fill in 'Admin password' and deploy again to turn it on.")
-    elif "ADMIN_PASSWORD_KEPT" in out:
-        log("The admin password already on the Pi is kept (the field was left empty).")
-    kept = [line.split(" ", 1)[1] for line in out.splitlines() if line.startswith("DATA_KEPT ")]
-    if kept:
-        log(f"Statistics and leaderboard kept: {', '.join(kept)}. A dated copy of each is in {remote_dir}/data/backups.")
     if code != 0:
         detail = (err or out).strip()
         if "PORT_BUSY" in out:
@@ -671,16 +586,11 @@ class DeployApp:
         self.domain.insert(0, cfg.get("domain", DEFAULT_DOMAIN))
         self.domain.grid(row=2, column=1, sticky=tk.EW, padx=(8, 0), pady=2)
 
-        ttk.Label(app_frame, text="Admin password").grid(row=3, column=0, sticky=tk.W, pady=2)
-        self.admin_password = ttk.Entry(app_frame, show="*")
-        self.admin_password.insert(0, cfg.get("admin_password", ""))
-        self.admin_password.grid(row=3, column=1, sticky=tk.EW, padx=(8, 0), pady=2)
-
         ttk.Label(
             app_frame,
-            text="The site is built on this PC, then copied to that folder. The service listens on 127.0.0.1 only. The admin password is for /admin (any length, any characters); left empty, the one already on the Pi is kept.",
+            text="The site is built on this PC, then copied to that folder. The service listens on 127.0.0.1 only. Regenboog stays on 3000, TrackWise on 8000, Misio on 8765, automation on 8800, and change control on 8810.",
             wraplength=680,
-        ).grid(row=4, column=0, columnspan=2, sticky=tk.W, pady=(6, 0))
+        ).grid(row=3, column=0, columnspan=2, sticky=tk.W, pady=(6, 0))
 
         buttons = ttk.Frame(root)
         buttons.grid(row=2, column=0, sticky=tk.EW, pady=10)
@@ -701,7 +611,7 @@ class DeployApp:
 
         self._log_queue = queue.Queue()
         self.win.after(100, self._drain_log)
-        for widget in (self.host, self.ssh_port, self.username, self.password, self.key_path, self.remote_dir, self.app_port, self.domain, self.admin_password):
+        for widget in (self.host, self.ssh_port, self.username, self.password, self.key_path, self.remote_dir, self.app_port, self.domain):
             widget.bind("<KeyRelease>", lambda _event: self._schedule_save())
 
     def log(self, message):
@@ -731,8 +641,7 @@ class DeployApp:
         self._save_timer = self.win.after(500, self._save_config)
 
     def _save_config(self):
-        data = load_config()
-        data.update(
+        save_config(
             {
                 "host": self.host.get().strip(),
                 "ssh_port": self.ssh_port.get().strip() or "22",
@@ -742,10 +651,8 @@ class DeployApp:
                 "remote_dir": self.remote_dir.get().strip(),
                 "app_port": self.app_port.get().strip() or str(DEFAULT_PORT),
                 "domain": self.domain.get().strip() or DEFAULT_DOMAIN,
-                "admin_password": self.admin_password.get(),
             }
         )
-        save_config(data)
 
     def _settings(self):
         try:
@@ -763,9 +670,7 @@ class DeployApp:
             raise ValueError("Enter the SSH password or choose a private key.")
         remote_dir = validate_remote_dir(self.remote_dir.get(), username)
         domain = self.domain.get().strip() or DEFAULT_DOMAIN
-        admin_password = validate_admin_password(self.admin_password.get())
         return {
-            "admin_password": admin_password,
             "host": host,
             "ssh_port": ssh_port,
             "username": username,
@@ -835,7 +740,7 @@ class DeployApp:
                 self.log(format_snapshot(*before))
                 self.log(f"Uploading the built site to {settings['remote_dir']}...")
                 upload_site(ssh, settings["remote_dir"], self.log)
-                install_service(ssh, settings["remote_dir"], settings["app_port"], settings["admin_password"], self.log)
+                install_service(ssh, settings["remote_dir"], settings["app_port"], self.log)
                 after = snapshot(ssh)
                 self.log("Other sites after deploy:")
                 self.log(format_snapshot(*after))
@@ -875,7 +780,7 @@ class DeployApp:
                 before = snapshot(ssh)
                 self.log("Other sites before restart:")
                 self.log(format_snapshot(*before))
-                install_service(ssh, settings["remote_dir"], settings["app_port"], settings["admin_password"], self.log)
+                install_service(ssh, settings["remote_dir"], settings["app_port"], self.log)
                 after = snapshot(ssh)
                 self.log("Other sites after restart:")
                 self.log(format_snapshot(*after))

@@ -275,5 +275,71 @@ class SavedDataTest(unittest.TestCase):
         self.assertEqual(len(list(self.path.glob("stats.json.broken-*"))), 1)
 
 
+class StatsPageTest(unittest.TestCase):
+    """The admin page: counts per day and hour are kept, and every period renders."""
+
+    def setUp(self):
+        self.dir = tempfile.TemporaryDirectory()
+        self.stats = serve.Stats(Path(self.dir.name) / "stats.json")
+
+    def tearDown(self):
+        self.stats.flush()
+        self.dir.cleanup()
+
+    def test_events_are_also_counted_per_day(self):
+        today = serve.date.today().isoformat()
+        self.stats.event({"type": "training_start", "mode": "indoor", "drill": "keeper"})
+        self.stats.event({"type": "mp_start", "multiplayer": "versus"})  # online tennis: no mode
+        self.stats.event({"type": "goal"})
+        day = self.stats.data["daily"][today]
+        self.assertEqual(day["training_start"], 1)
+        self.assertEqual(day["mode.indoor"], 1)
+        self.assertEqual(day["drill.keeper"], 1)
+        self.assertEqual(day["mp_game.racket"], 1)
+        self.assertEqual(day["goal"], 1)
+        self.assertEqual(self.stats.data["drill"], {"keeper": 1})
+
+    def test_old_days_are_dropped(self):
+        old = (serve.date.today() - serve.timedelta(days=serve.AGENT_DAYS + 5)).isoformat()
+        self.stats.data["daily"] = {old: {"goal": 3}}
+        self.stats.event({"type": "goal"})
+        self.assertNotIn(old, self.stats.data["daily"])
+        self.assertEqual(self.stats.data["events"]["goal"], 1)
+
+    def test_visitor_hour_is_counted_but_not_for_bots(self):
+        self.stats.visit("1.2.3.4", "Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) Safari/604.1")
+        self.stats.visit("5.6.7.8", "Googlebot/2.1")
+        day = self.stats.data["agents"][serve.date.today().isoformat()]
+        self.assertEqual(sum(day["hour"].values()), 1)
+
+    def test_every_period_renders(self):
+        for i in range(3):
+            self.stats.visit(f"10.0.0.{i}", "Mozilla/5.0 (Windows NT 10.0) Chrome/120")
+        self.stats.event({"type": "match_start", "mode": "outdoor", "category": "u10", "opponent": "draken"})
+        self.stats.event({"type": "goal"})
+        boards = [{"board": "gates.outdoor.u10", "names": 2, "top": [{"name": "Lou <b>", "score": 21.4}]}]
+        for period in ("7", "30", "90", "alles", "nonsense"):
+            page = serve.stats_html(self.stats.snapshot(), 2, 1, period, boards)
+            self.assertIn("Bezoekers per dag", page)
+            self.assertIn("Lou &lt;b&gt;", page)  # names are escaped
+            self.assertNotIn("Lou <b>", page)
+
+    def test_empty_statistics_render(self):
+        page = serve.stats_html({}, 0, 0)
+        self.assertIn("Nog geen gegevens", page)
+
+    def test_long_period_is_shown_per_week(self):
+        start = serve.date.today() - serve.timedelta(days=200)
+        s = {"since": start.isoformat(), "visitors": {start.isoformat(): 4}, "visits": {start.isoformat(): 5}}
+        page = serve.stats_html(s, 0, 0, "alles")
+        self.assertIn("Bezoekers per week", page)
+
+    def test_dutch_numbers(self):
+        self.assertEqual(serve.num(1234), "1.234")
+        self.assertEqual(serve.num(2.5, 1), "2,5")
+        self.assertEqual(serve.nice_top(43), (60, 20))  # axis 0, 20, 40, 60
+        self.assertEqual(serve.nice_top(0), (1, 1))
+
+
 if __name__ == "__main__":
     unittest.main()

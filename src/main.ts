@@ -503,7 +503,7 @@ function startTraining(): void {
   fullTime.hide()
   closeMenu()
   fullscreen.again()
-  reportEvent({ type: 'training_start', mode: settings.mode, category: settings.category, difficulty: settings.difficulty })
+  reportEvent({ type: 'training_start', mode: settings.mode, category: settings.category, difficulty: settings.difficulty, drill: settings.drill })
 }
 
 /** "Opnieuw beginnen" in the pause menu (and R): the same thing again. */
