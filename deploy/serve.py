@@ -1294,7 +1294,10 @@ def stats_html(s: dict, online: int, rooms: int, period: str = "30", boards: lis
 
     # -- what was played: per day from the daily counts, or all time from the totals
     daily_first = min(daily) if daily else None
-    if length == 0:
+    # A period that reaches back to the first day with data (a young site, or "Alles") covers
+    # everything: the totals are then exactly its numbers, also from before the days were kept.
+    all_time = start == first_day
+    if all_time:
         ev = dict(events_total)
         choices = {k: dict(s.get(k, {})) for k in ("mode", "category", "difficulty", "opponent", "multiplayer", "drill", "mp_game")}
         games_note = ""
@@ -1334,7 +1337,10 @@ def stats_html(s: dict, online: int, rooms: int, period: str = "30", boards: lis
         ("Doelpunten", n_goals, delta(n_goals, prev_ev.get("goal", 0) if prev_ev is not None else None, words), f"{num(n_goals / n_matches, 1)} per wedstrijd" if n_matches else ""),
         ("Online gespeeld", n_online, delta(n_online, prev_ev.get("mp_start", 0) if prev_ev is not None else None, words), f"{pct(n_online, n_played)} van alle spellen" if n_played else ""),
     ]
-    kpi_html = "".join(f"<div class='kpi'><div class='k'>{k}</div><div class='v'>{num(v)}</div>{d}<div class='x'>{x or '&nbsp;'}</div></div>" for k, v, d, x in tiles)
+    if not all_time and not (daily_first and daily_first <= days[0]):
+        # Part of this period was before games were counted per day: a number would be too low.
+        tiles[2:] = [(k, None, "<div class='d'>nog niet per dag bekend</div>", "") for k, _, _, _ in tiles[2:]]
+    kpi_html = "".join(f"<div class='kpi'><div class='k'>{k}</div><div class='v'>{'—' if v is None else num(v)}</div>{d}<div class='x'>{x or '&nbsp;'}</div></div>" for k, v, d, x in tiles)
 
     # -- columns per day, or per week when the period is long
     weekly = span > 92
@@ -1419,7 +1425,7 @@ def stats_html(s: dict, online: int, rooms: int, period: str = "30", boards: lis
 
     # -- what is played
     play_counts = {k: int(ev.get(k, 0)) for k, _ in PLAYS}
-    total_note = "Sinds het begin." if length == 0 else ""
+    total_note = "Sinds het begin." if all_time else ""
     what = "<div class='grid'>" + "".join([
         card("Soort spel", ranked(play_counts, dict(PLAYS), tuple(k for k, _ in PLAYS)), total_note or "Gestarte spellen in deze periode."),
         card("Veld of zaal · leeftijd", ranked(choices["mode"], order=("outdoor", "indoor")) + "<div class='split'></div>" + ranked(choices["category"], order=CATEGORIES),

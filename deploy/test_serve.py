@@ -334,6 +334,13 @@ class StatsPageTest(unittest.TestCase):
         page = serve.stats_html(s, 0, 0, "alles")
         self.assertIn("Bezoekers per week", page)
 
+    def test_young_site_uses_totals_for_a_period_reaching_its_start(self):
+        since = (serve.date.today() - serve.timedelta(days=12)).isoformat()
+        s = {"since": since, "visitors": {since: 5}, "visits": {since: 9}, "events": {"match_start": 40}}
+        tile = lambda page: page.split("Spellen gestart</div><div class='v'>", 1)[1].split("<", 1)[0]
+        self.assertEqual(tile(serve.stats_html(s, 0, 0, "30")), "40")  # the 30 days hold all 12
+        self.assertEqual(tile(serve.stats_html(s, 0, 0, "7")), "—")  # not known per day yet
+
     def test_dutch_numbers(self):
         self.assertEqual(serve.num(1234), "1.234")
         self.assertEqual(serve.num(2.5, 1), "2,5")
