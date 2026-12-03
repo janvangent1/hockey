@@ -685,8 +685,11 @@ class Rig {
         shirt: kit.shirt,
         stripe: kit.stripe,
         shorts: kit.shorts,
-        socks: gk ? 0xf4f4f4 : kit.socks,
+        socks: gk ? 0x1d1d1d : kit.socks,
         shoes: gk ? kit.shirt : p.team === 0 ? 0x1f3a66 : 0x1d1d1d,
+        // Gantoise's keeper in orange pads and a black helmet; the visitors' in their keeper colour.
+        gear: gk ? (p.team === 0 ? 0xf47b20 : kit.shirt) : undefined,
+        helmet: gk ? (p.team === 0 ? 0x1c1d21 : kit.shirt) : undefined,
         numberTex: numberTexture(p.number, kit.number),
         numberColor: kit.number,
         skin: p.skin,

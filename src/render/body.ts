@@ -3,6 +3,7 @@ import { GFX } from './gfx'
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js'
 import * as SkeletonUtils from 'three/examples/jsm/utils/SkeletonUtils.js'
 import { mergeParts } from './merge'
+import { RoundedBoxGeometry } from 'three/examples/jsm/geometries/RoundedBoxGeometry.js'
 
 /*
  * Rigged player body: Quaternius "Universal Base Characters" (CC0), male base mesh.
@@ -133,6 +134,10 @@ export interface BodyLook {
   hair: number
   hairColor: number
   keeper: boolean
+  /** Keeper only: leg guards, kickers and hand protectors (see `keeperGear`). */
+  gear?: number
+  /** Keeper only: the helmet's shell. */
+  helmet?: number
 }
 
 /** The same regions as `kitRegion` in the shader, for the CPU. */
@@ -343,7 +348,7 @@ export function gpuKitGeometry(geo: THREE.BufferGeometry, keeper: boolean): THRE
   const pads = keeper ? 1 : 0
   for (let i = 0; i < pos.count; i++) {
     const r = kitRegionAt(pos.getX(i), pos.getY(i))
-    const inflate = r > 5.5 ? 0.016 : r > 4.5 ? 0.022 : r > 3.5 ? 0.007 + pads * 0.035 : r > 2.5 ? 0.034 : r > 1.5 ? 0.016 : r > 0.5 ? 0.02 + pads * 0.02 : 0
+    const inflate = r > 5.5 ? 0.016 : r > 4.5 ? 0.022 : r > 3.5 ? 0.007 : r > 2.5 ? 0.034 + pads * 0.03 : r > 1.5 ? 0.016 : r > 0.5 ? 0.02 + pads * 0.045 : 0
     moved[i * 3] = cloth.getX(i) + normal.getX(i) * inflate
     moved[i * 3 + 1] = cloth.getY(i) + normal.getY(i) * inflate
     moved[i * 3 + 2] = cloth.getZ(i) + normal.getZ(i) * inflate
@@ -479,7 +484,7 @@ function kitMaterial(t: BodyTemplate, look: BodyLook): THREE.Material {
         {
           // Push cloth out along the rest-pose normal so the kit has a little volume.
           float r = kitRegion(position);
-          float inflate = r > 5.5 ? 0.016 : r > 4.5 ? 0.022 : r > 3.5 ? 0.007 + uPads * 0.035 : r > 2.5 ? 0.034 : r > 1.5 ? 0.016 : r > 0.5 ? 0.02 + uPads * 0.02 : 0.0;
+          float inflate = r > 5.5 ? 0.016 : r > 4.5 ? 0.022 : r > 3.5 ? 0.007 : r > 2.5 ? 0.034 + uPads * 0.03 : r > 1.5 ? 0.016 : r > 0.5 ? 0.02 + uPads * 0.045 : 0.0;
           transformed = clothPos + clothNormal * inflate;
         }`,
       )
@@ -810,8 +815,8 @@ export class ModelBody {
     const attach = new THREE.Group()
     attach.matrixAutoUpdate = false
     attach.matrix.copy(headRest)
-    attach.add(hair)
-    if (look.keeper) attach.add(keeperHelmet(look.shirt))
+    if (!look.keeper) attach.add(hair)
+    if (look.keeper) attach.add(keeperHelmet(look.helmet ?? look.shirt))
     else {
       this.mask = faceMask()
       this.mask.visible = false
@@ -825,8 +830,20 @@ export class ModelBody {
       const holder = new THREE.Group()
       holder.matrixAutoUpdate = false
       holder.matrix.copy(foot.matrixWorld).invert()
-      holder.add(shoe(s === 'l' ? 1 : -1, look.shoes, look.keeper))
+      holder.add(look.keeper ? kicker(s === 'l' ? 1 : -1, look.gear ?? look.shoes) : shoe(s === 'l' ? 1 : -1, look.shoes, false))
       foot.add(holder)
+    }
+
+    // The keeper's protection, each piece carried by its bone (authored in model space).
+    if (look.keeper) {
+      for (const [name, part] of keeperGear(look.gear ?? look.shirt, look.shirt, wp)) {
+        const b = bone(name)
+        const holder = new THREE.Group()
+        holder.matrixAutoUpdate = false
+        holder.matrix.copy(b.matrixWorld).invert()
+        holder.add(part)
+        b.add(holder)
+      }
     }
 
     // Face +X like the rest of the game (the model faces +Z).
@@ -1118,6 +1135,131 @@ function faceMask(): THREE.Object3D {
   return g
 }
 
+/** Keeper padding: one colour, a little shine. */
+function padMat(color: number, roughness = 0.45): THREE.MeshStandardMaterial {
+  return new THREE.MeshStandardMaterial({ color, roughness })
+}
+
+const DARK_PAD = 0x1c1d21
+
+/** A colour made darker (`f` < 1) or lighter. */
+function shade(color: number, f: number): number {
+  return new THREE.Color(color).multiplyScalar(f).getHex()
+}
+
+/** A piece lying along the segment from `a` to `b` (its local y), centred between them plus `shift`. */
+function along(mesh: THREE.Mesh, a: THREE.Vector3, b: THREE.Vector3, shift = new THREE.Vector3()): THREE.Mesh {
+  const dir = new THREE.Vector3().subVectors(b, a).normalize()
+  mesh.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), dir)
+  mesh.position.addVectors(a, b).multiplyScalar(0.5).add(shift)
+  return mesh
+}
+
+/**
+ * The keeper's protection, in model space (rest pose: facing +z, the left side at +x), as
+ * [bone, piece] pairs: leg guards on the shins, padded sleeves and elbow pads on the arms, big
+ * shoulders under the smock, thigh guards, a glove holding the stick on the right hand and the
+ * flat hand protector on the left. `wp` gives a bone's rest position.
+ */
+function keeperGear(gear: number, shirt: number, wp: (bone: string) => THREE.Vector3): [string, THREE.Object3D][] {
+  const out: [string, THREE.Object3D][] = []
+  const group = (name: string, ...parts: THREE.Mesh[]) => {
+    const g = new THREE.Group()
+    for (const m of parts) {
+      m.castShadow = true
+      g.add(m)
+    }
+    mergeParts(g, 0.45)
+    out.push([name, g])
+  }
+  for (const s of ['l', 'r'] as const) {
+    const side = s === 'l' ? 1 : -1
+    // Leg guard: a thick, wide slab down the front of the shin from above the knee to the
+    // kicker, with a raised panel down the middle and a roll round the knee.
+    const knee = wp(`calf_${s}`)
+    const ankle = wp(`foot_${s}`)
+    const up = new THREE.Vector3().subVectors(knee, ankle).normalize()
+    const top = knee.clone().addScaledVector(up, 0.13)
+    const bottom = ankle.clone().addScaledVector(up, 0.06)
+    const len = top.distanceTo(bottom)
+    // Well in front of the shin (the leg itself stays behind it), wrapping round its sides.
+    const slab = along(new THREE.Mesh(new RoundedBoxGeometry(0.21, len, 0.13, 3, 0.05), padMat(gear)), bottom, top, new THREE.Vector3(0, 0, 0.085))
+    const ridge = along(new THREE.Mesh(new RoundedBoxGeometry(0.085, len * 0.8, 0.03, 2, 0.012), padMat(shade(gear, 0.8))), bottom, top, new THREE.Vector3(0, -0.01, 0.152))
+    const roll = new THREE.Mesh(new RoundedBoxGeometry(0.23, 0.1, 0.15, 3, 0.045), padMat(gear))
+    roll.position.copy(top).addScaledVector(up, -0.06).add(new THREE.Vector3(0, 0, 0.09))
+    roll.quaternion.copy(slab.quaternion)
+    group(`calf_${s}`, slab, ridge, roll)
+
+    // Padded overpants: thick dark thigh guards down to the knee.
+    const hip = wp(`thigh_${s}`)
+    const thighFrom = hip.clone().lerp(knee, 0.3)
+    // Down over the knee, so no skin shows between the pants and the leg guard.
+    const thighTo = knee.clone().addScaledVector(new THREE.Vector3().subVectors(knee, hip).normalize(), 0.06)
+    const thigh = along(new THREE.Mesh(new THREE.CapsuleGeometry(0.095, thighFrom.distanceTo(thighTo) * 0.85, 4, 12), padMat(DARK_PAD, 0.7)), thighFrom, thighTo, new THREE.Vector3(0, 0, 0.01))
+    group(`thigh_${s}`, thigh)
+
+    // Arms: padded sleeves with an elbow pad, and a big shoulder under the smock.
+    const shoulder = wp(`upperarm_${s}`)
+    const elbow = wp(`lowerarm_${s}`)
+    const wrist = wp(`hand_${s}`)
+    const upperLen = shoulder.distanceTo(elbow)
+    const foreLen = elbow.distanceTo(wrist)
+    const upper = along(new THREE.Mesh(new THREE.CapsuleGeometry(0.062, upperLen * 0.55, 4, 10), padMat(DARK_PAD, 0.6)), shoulder, elbow)
+    const shoulderPad = new THREE.Mesh(new THREE.SphereGeometry(1, 14, 10), padMat(shirt, 0.62))
+    shoulderPad.scale.set(0.11, 0.085, 0.12)
+    shoulderPad.position.copy(shoulder).add(new THREE.Vector3(-side * 0.01, 0.035, 0))
+    const elbowPad = new THREE.Mesh(new THREE.SphereGeometry(0.072, 12, 10), padMat(DARK_PAD, 0.5))
+    elbowPad.position.copy(elbow)
+    group(`upperarm_${s}`, upper, shoulderPad)
+    const fore = along(new THREE.Mesh(new THREE.CapsuleGeometry(0.058, foreLen * 0.6, 4, 10), padMat(DARK_PAD, 0.6)), elbow, wrist)
+    group(`lowerarm_${s}`, fore, elbowPad)
+
+    // Hands: towards the middle finger from the wrist.
+    const knuckle = wp(`middle_01_${s}`)
+    const dir = new THREE.Vector3().subVectors(knuckle, wrist).normalize()
+    const hand = wrist.clone().addScaledVector(dir, 0.07)
+    const glove = new THREE.Mesh(new RoundedBoxGeometry(0.2, 0.13, 0.15, 3, 0.05), padMat(gear))
+    glove.quaternion.setFromUnitVectors(new THREE.Vector3(side, 0, 0), dir)
+    glove.position.copy(hand)
+    if (s === 'r') {
+      // Right: the rounded glove that holds the stick, with a dark cuff.
+      const cuff = along(new THREE.Mesh(new THREE.CylinderGeometry(0.068, 0.072, 0.09, 12), padMat(DARK_PAD, 0.6)), wrist.clone().addScaledVector(dir, -0.07), wrist.clone().addScaledVector(dir, 0.01))
+      group(`hand_${s}`, glove, cuff)
+    } else {
+      // Left: the flat hand protector, a broad padded board on the back of the hand reaching
+      // past the wrist, with a ridge round its face.
+      const board = new THREE.Mesh(new RoundedBoxGeometry(0.33, 0.07, 0.24, 3, 0.025), padMat(gear))
+      board.quaternion.copy(glove.quaternion)
+      board.position.copy(hand).addScaledVector(dir, -0.02).add(new THREE.Vector3(0, 0.085, 0))
+      const face = new THREE.Mesh(new RoundedBoxGeometry(0.25, 0.02, 0.16, 2, 0.008), padMat(shade(gear, 0.8)))
+      face.quaternion.copy(glove.quaternion)
+      face.position.copy(board.position).add(new THREE.Vector3(0, 0.04, 0))
+      group(`hand_${s}`, glove, board, face)
+    }
+  }
+  return out
+}
+
+/** The keeper's kickers: big padded boots over the shoes, with a dark sole and strap. `side` +1 = left. */
+function kicker(side: number, color: number): THREE.Object3D {
+  const g = new THREE.Group()
+  const x = side * 0.114
+  // Long enough to cover the heel too.
+  const body = new THREE.Mesh(new RoundedBoxGeometry(0.17, 0.15, 0.41, 3, 0.055), padMat(color))
+  body.position.set(x, 0.08, 0.015)
+  body.castShadow = true
+  const toe = new THREE.Mesh(new THREE.SphereGeometry(1, 14, 10), padMat(color))
+  toe.scale.set(0.085, 0.07, 0.07)
+  toe.position.set(x, 0.07, 0.2)
+  const sole = new THREE.Mesh(new RoundedBoxGeometry(0.165, 0.03, 0.4, 2, 0.012), padMat(DARK_PAD, 0.7))
+  sole.position.set(x, 0.013, 0.015)
+  const strap = new THREE.Mesh(new THREE.BoxGeometry(0.18, 0.02, 0.05), padMat(DARK_PAD, 0.7))
+  strap.position.set(x, 0.158, -0.01)
+  g.add(body, toe, sole, strap)
+  mergeParts(g, 0.45)
+  return g
+}
+
 function keeperHelmet(color: number): THREE.Object3D {
   const g = new THREE.Group()
   const shell = new THREE.Mesh(
@@ -1133,5 +1275,10 @@ function keeperHelmet(color: number): THREE.Object3D {
   )
   cage.position.set(0, 1.7, 0.01)
   g.add(cage)
+  // The throat guard hanging under the cage.
+  const throat = new THREE.Mesh(new RoundedBoxGeometry(0.11, 0.075, 0.014, 2, 0.006), new THREE.MeshStandardMaterial({ color, roughness: 0.35 }))
+  throat.position.set(0, 1.535, 0.115)
+  throat.rotation.x = 0.25
+  g.add(throat)
   return g
 }
