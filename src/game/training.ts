@@ -1,4 +1,5 @@
 import { DRILLS, type DrillId } from '../sim/drills'
+import { stickersForTraining } from './album'
 import { CATEGORIES } from '../sim/category'
 import type { Match } from '../sim/match'
 import { boardKey, fetchBoard, RANKED, submitScore, type ScoreEntry } from '../net/scores'
@@ -92,6 +93,8 @@ export class Training {
       if (lap !== null && lap !== this.seenLap) {
         this.seenLap = lap
         this.record('gates', Math.round(lap * 10) / 10)
+        // The gates keep their colours until the next attempt starts.
+        this.g.earn(stickersForTraining('gates', lap, { clean: match.cones.every((c) => c.state === 'done') }))
       }
       return
     }
@@ -104,6 +107,9 @@ export class Training {
     if (session.finishedCount !== this.seenCount && session.finished) {
       this.seenCount = session.finishedCount
       if (RANKED.includes(drill)) this.record(drill, session.finished.score)
+      // The shoot-out's text is the score, the user's team first ("4–3").
+      const [mine, theirs] = session.finished.text.split('–').map(Number)
+      this.g.earn(stickersForTraining(drill, session.finished.score, { won: mine > theirs }))
     }
   }
 

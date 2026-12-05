@@ -1,14 +1,17 @@
 import { Match } from '../sim/match'
-import { category, setCategory } from '../sim/category'
+import { CATEGORIES, category, setCategory } from '../sim/category'
 import { MODE, PITCH, setGameMode } from '../sim/pitch'
 import { applyFormation, cleanTactic, FORMATION_ORDER } from '../sim/tactics'
 import { pressersOf, shapePoint, type AiSnapshot } from '../sim/ai'
-import { possessionPct } from '../sim/stats'
+import { playerReport, possessionPct } from '../sim/stats'
 import { setWeather, turfDrag } from '../sim/weather'
 import { createRoster } from '../sim/player'
 import { BASIS_EAST, emptyActions } from '../sim/types'
 import { matchDay, newTournament, nextMatch, parseTournament, recordResult, standings, winnerOf, type Rng } from './tournament'
 import { bindingLabel, cleanBindings, DEFAULT_BINDINGS, LEFT_HANDED, rebind } from '../input/keymap'
+import { Tips, type TipStore } from './tips'
+import { Learn } from './learn'
+import { Album, MatchWatch, stickersForMatch, stickersForTraining, STICKERS, type AlbumStore, type MatchFacts } from './album'
 
 /**
  * Checks for the additions around the match: tactics, statistics, weather, the shoot-out, the
@@ -28,6 +31,9 @@ export function runGameTests(): string[] {
     sessions(failures)
     tournament(failures)
     keys(failures)
+    album(failures)
+    tipsAndLesson(failures)
+    reportChecks(failures)
   } catch (err) {
     failures.push(`exception: ${err instanceof Error ? err.message : String(err)}`)
   } finally {
@@ -62,7 +68,7 @@ function run(m: Match, seconds: number, until?: () => boolean): void {
 }
 
 function view(m: Match): AiSnapshot {
-  return (m as unknown as { snapshot: () => AiSnapshot }).snapshot()
+  return m.snapshot()
 }
 
 function tactics(failures: string[]): void {
@@ -328,4 +334,134 @@ function keys(failures: string[]): void {
   check('keys: stored rubbish falls back to the defaults', cleanBindings('{"pass":[3]}').pass.length > 0, failures)
   check('keys: left-handed moves with the arrows', LEFT_HANDED.up.includes('ArrowUp') && !LEFT_HANDED.up.includes('KeyW'), failures)
   check('keys: labels for special keys', bindingLabel('Space') === 'Spatie' && bindingLabel('ArrowLeft') === '←', failures)
+}
+
+/** The sticker album: what a match or training earns, and that the album keeps it. */
+function album(failures: string[]): void {
+  const base: MatchFacts = {
+    score: [3, 0],
+    shootout: null,
+    difficulty: 'easy',
+    indoor: false,
+    weather: 'sun',
+    opponent: 'leeuwen',
+    scorers: [{ name: 'Jeroom', goals: 3 }],
+    setPieceGoals: [],
+    trailed: false,
+    category: 'u10',
+  }
+  const won = stickersForMatch(base, [])
+  check('album: a 3-0 win with a hattrick', ['first-goal', 'p:u10:Jeroom', 'hattrick', 'win-easy', 'clean-sheet'].every((id) => won.includes(id)) && !won.includes('comeback'), failures, won.join(','))
+  const lost = stickersForMatch({ ...base, score: [1, 2], scorers: [{ name: 'Cas', goals: 1 }] }, [])
+  check('album: a defeat earns no win stickers', lost.includes('p:u10:Cas') && !lost.some((id) => id.startsWith('win-')), failures, lost.join(','))
+  const seniors = stickersForMatch({ ...base, category: 'senior', scorers: [{ name: CATEGORIES.senior.squad[0], goals: 1 }] }, [])
+  check('album: every age has its squad page', seniors.includes(`p:senior:${CATEGORIES.senior.squad[0]}`) && !seniors.includes('p:u10:Jeroom'), failures, seniors.join(','))
+  const ages = stickersForMatch({ ...base, category: 'senior' }, [], ['u10', 'u12'])
+  check('album: a win at every age', ages.includes('all-ages') && !stickersForMatch(base, [], ['u12']).includes('all-ages'), failures)
+  const so = stickersForMatch({ ...base, score: [2, 2], shootout: [3, 1], scorers: [] }, [])
+  check('album: a shoot-out win counts as a win', so.includes('shootout-win') && so.includes('win-easy') && !so.includes('clean-sheet'), failures, so.join(','))
+  const wet = stickersForMatch({ ...base, weather: 'nightrain', setPieceGoals: ['corner'], trailed: true, difficulty: 'hard' }, [])
+  check('album: rain, evening, corner, comeback', ['rain-win', 'night-win', 'corner-goal', 'comeback', 'win-hard'].every((id) => wet.includes(id)), failures, wet.join(','))
+  const hall = stickersForMatch({ ...base, indoor: true, weather: 'rain' }, [])
+  check('album: in the hall it never rains', hall.includes('hall-win') && !hall.includes('rain-win'), failures)
+  check('album: training thresholds', stickersForTraining('corner', 5).includes('corner-5') && stickersForTraining('corner', 4).length === 0 && stickersForTraining('gates', 30, { clean: true }).includes('gates-clean') && stickersForTraining('shootout', 3, { won: true }).includes('shootout-training'), failures)
+  check('album: sticker ids are unique', new Set(STICKERS.map((s) => s.id)).size === STICKERS.length, failures)
+
+  // Kept between visits; each sticker only once; all four opponents beaten.
+  const mem = new Map<string, string>()
+  const store: AlbumStore = { getItem: (k) => mem.get(k) ?? null, setItem: (k, v) => void mem.set(k, v) }
+  const a = new Album(store)
+  const first = a.recordMatch(base)
+  const again = a.recordMatch(base)
+  check('album: new stickers once', first.includes('hattrick') && again.length === 0, failures, `${first.length}/${again.length}`)
+  for (const opponent of ['draken', 'panters'] as const) a.recordMatch({ ...base, opponent })
+  const last = a.recordMatch({ ...base, opponent: 'zeemeeuwen' })
+  check('album: all four opponents beaten', last.includes('all-opponents'), failures, last.join(','))
+  const b = new Album(store)
+  check('album: kept in the store', b.has('hattrick') && b.has('all-opponents') && b.count === a.count, failures, `${b.count}/${a.count}`)
+  mem.set('fieldhockey.album', JSON.stringify({ got: { 'p:Cas': '2026-12-05' }, beaten: [] }))
+  check('album: the first album (U10 only) is kept', new Album(store).has('p:u10:Cas'), failures)
+  mem.set('fieldhockey.album', '{broken')
+  check('album: a broken store starts empty', new Album(store).count === 0, failures)
+  check('album: unknown stickers are ignored', new Album(null).award(['nope']).length === 0, failures)
+
+  // The watcher: a goal straight from a penalty corner, after being behind.
+  const fake = { phase: 'set', userTeam: 0, time: 10, events: [] as unknown[], score: [0, 1], restart: { kind: 'corner', team: 0 }, restartKind: () => 'corner' }
+  const w = new MatchWatch()
+  w.frame(fake as unknown as Match)
+  Object.assign(fake, { phase: 'play', time: 14, restart: null, restartKind: () => null, score: [1, 1], events: [{ kind: 'whistle', signal: 'goal', team: 0 }] })
+  w.frame(fake as unknown as Match)
+  check('album: watcher sees a corner goal and the deficit', w.setPieceGoals.join() === 'corner' && w.trailed, failures, `${w.setPieceGoals.join()} ${w.trailed}`)
+  Object.assign(fake, { time: 40, events: [{ kind: 'whistle', signal: 'goal', team: 0 }] })
+  w.frame(fake as unknown as Match)
+  check('album: a later goal is not a corner goal', w.setPieceGoals.length === 1, failures)
+}
+
+/** Tips at the right moment until learned, and the steps of "Leer spelen". */
+function tipsAndLesson(failures: string[]): void {
+  const mem = new Map<string, string>()
+  const store: TipStore = { getItem: (k) => mem.get(k) ?? null, setItem: (k, v) => void mem.set(k, v) }
+  const m = new Match()
+  m.startMatch()
+  m.phase = 'play'
+  const me = m.players[m.controlled]
+  const goalX = m.team0AttacksPositive ? PITCH.halfL : -PITCH.halfL
+  me.x = goalX - Math.sign(goalX) * 6
+  me.z = 0
+  for (const p of m.players) if (p.team === 1 && p.role !== 'GK') p.x = -goalX
+  m.giveBall(me)
+  const tips = new Tips(store)
+  const idle = emptyActions()
+  const shot = () => {
+    m.events.length = 0
+    m.events.push({ kind: 'shot', player: me.index, power: 1 })
+    tips.frame(0.05, m, idle)
+    m.events.length = 0
+  }
+  check('tips: ball in the circle → shoot', tips.frame(0.05, m, idle) === 'shoot', failures, String(tips.tip))
+  shot()
+  check('tips: the tip goes once it is done', tips.tip === null, failures, String(tips.tip))
+  shot()
+  shot()
+  check('tips: learned after three shots', tips.learned('shoot') && new Tips(store).learned('shoot'), failures)
+  for (let i = 0; i < 40; i++) tips.frame(0.05, m, idle)
+  check('tips: a learned tip makes way for the next', tips.tip === 'pass', failures, String(tips.tip))
+
+  // An opponent with the ball next to the player: tackle.
+  const opp = m.players.find((p) => p.team === 1 && p.role !== 'GK')!
+  opp.x = me.x + 2
+  opp.z = me.z
+  m.giveBall(opp)
+  const t2 = new Tips(null)
+  check('tips: opponent with the ball close → tackle', t2.frame(0.05, m, idle) === 'tackle', failures, String(t2.tip))
+  t2.frame(0.05, m, { ...idle, tackle: true })
+  check('tips: pressing tackle counts', t2.tip === null, failures, String(t2.tip))
+
+  // The lesson: gates, then passing after a goal and a short wait, then the match.
+  const begun: (string | null)[] = []
+  let finished = false
+  const learn = new Learn({ begin: (d) => void begun.push(d), finished: () => (finished = true) })
+  m.trainingGoals = 0
+  learn.start(m)
+  m.trainingGoals = 1
+  learn.frame(0.05, m)
+  for (let i = 0; i < 80; i++) learn.frame(0.05, m)
+  check('lesson: after a goal on to passing', begun.join() === 'gates,passing' && learn.step === 1, failures, begun.join())
+  learn.step = 2
+  m.phase = 'full'
+  learn.frame(0.05, m)
+  check('lesson: over at full time', finished && !learn.active, failures)
+}
+
+/** "Mijn speler": the mark after the match and its tip. */
+function reportChecks(failures: string[]): void {
+  const line = (o: Partial<Parameters<typeof playerReport>[0] & object>) => ({ name: 'Cas', number: 2, team: 0 as const, keeper: false, goals: 0, assists: 0, shots: 0, onTarget: 0, passes: 0, passesDone: 0, steals: 0, saves: 0, ...o })
+  const who = { name: 'Cas', number: 2, team: 0 as const, role: 'ST' as const }
+  const star = playerReport(line({ goals: 2, assists: 1, shots: 4, onTarget: 3, passes: 8, passesDone: 7 }), who, [3, 1])
+  const quiet = playerReport(null, who, [0, 2])
+  check('report: a big match gets a high mark', star.grade >= 8.5 && star.notes[0] === '2 goals', failures, `${star.grade} ${star.notes.join(',')}`)
+  check('report: an empty match gets a low mark and a tip', quiet.grade < 6 && quiet.advice.includes('Vraag de bal'), failures, `${quiet.grade} ${quiet.advice}`)
+  const wild = playerReport(line({ passes: 10, passesDone: 3, shots: 1 }), { ...who, role: 'CM' }, [1, 1])
+  check('report: many lost passes → look up first', wild.advice.startsWith('Kijk eerst op'), failures, wild.advice)
+  check('report: marks in halves between 3 and 10', [star, quiet, wild].every((r) => r.grade >= 3 && r.grade <= 10 && Number.isInteger(r.grade * 2)), failures)
 }

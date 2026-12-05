@@ -1,6 +1,7 @@
-import { SHOT_FROM, type Match } from '../sim/match'
+import type { Match } from '../sim/match'
+import { SHOT_FROM } from '../sim/control'
 import { MODE, PITCH } from '../sim/pitch'
-import type { Device } from '../sim/types'
+import type { Device, Role } from '../sim/types'
 import { specialityOf } from '../sim/skills'
 import { DIFFICULTIES, DIFFICULTY_ORDER, type DifficultyId } from '../sim/difficulty'
 import { css, OPPONENTS, OPPONENT_ORDER, type OpponentId } from '../sim/teams'
@@ -12,6 +13,7 @@ import { WEATHER_LABEL, WEATHER_ORDER, type WeatherId } from '../sim/weather'
 import { DRILLS } from '../sim/drills'
 import { bindingLabel, DEFAULT_BINDINGS, type Bindings, type KeyAction } from '../input/keymap'
 import { teamShape } from '../sim/player'
+import type { TipId } from '../game/tips'
 
 /**
  * Key labels by physical key (event.code). The game is played mostly in Belgium, so the
@@ -59,36 +61,51 @@ export function keysOf(b: Bindings, action: KeyAction): string {
   return labels.filter((l) => !labels.some((o) => o !== l && l.startsWith(`${o} `))).join(' of ')
 }
 
-function keyboardHints(b: Bindings): string[] {
-  const one = (a: KeyAction) => bindingLabel(b[a][0], keyLetter)
-  const moveKeys = `${one('up')} ${one('left')} ${one('down')} ${one('right')}`
-  const arrows = ['up', 'down', 'left', 'right'].every((a, i) => b[a as KeyAction].includes(['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'][i]))
-  return [
-    arrows && !moveKeys.includes('↑') ? `${moveKeys} of pijltjes: lopen` : `${moveKeys}: lopen`,
-    `${keysOf(b, 'sprint')} sprinten (beperkt!)`,
-    `${keysOf(b, 'pass')} over de grond — tik = pass, inhouden = schot`,
-    `${keysOf(b, 'lift')} door de lucht — tik = chip, inhouden = hoog (hoge bal bij een speler = fout, enkel op doel)`,
-    `${keysOf(b, 'tackle')} tackelen`,
-    `${keysOf(b, 'switch')} andere speler`,
-    `${keysOf(b, 'camera')} camera (3 standpunten)`,
-    '+ / − of muiswiel inzoomen / uitzoomen',
-    'M geluid aan/uit',
-    'Esc menu',
-  ]
+/** Position names for "Mijn speler", by the short label of the line-up. */
+const POSITION_NAME: Record<string, string> = {
+  K: 'Keeper',
+  LV: 'Linksachter',
+  CV: 'Centrale verdediger',
+  LCV: 'Centrale verdediger links',
+  RCV: 'Centrale verdediger rechts',
+  RV: 'Rechtsachter',
+  LM: 'Linkermiddenveld',
+  CM: 'Centraal middenveld',
+  RM: 'Rechtermiddenveld',
+  LS: 'Linkerspits',
+  SP: 'Spits',
+  RS: 'Rechterspits',
 }
 
-const PAD = [
-  'Linkerstick lopen',
-  'RT sprinten (beperkt!)',
-  'Rechterstick richten',
-  'A over de grond — tik = pass, inhouden = schot',
-  'B door de lucht — tik = chip, inhouden = hoog (enkel op doel)',
-  'X tackelen',
-  'LB andere speler',
-  'RB camera',
-  'Kruisje ↑ / ↓ inzoomen / uitzoomen',
-  'Start menu',
-]
+/** A tip (tips.ts) in words, with the keys or buttons of the device in use. */
+function tipText(id: TipId, device: Device, b: Bindings): string {
+  const k = (a: KeyAction) => `<b>${keysOf(b, a)}</b>`
+  const pad = device === 'gamepad'
+  const touch = device === 'touch'
+  const btn = (keys: string, padBtn: string, touchBtn: string) => `<b>${pad ? padBtn : touch ? touchBtn : keys}</b>`
+  const moveKeys = `${bindingLabel(b.up[0], keyLetter)} ${bindingLabel(b.left[0], keyLetter)} ${bindingLabel(b.down[0], keyLetter)} ${bindingLabel(b.right[0], keyLetter)}`
+  const pass = btn(keysOf(b, 'pass'), 'A', 'GROND')
+  switch (id) {
+    case 'move':
+      return `${btn(`${moveKeys}</b> of de <b>pijltjes`, 'linkerstick', 'joystick')}: lopen`
+    case 'pass':
+      return `Tik ${pass}: pass naar een ploegmaat`
+    case 'shoot':
+      return `In de cirkel! <b>Hou</b> ${pass} <b>in</b> en laat los: schieten`
+    case 'lift':
+      return `Iemand voor je? Tik ${btn(keysOf(b, 'lift'), 'B', 'LUCHT')}: de bal door de lucht`
+    case 'tackle':
+      return `${pad || touch ? btn('', 'X', 'TACKLE') : k('tackle')}: tackelen, pak de bal af!`
+    case 'switch':
+      return `${pad || touch ? btn('', 'LB', 'WISSEL') : k('switch')}: wissel naar een speler dichter bij de bal`
+    case 'sprint':
+      return `Hou ${pad || touch ? btn('', 'RT', 'SPRINT') : k('sprint')} in: sprinten (niet te lang!)`
+    case 'call':
+      return `Tik ${pass}: vraag de bal aan je ploegmaat`
+    case 'setpiece':
+      return `Jij neemt de bal: tik ${pass} om hem in te spelen`
+  }
+}
 
 export type MenuMode = 'start' | 'pause'
 
@@ -130,6 +147,12 @@ export interface MenuHandlers {
   onTrainingTab(): void
   /** Open the key settings. */
   onKeys(): void
+  /** Open the sticker album. */
+  onAlbum(): void
+  /** Start "Leer spelen". */
+  onLearn(): void
+  /** "Mijn speler": the position to play (null = the whole team). */
+  onMyRole(role: Role | null): void
   /** From the pause menu back to the start menu (to pick another sport, training, ...). */
   onMainMenu(): void
 }
@@ -221,6 +244,9 @@ export class Hud {
         </div>
         <div class="fulltime" data-slot="fulltime"></div>
         <div class="tiptoast" data-slot="tip"></div>
+        <div class="ctip" data-ctip></div>
+        <div class="learnpill" data-learn></div>
+        <div class="stoast" data-slot="stickers"></div>
         <div class="banner" data-banner><div class="stripe"></div><span data-banner-text></span><em data-scorer></em></div>
       </div>
       <div id="menu">
@@ -232,7 +258,10 @@ export class Hud {
               <button data-sport="tennis">Tennis</button>
               <button data-sport="padel">Padel</button>
             </div>
-            <button class="mq" data-helpbtn title="Besturing &amp; regels">?</button>
+            <div class="mbtns">
+              <button class="malb" data-albumbtn title="Stickeralbum">Album</button>
+              <button class="mq" data-helpbtn title="Besturing &amp; regels">?</button>
+            </div>
             <div class="mtabs">
               <button data-tabbtn="match">Wedstrijd<small data-matchsmall>tegen de computer</small></button>
               <button data-tabbtn="training">Training<small>5 oefeningen</small></button>
@@ -253,6 +282,7 @@ export class Hud {
                 <div class="actions">
                   <button class="primary" data-resume>Verder spelen</button>
                   <button class="primary" data-start>Start wedstrijd</button>
+                  <button class="secondary" data-learnbtn title="Nieuw? Leer de knoppen in drie korte stappen: dribbelen, passen en een makkelijke wedstrijd">Leer spelen</button>
                   <button class="secondary" data-tomenu>Naar het menu</button>
                   <button class="secondary" data-mpleave>Multiplayer verlaten</button>
                 </div>
@@ -298,13 +328,19 @@ export class Hud {
               </div>
               <div class="mrow" data-show="match training tournament tennis padel"><span class="pick">Niveau</span><div class="mopts">${cards}</div></div>
               <div class="mrow" data-show="match training tennis padel"><span class="pick">Tegenstander</span><div class="mopts two">${opponents}</div></div>
-              <div class="mrow" data-show="match tournament"><span class="pick">Tactiek</span>
+              <button type="button" class="mmore" data-morebtn data-show="match training tournament" title="Tactiek, mijn speler, weer en shoot-out"><span>Meer keuzes</span><small data-moresum></small><i>▾</i></button>
+              <div class="mrow" data-extra data-show="match tournament"><span class="pick">Tactiek</span>
                 <div class="mpair">
                   <select data-formation title="Opstelling van Gantoise"></select>
                   <select data-style title="Speelstijl van Gantoise">${STYLE_ORDER.map((id) => `<option value="${id}" title="${STYLES[id].blurb}">${STYLES[id].label}</option>`).join('')}</select>
                 </div>
               </div>
-              <div class="mrow" data-show="match training tournament"><span class="pick">Weer</span>
+              <div class="mrow" data-extra data-show="match tournament"><span class="pick">Speler</span>
+                <div class="mpair one">
+                  <select data-myrole title="Mijn speler: speel de hele wedstrijd één positie, met één speler (niet wisselen)"></select>
+                </div>
+              </div>
+              <div class="mrow" data-extra data-show="match training tournament"><span class="pick">Weer</span>
                 <div class="mpair">
                   <select data-weather title="Weer en tijdstip (in de zaal is het altijd droog)">${WEATHER_ORDER.map((id) => `<option value="${id}">${WEATHER_LABEL[id]}</option>`).join('')}</select>
                   <select data-shootout data-show="match" title="Wat er gebeurt bij een gelijkspel">
@@ -331,6 +367,16 @@ export class Hud {
           <a class="adminlink" href="/admin" target="_blank" rel="noopener">Beheer (statistieken)</a>
           </div>
           <div class="mkeys" data-slot="keys"></div>
+          <div class="malbum" data-slot="album"></div>
+          <div class="mpop" data-mpop>
+            <div>
+              <h2>Positiespel</h2>
+              <h3>Mijn speler: <span data-mpopwhat></span></h3>
+              <p>Hiermee train je <b>positiespel</b>. Je speelt de hele wedstrijd één speler, op die positie. Wisselen naar een ploegmaat kan niet.</p>
+              <p>Het is belangrijk dat je <b>je positie aanhoudt</b>: blijf zoveel mogelijk op je plek, ook als de bal ver weg is. Zo staat de ploeg goed verdeeld en vinden je ploegmaats je. Heeft een ploegmaat de bal, tik dan op pass om de bal te vragen.</p>
+              <div class="actions"><button class="primary" data-mpopok>Begrepen</button><button class="secondary" data-mpopteam>Toch de hele ploeg</button></div>
+            </div>
+          </div>
         </div>
       </div>`
     this.root = parent
@@ -402,6 +448,8 @@ export class Hud {
     }
     q('[data-helpbtn]').addEventListener('click', () => this.card.classList.toggle('help'))
     q('[data-keysbtn]').addEventListener('click', () => handlers.onKeys())
+    q('[data-albumbtn]').addEventListener('click', () => handlers.onAlbum())
+    q('[data-learnbtn]').addEventListener('click', () => handlers.onLearn())
     this.formation = q('[data-formation]') as HTMLSelectElement
     this.style = q('[data-style]') as HTMLSelectElement
     const tactic = () => handlers.onTactic({ formation: this.formation.value as Tactic['formation'], style: this.style.value as Tactic['style'] })
@@ -409,10 +457,38 @@ export class Hud {
     this.style.addEventListener('change', tactic)
     this.weather = q('[data-weather]') as HTMLSelectElement
     this.weather.addEventListener('change', () => handlers.onWeather(this.weather.value as WeatherId))
+    this.myRole = q('[data-myrole]') as HTMLSelectElement
+    this.myRole.addEventListener('change', () => {
+      const role = (this.myRole.value || null) as Role | null
+      handlers.onMyRole(role)
+      if (role) this.explainPosition()
+    })
+    this.root.querySelector('[data-mpop]')?.addEventListener('click', (e) => {
+      const t = e.target as HTMLElement
+      if (t.closest('[data-mpopok]')) this.card.classList.remove('mpopopen')
+      else if (t.closest('[data-mpopteam]')) {
+        this.card.classList.remove('mpopopen')
+        this.myRole.value = ''
+        handlers.onMyRole(null)
+        this.moreSummary()
+      }
+    })
     this.shootout = q('[data-shootout]') as HTMLSelectElement
     this.shootout.addEventListener('change', () => handlers.onShootout(this.shootout.value === '1'))
     // Arrow keys in these lists change the choice; they must not also change the level behind it.
-    for (const el of [this.formation, this.style, this.weather, this.shootout]) el.addEventListener('keydown', (e) => e.stopPropagation())
+    for (const el of [this.formation, this.style, this.weather, this.shootout, this.myRole]) {
+      el.addEventListener('keydown', (e) => e.stopPropagation())
+      el.addEventListener('change', () => this.moreSummary())
+    }
+    // The optional choices fold away behind "Meer keuzes" (the button shows what is chosen).
+    const more = q('[data-morebtn]')
+    more.addEventListener('click', () => {
+      const set = more.closest('.mset') as HTMLElement
+      set.classList.toggle('more')
+      const open = set.classList.contains('more')
+      more.classList.toggle('open', open)
+      if (open) set.scrollTo({ top: more.offsetTop - set.offsetTop - 8, behavior: 'smooth' })
+    })
     this.onTab = (tab) => {
       if (tab === 'tournament') handlers.onTournamentTab()
       if (tab === 'training') handlers.onTrainingTab()
@@ -481,14 +557,33 @@ export class Hud {
     this.formation.innerHTML = FORMATION_ORDER.map((id) => `<option value="${id}" title="${FORMATIONS[id].blurb}">${FORMATIONS[id].label[size]} · ${FORMATIONS[id].blurb.split(':')[0]}</option>`).join('')
     this.formation.value = t.formation
     this.style.value = t.style
+    this.moreSummary()
   }
 
   selectWeather(id: WeatherId): void {
     this.weather.value = id
+    this.moreSummary()
   }
 
   selectShootout(on: boolean): void {
     this.shootout.value = on ? '1' : '0'
+    this.moreSummary()
+  }
+
+  /** A fixed position was chosen: what it is for, before playing. */
+  private explainPosition(): void {
+    const name = (this.myRole.selectedOptions[0]?.textContent ?? '').replace('Mijn speler: ', '')
+    const what = this.root.querySelector('[data-mpopwhat]')
+    if (what) what.textContent = name
+    this.card.classList.add('mpopopen')
+  }
+
+  /** What is chosen under "Meer keuzes", in short, on the button. */
+  private moreSummary(): void {
+    const text = (s: HTMLSelectElement | undefined) => s?.selectedOptions[0]?.textContent ?? ''
+    const parts = [text(this.formation).split(' · ')[0], text(this.myRole).replace('Mijn speler: ', ''), text(this.weather)]
+    const el = this.root.querySelector('[data-moresum]')
+    if (el) el.textContent = parts.filter(Boolean).join(' · ')
   }
 
   /** The menu's settings can't be changed (online: the room decides). */
@@ -738,6 +833,7 @@ export class Hud {
     this.startBtn.style.display = this.multiplayer ? 'none' : ''
     // Paused alone: also back to the start menu (online: "Multiplayer verlaten" does that).
     ;(this.root.querySelector('[data-tomenu]') as HTMLElement).style.display = mode === 'pause' && !this.multiplayer ? '' : 'none'
+    ;(this.root.querySelector('[data-learnbtn]') as HTMLElement).style.display = mode === 'start' && !this.multiplayer ? '' : 'none'
     this.select(selected)
   }
 
@@ -787,6 +883,39 @@ export class Hud {
     this.summarise()
   }
 
+  private tipShown = ''
+  private myRole!: HTMLSelectElement
+
+  /** "Mijn speler": the positions on the field in this game form, and the choice. */
+  selectMyRole(roles: readonly { role: Role; label: string }[], role: Role | null): void {
+    this.myRole.innerHTML = `<option value="">Hele ploeg (wisselen)</option>${roles.map((r) => `<option value="${r.role}">Mijn speler: ${POSITION_NAME[r.label] ?? r.label}</option>`).join('')}`
+    // A position that sits out here (the hall): the game puts the user in another one.
+    this.myRole.value = role && roles.some((r) => r.role === role) ? role : role ? (roles.find((r) => r.role === 'ST') ?? roles[roles.length - 1]).role : ''
+    this.moreSummary()
+  }
+  private learnShown = ''
+
+  /** The "Leer spelen" step under way ('' for none). */
+  showLearn(text: string): void {
+    if (text === this.learnShown) return
+    this.learnShown = text
+    const el = this.root.querySelector('[data-learn]') as HTMLElement
+    el.textContent = text
+    el.classList.toggle('show', !!text)
+  }
+
+  /** The tip of the moment (null: none). */
+  showTip(id: TipId | null, device: Device): void {
+    // A tablet or phone shows its buttons on screen: name those, also before the first tap on them.
+    const shown: Device = device !== 'gamepad' && document.body.classList.contains('touch') ? 'touch' : device
+    const html = id ? tipText(id, shown, this.bindings) : ''
+    if (html === this.tipShown) return
+    this.tipShown = html
+    const el = this.root.querySelector('[data-ctip]') as HTMLElement
+    if (html) el.innerHTML = `<span>Tip</span><div>${html}</div>`
+    el.classList.toggle('show', !!html)
+  }
+
   update(match: Match, device: Device, padConnected: boolean): void {
     const secs = Math.ceil(match.clock)
     const m = Math.floor(secs / 60)
@@ -829,7 +958,8 @@ export class Hud {
     this.staminaText.textContent = player.exhausted > 0 ? 'UITGEPUT — je loopt trager' : player.stamina < 0.3 ? 'bijna op' : ''
     // On a tablet the buttons are on screen, so the key list is hidden.
     this.hints.style.display = device === 'touch' || document.body.classList.contains('touch') ? 'none' : ''
-    const lines = [...(device === 'gamepad' ? PAD : keyboardHints(this.bindings)), ...(this.multiplayer && device !== 'gamepad' ? ['Enter chatten'] : [])]
+    // The keys come as tips when they are useful (tips.ts); all of them are under "?" in the menu.
+    const lines = [...(this.multiplayer && device !== 'gamepad' ? ['Enter chatten'] : []), device === 'gamepad' ? 'Start menu' : 'Esc menu']
     const extra = padConnected && device === 'keyboard' ? 'Controller verbonden' : ''
     this.hints.innerHTML = [extra, ...lines].filter(Boolean).map((l) => `<div>${l}</div>`).join('')
 

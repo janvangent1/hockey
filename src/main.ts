@@ -16,11 +16,12 @@ import { Sound } from './render/audio'
 import { Replay } from './render/replay'
 import { Announcer } from './render/announcer'
 import { fallBackToWebgl, GFX } from './render/gfx'
-import { INTRO, Match } from './sim/match'
+import { Match } from './sim/match'
+import { INTRO } from './sim/ceremony'
 import { DIFFICULTIES, DIFFICULTY_ORDER, VERSUS, type DifficultyId } from './sim/difficulty'
 import { OPPONENTS, OPPONENT_ORDER, type OpponentId, type OpponentTeam } from './sim/teams'
 import { MODE, setGameMode, type GameMode } from './sim/pitch'
-import { setCategory, type CategoryId } from './sim/category'
+import { category, setCategory, type CategoryId } from './sim/category'
 import { setWeather, WEATHER, wetPitch, type WeatherId } from './sim/weather'
 import type { Tactic } from './sim/tactics'
 import { HOME_NAME, HOME_SHORT } from './sim/player'
@@ -37,6 +38,13 @@ import { aimWithMouse } from './game/mouse-aim'
 import { LobbyNotice } from './game/lobby-notice'
 import { FullTime } from './ui/fulltime'
 import { KeysView } from './ui/keys-view'
+import { AlbumView, StickerToast } from './ui/album-view'
+import { Album, MatchWatch, type MatchFacts } from './game/album'
+import { Tips } from './game/tips'
+import { playerReport, type PlayerReport } from './sim/stats'
+import { Learn } from './game/learn'
+import { teamShape } from './sim/player'
+import { parkedRoles } from './sim/squad'
 import { LineupCard } from './ui/lineup'
 
 /*
@@ -67,7 +75,9 @@ const hud = new Hud(app, {
   onPause: () => {
     if (g.menuMode === null) openPause()
   },
-  onStart: () => restartFromMenu(),
+  // Paused: "Opnieuw beginnen" (the same thing again). Start menu: "Start wedstrijd" is a match,
+  // also after a training or "Leer spelen".
+  onStart: () => (g.menuMode === 'pause' ? restartFromMenu() : startFromMenu()),
   onResume: () => resume(),
   onMultiplayer: () => online.open(),
   onLeaveMultiplayer: () => online.leave(),
@@ -97,7 +107,20 @@ const hud = new Hud(app, {
   onTournamentTab: () => cup.render(),
   onTrainingTab: () => training.render(),
   onKeys: () => keysView.show(settings.bindings),
-  onMainMenu: () => showStart(match.training ? 'training' : cup.playing ? 'tournament' : 'match'),
+  onAlbum: () => albumView.show(),
+  // Only remember it: rebuilding the list while it is in use would undo the choice.
+  onMyRole: (role) => {
+    settings.myRole = role
+    settings.save()
+  },
+
+  onLearn: () => {
+    if (online.playing) return
+    tips.force = true
+    learn.start(match)
+  },
+  // After (part of) "Leer spelen" the match sheet, so "Start wedstrijd" is right there.
+  onMainMenu: () => showStart(learn.active ? 'match' : match.training ? 'training' : cup.playing ? 'tournament' : 'match'),
 })
 const canvas = hud.canvas()
 // Soft darkening towards the screen edges, as on TV. Plain CSS above the canvas and below the
@@ -167,6 +190,7 @@ hud.selectMode(settings.mode)
 hud.selectCategory(settings.category)
 hud.selectTactic(settings.tactic)
 hud.selectWeather(settings.weather)
+refreshMyPlayer()
 hud.selectShootout(settings.shootout)
 hud.selectRacketLength(settings.racketGames)
 hud.selectRacketAuto(settings.racketAuto)
@@ -215,6 +239,43 @@ const fullscreen = new AutoFullscreen()
 /** Ignore pass/shoot until the buttons used to leave the menu are let go. */
 let swallow = false
 
+/* The sticker album: stickers come in at full time, after a training, a tennis or padel win, ... */
+const album = new Album()
+const albumWatch = new MatchWatch()
+const albumView = new AlbumView(hud.slot('album'), app.querySelector('#menu .menuA') as HTMLElement, album, app.querySelector('[data-albumbtn]') as HTMLElement)
+const stickerToast = new StickerToast(hud.slot('stickers'))
+/** One tip at the right moment, until the player knows it (tips.ts). */
+const tips = new Tips()
+/** "Leer spelen": the gates, passing, then a match on easy, with all the tips (learn.ts). */
+const learn = new Learn({
+  begin: (drill) => {
+    if (drill) {
+      settings.drill = drill
+      startTraining()
+    } else startMatch()
+    match.difficulty = DIFFICULTIES.easy
+  },
+  finished: () => {
+    tips.force = false
+    earn(['learned'])
+  },
+})
+
+/** Something else was chosen: the lesson is over. */
+function leaveLesson(): void {
+  if (learn.starting || !learn.active) return
+  learn.stop()
+  tips.force = false
+}
+
+/** Stick in earned stickers; the new ones are marked in the album and (`toast`) shown at once. */
+function earn(ids: readonly string[], toast = true): string[] {
+  const fresh = album.award(ids)
+  albumView.added(fresh)
+  if (toast) stickerToast.push(fresh)
+  return fresh
+}
+
 const g: Game = {
   app,
   canvas,
@@ -243,6 +304,7 @@ const g: Game = {
     swallow = true
   },
   warmUp: () => warmUp(),
+  earn: (ids) => earn(ids),
 }
 
 const racket = new RacketMode(g)
@@ -427,6 +489,14 @@ function selectWeather(id: WeatherId): void {
 function refreshSheets(): void {
   if (hud.tab === 'training') training.render()
   if (hud.tab === 'tournament') cup.render()
+  refreshMyPlayer()
+}
+
+/** "Mijn speler": the choices for this age (its squad) and game form (the positions on the field). */
+function refreshMyPlayer(): void {
+  const out = parkedRoles()
+  const roles = teamShape().filter((s) => !out.includes(s.role))
+  hud.selectMyRole(roles, settings.myRole)
 }
 
 function cycleOpponent(): void {
@@ -444,6 +514,8 @@ function cycle(dir: number): void {
  * against each other).
  */
 function useSettings(game: GameMode, difficulty: DifficultyId | null, opponent: OpponentId, cat: CategoryId, weather: WeatherId): void {
+  // Online everyone plays the whole team.
+  match.myRole = null
   const rebuild = MODE.indoor !== (game === 'indoor') || match.opponent.id !== opponent || WEATHER.id !== weather
   setGameMode(game)
   hud.selectMode(game)
@@ -483,9 +555,13 @@ function closeMenu(): void {
 /** `tournament`: one of the tournament's matches (a level final goes to a shoot-out). */
 function startMatch(tournament = false, final = false): void {
   if (online.playing) return
+  leaveLesson()
   racket.end()
   cup.playing = tournament
   fullTimeExtra = ''
+  fullTimeStickers = []
+  albumWatch.reset()
+  match.myRole = learn.active ? null : settings.myRole
   match.difficulty = DIFFICULTIES[settings.difficulty]
   match.shootoutOnDraw = tournament ? final : settings.shootout
   match.restartOnPress = !tournament
@@ -500,6 +576,8 @@ function startMatch(tournament = false, final = false): void {
 
 function startTraining(): void {
   if (online.playing) return
+  leaveLesson()
+  match.myRole = null
   racket.end()
   cup.playing = false
   match.difficulty = DIFFICULTIES[settings.difficulty]
@@ -516,7 +594,10 @@ function startTraining(): void {
 
 /** "Opnieuw beginnen" in the pause menu (and R): the same thing again. */
 function restartFromMenu(): void {
-  if (racket.current) racket.start(racket.current.sport)
+  // "Leer spelen" is never required: only "Opnieuw beginnen" in the pause menu repeats its step;
+  // "Start wedstrijd" always starts a match.
+  if (learn.active && g.menuMode === 'pause') learn.again(match)
+  else if (racket.current) racket.start(racket.current.sport)
   else if (match.training) startTraining()
   else if (cup.playing) cup.play()
   else startMatch()
@@ -534,6 +615,7 @@ function openPause(): void {
   announcer.stop()
   fullTime.hide()
   keysView.close()
+  albumView.close()
   // Tennis or padel: its own pause sheet (carry on, start again, back to the menu), also when
   // the game pauses by itself because the window lost focus.
   if (racket.current) hud.showRacketPause(racket.current.sport, settings.difficulty, racket.current.online !== null)
@@ -542,6 +624,8 @@ function openPause(): void {
 
 /** The start menu, on a sheet (default: the one that was open). */
 function showStart(tab?: MenuTab): void {
+  // Back to the start menu: the lesson is over (it can be started again from the menu).
+  leaveLesson()
   g.menuMode = 'start'
   fullTime.hide()
   hud.showMenu('start', settings.difficulty)
@@ -562,7 +646,7 @@ window.addEventListener('keydown', (event) => {
     else restartFromMenu()
     return
   }
-  if (g.menuMode === null || online.lobby.visible || keysView.open) return
+  if (g.menuMode === null || online.lobby.visible || keysView.open || albumView.open) return
   if (event.repeat) return
   if (online.playing) {
     // Only resuming: the match settings belong to the room.
@@ -597,6 +681,7 @@ function menuInput(actions: InputActions): void {
   if (online.lobby.visible) return
   if (actions.menu) {
     if (keysView.open) keysView.close()
+    else if (albumView.open) albumView.close()
     else resume()
     return
   }
@@ -713,13 +798,49 @@ function touchpadTip(): void {
 
 /** The tournament news shown at full time of a tournament match ('' otherwise). */
 let fullTimeExtra = ''
+/** Album stickers earned with the match that just ended. */
+let fullTimeStickers: string[] = []
+/** "Mijn speler": the mark for the user's player in the match that just ended. */
+let fullTimeReport: PlayerReport | null = null
 let wasFull = false
+
+/** The finished match as the album sees it, from the user's side. */
+function matchFacts(): MatchFacts {
+  const me = match.userTeam
+  const them = me === 0 ? 1 : 0
+  const so = match.shootoutScore
+  return {
+    score: [match.score[me], match.score[them]],
+    shootout: so ? [so[me], so[them]] : null,
+    difficulty: match.difficulty.id,
+    indoor: MODE.indoor,
+    weather: WEATHER.id,
+    opponent: match.opponent.id,
+    scorers: match.stats.goalsOf(me),
+    setPieceGoals: albumWatch.setPieceGoals,
+    trailed: albumWatch.trailed,
+    category: category().id,
+  }
+}
 
 /** Full time: the statistics screen; in the tournament the result goes in first. */
 function fullTimeFrame(): void {
   const full = match.phase === 'full' && !match.training
   if (full && !wasFull) {
-    fullTimeExtra = cup.playing ? cup.finish(match) : ''
+    const inCup = cup.playing
+    fullTimeExtra = inCup ? cup.finish(match) : ''
+    // Alone against the computer: the stickers this match earned (shown on the full-time screen).
+    fullTimeStickers = []
+    fullTimeReport = null
+    if (online.role === null && match.mySlot >= 0) {
+      const p = match.players[match.mySlot]
+      fullTimeReport = playerReport(match.stats.lineOf(p.team, p.name), p, match.score)
+    }
+    if (online.role === null) {
+      fullTimeStickers = album.recordMatch(matchFacts())
+      if (inCup && cup.won) fullTimeStickers.push(...album.award(['cup']))
+      albumView.added(fullTimeStickers)
+    }
   }
   wasFull = full
   const wanted = full && g.menuMode === null && !replay.playing && !racket.active
@@ -729,6 +850,8 @@ function fullTimeFrame(): void {
       extra: fullTimeExtra || undefined,
       again: fullTimeExtra ? null : guest ? null : 'Opnieuw spelen',
       next: fullTimeExtra ? 'Verder in het toernooi' : null,
+      stickers: fullTimeStickers,
+      report: fullTimeReport,
     })
   } else if (!wanted && fullTime.visible) fullTime.hide()
 }
@@ -776,10 +899,17 @@ function frame(now: number): void {
   const dt = Math.min(0.05, (now - last) / 1000) * debug.timeScale
   last = now
   let actions = controls.sample()
+  /** This frame's input as it came in (for the tips: what the player pressed). */
+  const pressed = actions
   sound.setRain(wetPitch() && !racket.active)
+  // Hockey, tennis or padel with others: the online sticker.
+  if (online.playing && !album.has('online')) earn(['online'])
   if (racket.active) {
     // Tennis or padel: its own little loop; the hockey match waits.
     racket.frame(dt, actions)
+    hud.showTip(null, controls.lastDevice)
+    leaveLesson()
+    hud.showLearn('')
     const t1 = performance.now()
     if (!holdPicture()) post.render()
     perf.report(now, frameMs, t1 - t0, performance.now() - t1, 0)
@@ -840,6 +970,15 @@ function frame(now: number): void {
   if (role === 'host') online.hostFrame(dt)
   reportMatch()
   training.watch(match)
+  if (role === null && !match.training) albumWatch.frame(match)
+  if (online.playing) leaveLesson()
+  if (g.menuMode === null) learn.frame(dt, match)
+  hud.showLearn(g.menuMode === null ? learn.label() : '')
+  if (g.menuMode === null && !replay.playing && !fullTime.visible && !hud.chatting) hud.showTip(tips.frame(dt, match, pressed), controls.lastDevice)
+  else {
+    tips.clear()
+    hud.showTip(null, controls.lastDevice)
+  }
   fullTimeFrame()
   // Solo matches keep the last seconds for a replay after a goal or foul (not in a shoot-out).
   if (role === null && !match.training && !match.session && !replay.playing && g.menuMode === null) {

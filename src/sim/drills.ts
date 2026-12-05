@@ -3,8 +3,9 @@ import type { Match } from './match'
 import { inCircle, PITCH } from './pitch'
 import { rules } from './category'
 import { settingsFor } from './difficulty'
+import { stickPoint } from './player'
 import { turfDrag } from './weather'
-import { penaltyCorner } from './rules'
+import { penaltyCorner, pointToSegment } from './rules'
 import { clamp, hypot } from './math'
 import type { Player, Role, TeamId } from './types'
 import { otherTeam } from './types'
@@ -167,29 +168,143 @@ abstract class Attempts implements Session {
 export const SHOOTOUT_SECONDS = 8
 const SHOOTOUT_ROUNDS = 5
 
+/** How a computer attacker takes on the keeper in a one-against-one (see OneOnOne). */
+type Move = 'shot' | 'feint' | 'round'
+
 /**
- * A computer attacker one against the keeper (keeper training, shoot-out): dribble in as the
- * computer does, then always shoot at goal from a decent spot, into the corner away from the keeper.
- * Soft and not far from the middle on easy, hard and close to the post on hard. (Left to itself
- * the computer dribbled right up to the goal line and often shot wide, worst in the small hall goal.)
- * Returns true while this attacker's ball is handled here.
+ * A computer attacker one against the keeper (shoot-out, keeper training), with the moves of the
+ * real game, one per attempt:
+ *  - shot: dribble in a little off-centre and hit it hard from the edge of the circle,
+ *  - feint: run at one side, cut back sharply the other way and shoot while the keeper is still
+ *    going the wrong way,
+ *  - round: dribble straight at the keeper, then take the ball round them and push it into the
+ *    open goal.
+ * Every shot goes where the keeper covers least: the point on the goal line furthest from the
+ * keeper's reach. Better attackers shoot harder, closer to the post and take the keeper on more
+ * often. (Before, the attacker always shot softly from 13 m close to the middle: a keeper who
+ * stood still in the middle saved every one on easy and normal.)
  */
-function attackerShoots(m: Match, carrier: Player, goalX: number, keeper: Player | undefined, elapsed: number): boolean {
-  const dist = hypot(carrier.x - goalX, carrier.z)
-  const level = settingsFor(1, m.difficulty)
-  const skill = clamp(level.vision, 0, 1)
-  // A weaker attacker shoots from further out: more time to react (the hall's circle is small).
-  const inRange = inCircle(carrier.x, carrier.z, goalX > 0) && dist < PITCH.circleR * (0.97 - 0.15 * skill)
-  if (!inRange && elapsed < 3.5) return true
-  if (carrier.think > 0) return true
-  const side = keeper && Math.abs(keeper.z) > 0.3 ? -Math.sign(keeper.z) : Math.random() < 0.5 ? -1 : 1
-  // Easy: about 16 m/s and not far from the middle (a keeper in the right place reaches it).
-  // Hard: about 24 m/s, close to the post.
-  const aimZ = side * PITCH.post * (0.15 + 0.6 * skill) + (Math.random() * 2 - 1) * (1 - skill) * 0.5
-  const power = 0.1 + 0.6 * skill + Math.random() * 0.08
-  const lift = skill > 0.6 && Math.random() < 0.35 ? 0.3 : 0
-  m.strike(carrier, goalX - carrier.x, aimZ - carrier.z, power, true, lift)
-  return true
+class OneOnOne {
+  readonly move: Move
+  /** The way the move goes first: +1 towards +z. */
+  private readonly side: number
+  /** Match time the cut (feint, round) began, or -1. */
+  private cutAt = -1
+  private cutSide = 1
+  /** Towards the goal along x: +1 or -1. */
+  private readonly dir: number
+
+  constructor(
+    readonly attacker: number,
+    private readonly goalX: number,
+    private readonly skill: number,
+    private readonly seconds: number,
+  ) {
+    this.dir = Math.sign(goalX)
+    const r = Math.random()
+    const shot = 0.45 - 0.2 * skill
+    this.move = r < shot ? 'shot' : r < shot + 0.3 ? 'feint' : 'round'
+    this.side = Math.random() < 0.5 ? -1 : 1
+  }
+
+  /** Distance from a point to the goal line, along the pitch. */
+  private toLine(x: number): number {
+    return (this.goalX - x) * this.dir
+  }
+
+  /** Where the attacker dribbles. */
+  desire(m: Match, p: Player, keeper: Player | undefined): Desire {
+    const circle = PITCH.circleR
+    const at = (fromLine: number, z: number): Desire => ({ x: this.goalX - this.dir * fromLine, z, sprint: true, face: null })
+    if (this.move === 'shot') return at(circle * 0.55, this.side * 1.4)
+    if (this.move === 'feint') {
+      const wide = Math.min(3.2, PITCH.post + 1.4)
+      if (this.cutAt < 0) {
+        // Run at one side; near the shooting distance, or out wide enough, cut back.
+        if (this.toLine(p.x) < circle * 0.75 || Math.abs(p.z - this.side * wide) < 0.6) this.cut(m, -this.side)
+        return at(circle * 0.5, this.side * wide)
+      }
+      return at(circle * 0.35, this.cutSide * wide)
+    }
+    // Round the keeper: straight at them, then past on the side with more room.
+    const kx = keeper?.x ?? this.goalX
+    const kz = keeper?.z ?? 0
+    if (this.cutAt < 0) {
+      const close = hypot(p.x - kx, p.z - kz) < 3.4 || this.toLine(p.x) < 4
+      if (close) this.cut(m, Math.abs(kz - p.z) > 0.3 ? Math.sign(p.z - kz) : this.side)
+      return { x: kx - this.dir * 0.5, z: kz, sprint: true, face: null }
+    }
+    // Beside the keeper, but in front of the goal line (a keeper on the line can't be passed behind).
+    const fromLine = Math.max(1.8, this.toLine(kx) - 0.6)
+    return at(fromLine, clamp(kz + this.cutSide * 2.8, -PITCH.post - 1.5, PITCH.post + 1.5))
+  }
+
+  private cut(m: Match, side: number): void {
+    this.cutAt = m.time
+    this.cutSide = side
+  }
+
+  /** Shoot now? Returns true while this attacker's ball is handled here (always). */
+  strike(m: Match, carrier: Player, keeper: Player | undefined, elapsed: number): boolean {
+    if (carrier.think > 0) return true
+    const fromLine = this.toLine(carrier.x)
+    const inside = inCircle(carrier.x, carrier.z, this.goalX > 0)
+    // Time running out: shoot whatever the move (a shot from outside the circle doesn't count).
+    const urgent = this.seconds - elapsed < 1.4
+    let power = 0
+    if (this.move === 'shot') {
+      if (inside && fromLine < PITCH.circleR * (0.85 - 0.15 * this.skill)) power = 0.62 + 0.33 * this.skill
+    } else if (this.move === 'feint') {
+      // Once across to the other side, while the keeper is still moving the wrong way.
+      const since = this.cutAt >= 0 ? m.time - this.cutAt : -1
+      const across = carrier.z * this.cutSide > 0.8
+      if (inside && since > 0.3 && (across || since > 0.9)) power = 0.55 + 0.35 * this.skill
+    } else if (this.cutAt >= 0) {
+      // Round the keeper: shoot once they are no longer between the ball and the goal.
+      const kx = keeper?.x ?? this.goalX
+      const kz = keeper?.z ?? 0
+      const past = Math.abs(carrier.z - kz) > 1.6 || this.toLine(carrier.x) < this.toLine(kx) + 0.4
+      if (inside && (past || m.time - this.cutAt > 1.4)) power = 0.4 + 0.3 * this.skill
+    }
+    if (power === 0 && urgent && inside) power = 0.6 + 0.3 * this.skill
+    if (power === 0) return true
+    // Aim from where the ball leaves: the stick, which is beside the player when they dribble
+    // sideways (aiming from the body sent those shots wide of the post).
+    const from = stickPoint(carrier)
+    const aimZ = this.openSpot(from, keeper)
+    const lift = rules().hitting && this.move === 'shot' && this.skill > 0.4 && Math.random() < 0.3 ? 0.3 : 0
+    m.strike(carrier, this.goalX - from.x, aimZ - from.z, Math.min(1, power + Math.random() * 0.06), true, lift)
+    return true
+  }
+
+  /**
+   * The point on the goal line the keeper covers least: of a row of points between the posts, the
+   * one whose shot line passes furthest from the keeper's body and stick. Weaker attackers aim
+   * less precisely.
+   */
+  private openSpot(from: { x: number; z: number }, keeper: Player | undefined): number {
+    const margin = 0.12 + 0.3 * (1 - this.skill)
+    const half = PITCH.post - margin
+    let best = 0
+    let bestGap = -1
+    for (let i = 0; i <= 8; i++) {
+      const z = -half + (2 * half * i) / 8
+      let gap = 10
+      if (keeper) {
+        const stick = stickPoint(keeper)
+        gap = Math.min(
+          pointToSegment(keeper.x, keeper.z, from.x, from.z, this.goalX, z),
+          pointToSegment(stick.x, stick.z, from.x, from.z, this.goalX, z) + 0.2,
+        )
+      }
+      if (gap > bestGap) {
+        bestGap = gap
+        best = z
+      }
+    }
+    const miss = (Math.random() * 2 - 1) * 0.45 * (1 - this.skill)
+    return clamp(best + miss, -PITCH.post + 0.05, PITCH.post - 0.05)
+  }
 }
 
 class Shootout extends Attempts {
@@ -198,6 +313,8 @@ class Shootout extends Attempts {
   private turn: TeamId = 0
   private first: TeamId = 0
   private attacker = -1
+  /** The computer attacker's move this attempt. */
+  private plan: OneOnOne | null = null
 
   constructor(private readonly inMatch: boolean) {
     super()
@@ -236,6 +353,7 @@ class Shootout extends Attempts {
     const keeper = m.players.find((p) => p.team === def && p.role === 'GK')
     if (!attacker || !keeper) return
     this.attacker = attacker.index
+    this.plan = new OneOnOne(attacker.index, goalX, clamp(settingsFor(att, m.difficulty).vision, 0, 1), SHOOTOUT_SECONDS)
     m.isolate([attacker.index, keeper.index])
     m.deadBall(goalX - PITCH.area23 + 0.8, 0)
     m.place(attacker, goalX - PITCH.area23, 0, 0)
@@ -306,11 +424,16 @@ class Shootout extends Attempts {
     this.show(m, { title: won ? `GEWONNEN ${g0}–${g1}` : `VERLOREN ${g0}–${g1}`, detail: 'Nog een shoot-out? Hij begint zo opnieuw.', good: won }, 5, (mm) => this.start(mm))
   }
 
-  /** The computer's attempts: a proper shot from a decent spot (see attackerShoots). */
+  /** The computer's attempts: a real one-against-one move (see OneOnOne). */
   ownsStrike(m: Match, carrier: Player): boolean {
-    if (carrier.index !== this.attacker || m.isHuman(carrier.index)) return false
+    if (!this.plan || carrier.index !== this.attacker || m.isHuman(carrier.index)) return false
     const keeper = m.players.find((p) => p.team !== carrier.team && p.role === 'GK')
-    return attackerShoots(m, carrier, PITCH.halfL, keeper, this.elapsed(m))
+    return this.plan.strike(m, carrier, keeper, this.elapsed(m))
+  }
+
+  desire(m: Match, p: Player): Desire | null {
+    if (!this.plan || this.paused || p.index !== this.attacker || m.ball.carrier !== p.index || m.isHuman(p.index)) return null
+    return this.plan.desire(m, p, m.players.find((q) => q.team !== p.team && q.role === 'GK'))
   }
 
   status(m: Match): string {
@@ -614,6 +737,7 @@ class KeeperDrill extends Attempts {
   private done = 0
   private saves = 0
   private attacker = -1
+  private plan: OneOnOne | null = null
 
   start(m: Match): void {
     this.done = 0
@@ -636,6 +760,7 @@ class KeeperDrill extends Attempts {
     // Inside the lines (the hall is much narrower than the field).
     const z = clamp(Math.sin(a) * r, -PITCH.halfW + 2.5, PITCH.halfW - 2.5)
     this.attacker = attacker.index
+    this.plan = new OneOnOne(attacker.index, goalX, clamp(settingsFor(1, m.difficulty).vision, 0, 1), KEEPER_SECONDS)
     m.deadBall(x, z)
     m.place(attacker, x + 0.8, z, Math.atan2(-z, goalX - x))
     m.place(keeper, goalX + 1, 0, 0)
@@ -644,14 +769,15 @@ class KeeperDrill extends Attempts {
     this.startedAt = m.time
   }
 
-  /**
-   * The attacker dribbles in (as the computer does) and always shoots at goal, into the corner away
-   * from the keeper: soft on easy so a save is within reach, hard and close to the post on hard.
-   * (The computer's own choice often shot wide on easy, leaving the keeper nothing to do.)
-   */
+  /** The attacker takes the keeper on with a real one-against-one move (see OneOnOne). */
   ownsStrike(m: Match, carrier: Player): boolean {
-    if (carrier.index !== this.attacker) return false
-    return attackerShoots(m, carrier, -PITCH.halfL, m.players[m.controlled], this.elapsed(m))
+    if (!this.plan || carrier.index !== this.attacker) return false
+    return this.plan.strike(m, carrier, m.players[m.controlled], this.elapsed(m))
+  }
+
+  desire(m: Match, p: Player): Desire | null {
+    if (!this.plan || this.paused || p.index !== this.attacker || m.ball.carrier !== p.index) return null
+    return this.plan.desire(m, p, m.players[m.controlled])
   }
 
   step(m: Match, prev: { x: number; y: number; z: number }): void {

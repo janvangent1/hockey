@@ -5,7 +5,8 @@
  * Only the device the player is using right now vibrates: a controller when they play with the
  * controller, the phone when they play with the touch buttons. Keyboard play has no vibration.
  */
-import type { Match, SimEvent } from '../sim/match'
+import type { Match } from '../sim/match'
+import type { SimEvent } from '../sim/events'
 import type { Device } from '../sim/types'
 
 /** One pulse: how long (ms) and how strong (0..1). A pattern alternates pulse and pause. */

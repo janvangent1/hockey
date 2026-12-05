@@ -1,5 +1,7 @@
 import type { Match } from '../sim/match'
-import { possessionPct, type StatsSummary, type TeamStats } from '../sim/stats'
+import { possessionPct, type PlayerReport, type StatsSummary, type TeamStats } from '../sim/stats'
+import { sticker } from '../game/album'
+import { stickerHtml } from './album-view'
 
 /**
  * The full-time screen: the score, who scored, the match statistics side by side and the player of
@@ -12,6 +14,10 @@ export interface FullTimeOptions {
   again: string | null
   /** A second button (tournament), or null. */
   next: string | null
+  /** Album stickers earned with this match. */
+  stickers?: readonly string[]
+  /** "Mijn speler": the mark for the user's player. */
+  report?: PlayerReport | null
 }
 
 const esc = (text: string): string => text.replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c] ?? c)
@@ -71,11 +77,24 @@ export class FullTime {
       ${row('Strafcorners', a.corners, b.corners)}
       ${row('Reddingen', a.saves, b.saves)}
       ${mom}
+      ${opts.report ? this.report(opts.report) : ''}
       ${opts.extra ? `<div class="ftextra">${esc(opts.extra)}</div>` : ''}
+      ${this.stickers(opts.stickers ?? [])}
       <div class="actions">${buttons}</div>
       <div class="fthint">${opts.next ? 'Enter: verder' : opts.again ? 'Enter: opnieuw spelen' : ''}</div>`
     this.el.classList.add('show')
     this.shown = true
+  }
+
+  private report(r: PlayerReport): string {
+    const mark = String(r.grade).replace('.', ',')
+    return `<div class="ftreport"><div class="grade">${mark}<small>/10</small></div><div><small>Jouw wedstrijd · ${esc(r.name)}</small><b>${r.notes.map(esc).join(' · ')}</b><span>${esc(r.advice)}</span></div></div>`
+  }
+
+  private stickers(ids: readonly string[]): string {
+    const list = ids.flatMap((id) => sticker(id) ?? [])
+    if (!list.length) return ''
+    return `<div class="ftstickers"><small>${list.length === 1 ? 'Nieuwe sticker!' : `${list.length} nieuwe stickers!`}</small><div class="stks">${list.map((s) => stickerHtml(s, true)).join('')}</div></div>`
   }
 
   hide(): void {

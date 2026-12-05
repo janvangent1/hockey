@@ -1,4 +1,4 @@
-import type { Player, TeamId } from './types'
+import type { Player, Role, TeamId } from './types'
 
 /**
  * Match statistics: ball possession, shots, passes, ball wins, corners and saves per team, and per
@@ -153,6 +153,16 @@ export class MatchStats {
     if (team !== null) this.team[team].possession += dt
   }
 
+  /** One player's numbers in the match under way (null: they did nothing that counts yet). */
+  lineOf(team: TeamId, name: string): PlayerLine | null {
+    return this.lines.get(`${team}:${name}`) ?? null
+  }
+
+  /** Goals per player of `team` (players who scored), e.g. for the sticker album. */
+  goalsOf(team: TeamId): { name: string; goals: number }[] {
+    return [...this.lines.values()].filter((l) => l.team === team && l.goals > 0).map((l) => ({ name: l.name, goals: l.goals }))
+  }
+
   summary(score: readonly [number, number]): StatsSummary {
     const lines = [...this.lines.values()]
     const scorers: [string[], string[]] = [[], []]
@@ -202,4 +212,50 @@ export function possessionPct(team: readonly [TeamStats, TeamStats]): [number, n
   if (total <= 0) return [50, 50]
   const home = Math.round((team[0].possession / total) * 100)
   return [home, 100 - home]
+}
+
+/** "Mijn speler": a mark out of 10 for the user's player, with what went well and one tip. */
+export interface PlayerReport {
+  name: string
+  number: number
+  /** Out of 10, in halves. */
+  grade: number
+  /** What the player did, e.g. "2 goals", "7 van 9 passes aangekomen". */
+  notes: string[]
+  /** One thing to try next time. */
+  advice: string
+}
+
+const ATTACKERS: readonly Role[] = ['LM', 'RM', 'LW', 'ST', 'RW']
+const DEFENDERS: readonly Role[] = ['LB', 'LCB', 'RCB', 'RB', 'CM']
+
+export function playerReport(line: PlayerLine | null, who: { name: string; number: number; team: TeamId; role: Role }, score: readonly [number, number]): PlayerReport {
+  const l: PlayerLine = line ?? { name: who.name, number: who.number, team: who.team, keeper: who.role === 'GK', goals: 0, assists: 0, shots: 0, onTarget: 0, passes: 0, passesDone: 0, steals: 0, saves: 0 }
+  const mine = score[who.team]
+  const theirs = score[who.team === 0 ? 1 : 0]
+  const keeper = who.role === 'GK'
+  let g = 6 + l.goals + l.assists * 0.7 + l.onTarget * 0.2 + l.steals * 0.3 + l.passesDone * 0.06 - Math.max(0, l.passes - l.passesDone) * 0.12 + l.saves * 0.35
+  g += mine > theirs ? 0.5 : mine < theirs ? -0.4 : 0
+  if (keeper) g -= theirs * 0.3
+  const grade = Math.round(Math.min(10, Math.max(3, g)) * 2) / 2
+  const notes: string[] = []
+  const count = (n: number, one: string, more: string) => {
+    if (n > 0) notes.push(`${n} ${n === 1 ? one : more}`)
+  }
+  count(l.goals, 'goal', 'goals')
+  count(l.assists, 'assist', 'assists')
+  if (keeper) count(l.saves, 'redding', 'reddingen')
+  if (l.passes > 0) notes.push(`${l.passesDone} van ${l.passes} passes aangekomen`)
+  if (l.shots > 0) notes.push(`${l.shots} ${l.shots === 1 ? 'schot' : 'schoten'}, ${l.onTarget} op doel`)
+  count(l.steals, 'keer de bal afgepakt', 'keer de bal afgepakt')
+  if (!notes.length) notes.push('weinig aan de bal')
+  let advice: string
+  if (keeper && theirs >= 3) advice = 'Blijf tussen de bal en het midden van je doel, en kom pas uit als de bal dichtbij is.'
+  else if (l.passes >= 4 && l.passesDone / l.passes < 0.6) advice = 'Kijk eerst op voor je passt: veel passes kwamen niet aan. De gouden ring toont wie vrij staat.'
+  else if (l.passes + l.shots === 0 && !keeper) advice = 'Vraag de bal: tik op pass als een ploegmaat de bal heeft, en loop je vrij.'
+  else if (ATTACKERS.includes(who.role) && l.shots === 0) advice = 'Kom je in de cirkel? Durf te schieten: hou de knop in en laat los.'
+  else if (DEFENDERS.includes(who.role) && l.steals === 0) advice = 'Ga vaker naar de bal toe en tackel als een tegenstander dichtbij is.'
+  else if (grade >= 8) advice = 'Topwedstrijd! Hou dat vast.'
+  else advice = 'Goed bezig. Volgende keer nog een assist?'
+  return { name: who.name, number: who.number, grade, notes, advice }
 }

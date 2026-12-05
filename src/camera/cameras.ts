@@ -1,5 +1,6 @@
 import * as THREE from 'three'
-import { INTRO, introLine, type Match } from '../sim/match'
+import type { Match } from '../sim/match'
+import { INTRO, introLine } from '../sim/ceremony'
 import { attacksPositive } from '../sim/player'
 import { PITCH } from '../sim/pitch'
 import type { Basis } from '../sim/types'

@@ -5,8 +5,9 @@
  */
 import * as THREE from 'three'
 import { ModelBody, type BodyTemplate } from '../render/body'
-import { footPhase, HAIR, KITS, legPhase, strideFor, type FootPhase, type Stride } from '../render/actors'
-import type { CourtSpot } from '../render/world'
+import { footPhase, legPhase, strideFor, type FootPhase, type Stride } from '../render/gait'
+import { HAIR, KITS } from '../render/rig'
+import type { CourtSpot } from '../render/world-common'
 import type { OpponentTeam } from '../sim/teams'
 import { FULL_CHARGE, type RacketGame, type RPlayer, type Sport } from './sim'
 

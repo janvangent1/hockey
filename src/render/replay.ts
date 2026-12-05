@@ -6,7 +6,10 @@
  * has shown the decision, the match is frozen and the recording is played back on a separate
  * copy of the match, so the real match state is never touched. Any button skips it.
  */
-import { CELEBRATE_SECONDS, Match, type NetSnapshot, type SimEvent, type UmpireSignal } from '../sim/match'
+import { Match } from '../sim/match'
+import { CELEBRATE_SECONDS } from '../sim/ceremony'
+import type { SimEvent, UmpireSignal } from '../sim/events'
+import type { NetSnapshot } from '../sim/net-snapshot'
 
 /** Recording rate (match seconds between snapshots). */
 const RECORD_EVERY = 1 / 30

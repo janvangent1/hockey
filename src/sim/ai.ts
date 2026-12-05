@@ -29,6 +29,8 @@ export interface AiSnapshot {
   carrier: number | null
   /** Players steered by a human (one alone, up to four in multiplayer). */
   humans: readonly number[]
+  /** "Mijn speler": the human who just asked for the ball (-1: nobody). */
+  calling?: number
   team0AttacksPositive: boolean
   difficulty: Difficulty
   /** Players sitting out (indoor 6 against 6): never picked by the computer. */
@@ -246,7 +248,10 @@ function dribblePoint(p: Player, view: AiSnapshot): { x: number; z: number; face
 export function desireFor(p: Player, view: AiSnapshot, pressing: Set<number>): Desire {
   if (p.role === 'GK') {
     const g = goalkeeperPoint(p, view)
-    return { x: g.x, z: g.z, sprint: dist(p.x, p.z, view.ballX, view.ballZ) < 18, face: null }
+    // A keeper stays square to the ball, as wide as possible: stepping sideways or backwards to
+    // the spot rather than turning round to run there.
+    const face = Math.atan2(view.ballZ - p.z, view.ballX - p.x)
+    return { x: g.x, z: g.z, sprint: dist(p.x, p.z, view.ballX, view.ballZ) < 18, face }
   }
 
   if (view.carrier === p.index) {
@@ -591,6 +596,8 @@ function passPower(d: number): number {
 
 interface Option extends Point {
   score: number
+  /** The team-mate the pass is for. */
+  mate: number
 }
 
 /**
@@ -624,7 +631,7 @@ function bestPass(p: Player, view: AiSnapshot, minDist: number, maxDist: number)
       if (room < 2) score -= 0.6
       // Never across the front of the own goal.
       if (inCircle(s.x, s.z, !attacksPos)) score -= 1.5
-      if (!best || score > best.score) best = { x: s.x, z: s.z, score }
+      if (!best || score > best.score) best = { x: s.x, z: s.z, score, mate: mate.index }
     }
   }
   return best
@@ -637,6 +644,29 @@ function passTo(p: Player, o: Point, level: Difficulty): StrikeChoice {
   return wobble({ dirX: dx / n, dirZ: dz / n, power: level.vision >= 0.3 ? passPower(n) : AI_PASS_POWER, shot: false }, level.passError)
 }
 
+/**
+ * "Mijn speler" with the ball: the team-mate who is free for a pass (the one the computer would
+ * pass to), or -1 when nobody is really free.
+ */
+export function openMate(p: Player, view: AiSnapshot): number {
+  const option = bestPass(p, view, 4, 30)
+  return option && option.score > 0.5 ? option.mate : -1
+}
+
+/** "Mijn speler" asked for the ball: a pass to them if the lane is not shut. */
+function passToCaller(p: Player, view: AiSnapshot, level: Difficulty): StrikeChoice | null {
+  const index = view.calling ?? -1
+  if (index < 0 || index === p.index) return null
+  const caller = view.players[index]
+  if (!caller || caller.team !== p.team) return null
+  const d = dist(caller.x, caller.z, p.x, p.z)
+  if (d < 3 || d > 35) return null
+  // Into their run, a little.
+  const lead = (d / 18) * 0.6
+  const spot = { x: caller.x + caller.vx * lead, z: caller.z + caller.vz * lead }
+  return laneMargin(view, p, spot.x, spot.z, p.team) > 0.4 ? passTo(p, spot, level) : null
+}
+
 /** A shot, a pass worth playing, or null while the carrier keeps dribbling. */
 export function chooseStrike(p: Player, view: AiSnapshot, mustRelease = false): StrikeChoice | null {
   const level = levelOf(p, view.difficulty)
@@ -646,6 +676,11 @@ export function chooseStrike(p: Player, view: AiSnapshot, mustRelease = false): 
   const inAttCircle = inCircle(p.x, p.z, attacksPos)
   const side = Math.abs(goalX - p.x)
   const pressure = spaceAt(view, p.team, p.x, p.z)
+  // A clear chance in the circle goes first; otherwise the player who asked gets it.
+  if (!(inAttCircle && side < 12 && Math.abs(p.z) < 6)) {
+    const called = passToCaller(p, view, level)
+    if (called) return called
+  }
 
   if (inAttCircle && side < 16 && Math.abs(p.z) < 9) {
     // A poor chance: from a narrow angle, or with a defender right in the line of the shot.

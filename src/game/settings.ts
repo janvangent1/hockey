@@ -6,6 +6,9 @@ import { cleanTactic, type Tactic } from '../sim/tactics'
 import { WEATHER_ORDER, type WeatherId } from '../sim/weather'
 import { DRILL_ORDER, type DrillId } from '../sim/drills'
 import { cleanBindings, KEYS_STORAGE, type Bindings } from '../input/keymap'
+import type { Role } from '../sim/types'
+
+const ROLES: readonly Role[] = ['GK', 'LB', 'LCB', 'RCB', 'RB', 'LM', 'CM', 'RM', 'LW', 'ST', 'RW']
 
 /**
  * The player's own choices in the menu, kept on this device (localStorage): level, opponent, field
@@ -24,6 +27,8 @@ const KEY = {
   drill: 'fieldhockey.drill',
   name: 'fieldhockey.name',
   racketRun: 'fieldhockey.racketRun',
+  // A new key: the first version stored a position even when none was chosen.
+  myRole: 'fieldhockey.myPosition',
 } as const
 
 function read(key: string): string | null {
@@ -55,6 +60,8 @@ export class Settings {
   shootout: boolean
   drill: DrillId
   bindings: Bindings
+  /** "Mijn speler": the position the user plays all match (null = the whole team, switching). */
+  myRole: Role | null
 
   constructor() {
     const d = read(KEY.difficulty)
@@ -80,6 +87,8 @@ export class Settings {
     const dr = read(KEY.drill) as DrillId | null
     this.drill = dr && DRILL_ORDER.includes(dr) ? dr : 'gates'
     this.bindings = cleanBindings(read(KEYS_STORAGE))
+    const r = read(KEY.myRole) as Role | null
+    this.myRole = r && ROLES.includes(r) ? r : null
   }
 
   /** The nickname used online and on the leaderboard ('' = none yet). */
@@ -104,5 +113,6 @@ export class Settings {
     write(KEY.shootout, this.shootout ? '1' : '0')
     write(KEY.drill, this.drill)
     write(KEYS_STORAGE, JSON.stringify(this.bindings))
+    write(KEY.myRole, this.myRole ?? '')
   }
 }

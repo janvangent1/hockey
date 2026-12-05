@@ -62,6 +62,11 @@ export class Cup {
     this.hooks.play(t.settings, next.away, t.stage === 'final')
   }
 
+  /** The tournament is over and Gantoise won it. */
+  get won(): boolean {
+    return this.t?.stage === 'done' && this.t.champion === 'gantoise'
+  }
+
   /** Full time of a tournament match: put in the result. Returns the news for the end screen. */
   finish(match: Match): string {
     this.playing = false

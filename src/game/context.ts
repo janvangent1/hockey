@@ -55,4 +55,6 @@ export interface Game {
   swallowNow(): void
   /** New things in the scene: compile their graphics in the background (see main.ts). */
   warmUp(): void
+  /** Album stickers earned: the new ones go in and are shown. Returns the new ones. */
+  earn(ids: readonly string[]): string[]
 }

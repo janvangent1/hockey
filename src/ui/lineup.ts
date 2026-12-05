@@ -1,4 +1,5 @@
-import { INTRO, type Match } from '../sim/match'
+import type { Match } from '../sim/match'
+import { INTRO } from '../sim/ceremony'
 import type { Player } from '../sim/types'
 
 /**

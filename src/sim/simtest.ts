@@ -1,5 +1,8 @@
 import { readStandardPad, applyDeadzone } from '../input/controls'
-import { CELEBRATE_SECONDS, INTRO, introLine, Match, PASS_MAX_SPEED, SUB_INTERVAL } from './match'
+import { Match, PASS_MAX_SPEED } from './match'
+import { CELEBRATE_SECONDS, INTRO, introLine } from './ceremony'
+import { makeSubs, SUB_INTERVAL } from './squad'
+import { assistAim, switchControl } from './control'
 import { DIFFICULTIES } from './difficulty'
 import { inCircle, MODE, PITCH, setGameMode } from './pitch'
 import { centerRestart, evaluateBallOut, freeHit, penaltyCorner, restartForFoul } from './rules'
@@ -59,6 +62,57 @@ function runChecks(): string[] {
   step(goal, 90)
   check('circle shot scores', goal.score[0] === 1 && goal.score[1] === 0, failures)
   check('scorer is named', goal.scorer === striker.name && goal.scorer !== '', failures)
+
+  // Shoot-out training: the computer attacker beats a keeper who just stands in the middle of the
+  // goal (it used to shoot softly near the middle, so standing still saved every attempt).
+  {
+    const so = new Match()
+    so.difficulty = DIFFICULTIES.normal
+    so.startDrill('shootout')
+    const kicks = (so.session as unknown as { kicks: [boolean[], boolean[]] }).kicks
+    let prev = 0
+    let goals = 0
+    let tries = 0
+    for (let i = 0; i < 60 * 60 * 8 && tries < 12; i++) {
+      so.step(1 / 60, emptyActions(), BASIS_EAST)
+      so.events.length = 0
+      const k = kicks[1]
+      if (k.length < prev) prev = 0
+      while (prev < k.length) {
+        tries++
+        if (k[prev]) goals++
+        prev++
+      }
+    }
+    check('shoot-out attacker beats a keeper standing still', tries >= 10 && goals >= tries / 2, failures, `${goals}/${tries}`)
+  }
+
+  // The keeper stays square to the ball while stepping across the goal (not turning round to run).
+  {
+    const square = new Match()
+    square.debugForcePlay()
+    const keeper = square.playerByRole(0, 'GK')
+    const goalX = square.team0AttacksPositive ? -PITCH.halfL : PITCH.halfL
+    const into = square.team0AttacksPositive ? 1 : -1
+    keeper.x = goalX + into * 3
+    keeper.z = -3
+    keeper.facing = Math.atan2(0, into)
+    square.ball.x = goalX + into * 9
+    square.ball.z = 9
+    square.ball.vx = 0
+    square.ball.vz = 0
+    let worst = 0
+    for (let i = 0; i < 120; i++) {
+      square.step(1 / 60, emptyActions(), BASIS_EAST)
+      square.ball.x = goalX + into * 9
+      square.ball.z = 9
+      const toBall = Math.atan2(square.ball.z - keeper.z, square.ball.x - keeper.x)
+      let d = Math.abs(toBall - keeper.facing) % (Math.PI * 2)
+      if (d > Math.PI) d = Math.PI * 2 - d
+      if (i > 30) worst = Math.max(worst, d)
+    }
+    check('keeper faces the ball while moving across', worst < 0.4, failures, `off by ${worst.toFixed(2)} rad`)
+  }
 
   // A team-mate standing just beside the line of a shot on goal lets it through: no unseen touch
   // that would make them the scorer (the announcer called the wrong name).
@@ -287,7 +341,7 @@ function runChecks(): string[] {
   check('starting bench changes between matches', benches.size > 1, failures)
   check('keeper changes between matches', keepers.size > 1, failures)
   // Run until SUB_INTERVAL seconds of actual play have passed (stoppages don't count).
-  const playedEnough = () => (subs as unknown as { sinceSub: number }).sinceSub >= SUB_INTERVAL
+  const playedEnough = () => subs.sinceSub >= SUB_INTERVAL
   for (let i = 0; i < SUB_INTERVAL * 60 * 3 && subs.phase !== 'full' && !playedEnough(); i++) step(subs, 1)
   subs.applyRestart(freeHit(0, 0, 0, subs.team0AttacksPositive))
   const onField = subs.players.filter((p) => p.team === 0).map((p) => p.name)
@@ -414,8 +468,7 @@ function runChecks(): string[] {
   // Aim assist (keyboard/touch): helps a roughly aimed shot or pass, not a wild one; never on a gamepad.
   const aimTest = new Match()
   aimTest.debugForcePlay()
-  type AimFn = (p: unknown, dx: number, dz: number, shot: boolean, device: string) => { x: number; z: number }
-  const assist = (aimTest as unknown as { assistAim: AimFn }).assistAim.bind(aimTest)
+  const assist = (p: Player, dx: number, dz: number, shot: boolean, device: InputActions['device']) => assistAim(aimTest, p, dx, dz, shot, device)
   const shooter = aimTest.playerByRole(0, 'ST')
   const gx = aimTest.team0AttacksPositive ? PITCH.halfL : -PITCH.halfL
   const dirToGoal = Math.sign(gx)
@@ -459,7 +512,7 @@ function runChecks(): string[] {
     const mateQ = m.playerByRole(0, 'ST')
     mateQ.x = 15
     mateQ.z = -4
-    ;(m as unknown as { giveBall: (p: unknown) => void }).giveBall(me)
+    m.giveBall(me)
     m.ball.x = 0.82
     m.ball.z = 0
     m.controlled = me.index
@@ -481,7 +534,7 @@ function runChecks(): string[] {
     me.x = -10
     me.z = 0
     me.facing = 0
-    ;(m as unknown as { giveBall: (p: unknown) => void }).giveBall(me)
+    m.giveBall(me)
     m.controlled = me.index
     // Run "forward" (east), aim to the side (BASIS_EAST: right = -z).
     const act = { ...emptyActions(), device, moveY: 1, aimActive: true, aimX: 1, aimY: 0 }
@@ -505,8 +558,8 @@ function runChecks(): string[] {
     m.debugForcePlay()
     m.spectate = true
     for (const q of m.players) if (q.role !== 'GK') { q.x = (q.team === 0 ? -1 : 1) * 38; q.z = q.team === 0 ? -24 : 24 }
-    const view = () => (m as unknown as { snapshot: () => Parameters<typeof chooseStrike>[1] }).snapshot()
-    const give = (q: Player) => (m as unknown as { giveBall: (p: Player) => void }).giveBall(q)
+    const view = () => m.snapshot()
+    const give = (q: Player) => m.giveBall(q)
     const put = (q: Player, x: number, z: number) => { q.x = x; q.z = z; q.vx = 0; q.vz = 0; return q }
     return { m, view, give, put }
   }
@@ -1066,7 +1119,7 @@ function runChecks(): string[] {
   for (const q of vs.players) q.hasBall = false
   vs.ball.x = rival.x + Math.cos(rival.facing) * 0.82
   vs.ball.z = rival.z + Math.sin(rival.facing) * 0.82
-  ;(vs as unknown as { giveBall: (p: unknown) => void }).giveBall(rival)
+  vs.giveBall(rival)
   vsHuman.controlled = rival.index
   vs.step(1 / 60, emptyActions(), BASIS_EAST, [input({ ...emptyActions(), pass: true, passHeld: true })])
   vs.step(1 / 60, emptyActions(), BASIS_EAST, [input({ ...emptyActions(), passReleased: true })])
@@ -1158,7 +1211,7 @@ function runChecks(): string[] {
   stCarrier.x = 0
   stCarrier.z = 0
   stCarrier.facing = Math.PI
-  ;(steal as unknown as { giveBall: (p: unknown) => void }).giveBall(stCarrier)
+  steal.giveBall(stCarrier)
   steal.ball.x = stCarrier.x - 0.82
   steal.ball.z = 0
   stA.x = -1.6
@@ -1186,7 +1239,7 @@ function runChecks(): string[] {
     carrier.x = 0
     carrier.z = 0
     carrier.facing = 0
-    ;(m as unknown as { giveBall: (p: unknown) => void }).giveBall(carrier)
+    m.giveBall(carrier)
     m.ball.x = carrier.x + 0.82
     m.ball.z = carrier.z
     place(me, carrier)
@@ -1297,7 +1350,7 @@ function runChecks(): string[] {
     me.z = k % 2 ? 6 : -6
     me.vx = 0
     me.vz = 0
-    ;(still as unknown as { giveBall: (p: unknown) => void }).giveBall(me)
+    still.giveBall(me)
     me.facing = (k * Math.PI) / 3
     let lost = false
     for (let i = 0; i < 60 * 12 && !lost; i++) {
@@ -1315,9 +1368,73 @@ function runChecks(): string[] {
   for (const q of room.players) if (q.role !== 'GK') { q.x = ownHalfX + (q.index % 3) - 1; q.z = (q.index % 4) - 1.5 }
   room.applyRestart(freeHit(1, ownHalfX, 0, room.team0AttacksPositive))
   for (let i = 0; i < 30; i++) room.step(1 / 60, emptyActions(), BASIS_EAST)
-  const roomTaker = (room as unknown as { taker: number }).taker
+  const roomTaker = room.taker
   const inside = room.players.filter((q) => q.index !== roomTaker && q.index !== room.controlled && Math.hypot(q.x - ownHalfX, q.z) < PITCH.freeDist - 0.05)
   check('free hit: the circle around the ball stays empty', inside.length === 0, failures, inside.map((q) => `${q.team}${q.role}`).join(' '))
 
+  myPlayerChecks(failures)
   return failures
+}
+
+/** "Mijn speler": one player in one position all match, never switched or substituted. */
+function myPlayerChecks(failures: string[]): void {
+  const m = new Match()
+  m.myRole = 'ST'
+  m.startMatch()
+  const me = m.players[m.mySlot]
+  const myName = me?.name
+  check('my player: in the chosen position', !!me && me.role === 'ST' && m.controlled === me.index && m.locked, failures, me ? `${me.name} ${me.role}` : 'none')
+  for (let k = 0; k < 6; k++) makeSubs(m)
+  check('my player: never substituted', m.players[m.mySlot].name === myName, failures, m.players[m.mySlot].name)
+  m.debugForcePlay()
+  switchControl(m)
+  check('my player: no switching', m.controlled === m.mySlot, failures)
+  // A team-mate wins the ball: the user keeps their own player.
+  const mate = m.players.find((p) => p.team === 0 && p.role === 'LB')!
+  m.giveBall(mate)
+  step(m, 2)
+  check('my player: possession does not move control', m.controlled === m.mySlot, failures, `${m.controlled}`)
+  // Asking for the ball: the carrier plays it to the user when the lane is open.
+  for (const p of m.players) if (p.team === 1 && p.role !== 'GK') p.x = 40
+  mate.x = -10
+  mate.z = -12
+  me.x = 0
+  me.z = -6
+  me.vx = 0
+  me.vz = 0
+  m.giveBall(mate)
+  m.callAt = m.time
+  const choice = chooseStrike(mate, m.snapshot())
+  const toMe = choice ? Math.atan2(me.z - mate.z, me.x - mate.x) - Math.atan2(choice.dirZ, choice.dirX) : 9
+  check('my player: asking for the ball gets a pass', !!choice && !choice.shot && Math.abs(toMe) < 0.25, failures, choice ? toMe.toFixed(2) : 'none')
+  // A free hit near the user's player is theirs.
+  m.applyRestart(freeHit(0, me.x + 3, me.z, m.team0AttacksPositive))
+  check('my player: takes the free hit near them', m.taker === m.mySlot && m.controlled === m.mySlot, failures, `${m.taker}`)
+
+  // In goal, and the rest of the match plays itself without the user's player being taken over.
+  const k = new Match()
+  k.myRole = 'GK'
+  k.startMatch()
+  const keeperName = k.players[k.mySlot].name
+  let held = true
+  for (let i = 0; i < 2400; i++) {
+    k.step(1 / 60, emptyActions(), BASIS_EAST)
+    if (k.controlled !== k.mySlot || k.players[k.mySlot].name !== keeperName) held = false
+  }
+  check('my player: a keeper stays the keeper all along', held && k.players[k.mySlot].role === 'GK', failures)
+
+  // Indoors the centre midfielder sits out: the user's player still gets a place.
+  setGameMode('indoor')
+  try {
+    const h = new Match()
+    h.myRole = 'CM'
+    h.startMatch()
+    check('my player: a position that sits out falls back', h.mySlot >= 0 && !h.parked.has(h.mySlot) && h.players[h.mySlot].role === 'ST', failures)
+  } finally {
+    setGameMode('outdoor')
+  }
+  // Without a choice nothing is locked.
+  const free = new Match()
+  free.startMatch()
+  check('my player: off by default', free.mySlot === -1 && !free.locked, failures)
 }

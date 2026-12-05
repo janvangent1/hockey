@@ -215,7 +215,11 @@ export class RacketMode {
         const local = game.me.team
         for (const e of game.events) {
           if (e.kind === 'hit' && e.team === local) g.haptics.buzz(dev, [[60, 0.35]])
-          else if (e.kind === 'match' && e.team === local) g.haptics.buzz(dev, [[150, 1], [150, 1], [220, 1]])
+          else if (e.kind === 'match' && e.team === local) {
+            g.haptics.buzz(dev, [[150, 1], [150, 1], [220, 1]])
+            // Alone against the computer: a sticker for the album.
+            if (!r.online) g.earn([`${r.sport}-win`])
+          }
           else if (e.kind === 'point' && e.team !== local) g.haptics.buzz(dev, [[140, 0.8]])
         }
       }
