@@ -37,6 +37,10 @@ import { adviseGpu, PerfMeter } from './game/perf'
 import { aimWithMouse } from './game/mouse-aim'
 import { LobbyNotice } from './game/lobby-notice'
 import { FullTime } from './ui/fulltime'
+import { PeriodView } from './ui/period-view'
+import { ZoneIntro } from './ui/zone-intro'
+import { PositionZoneView } from './render/zone'
+import { POSITION_NAME, PositionCoach } from './sim/position-coach'
 import { KeysView } from './ui/keys-view'
 import { AlbumView, StickerToast } from './ui/album-view'
 import { Album, MatchWatch, type MatchFacts } from './game/album'
@@ -195,6 +199,8 @@ hud.selectShootout(settings.shootout)
 hud.selectRacketLength(settings.racketGames)
 hud.selectRacketAuto(settings.racketAuto)
 const actors = new Actors(scene, match)
+/** "Mijn speler" on a fixed position: the darker turf where the position belongs. */
+const zoneView = new PositionZoneView(scene)
 const camera = new MatchCamera()
 // Sounds: browsers only start audio after the player presses a key or clicks.
 const sound = new Sound()
@@ -338,6 +344,19 @@ const fullTime = new FullTime(hud.slot('fulltime'), {
   onNext: () => showStart('tournament'),
   onMenu: () => (online.playing ? openPause() : showStart(cup.playing || fullTimeExtra ? 'tournament' : undefined)),
 })
+/** "Mijn speler" on a fixed position: a mark and a tip for the positional play after each period. */
+const coach = new PositionCoach()
+const periodView = new PeriodView(hud.slot('period'), () => closePeriod())
+/** Before the match on a fixed position: where the position plays, with and without the ball. */
+const zoneIntro = new ZoneIntro(hud.slot('zoneintro'), () => closePeriod())
+/** A panel over the match that makes it wait (the zone explanation, or the review after a period). */
+const panelOpen = (): boolean => periodView.visible || zoneIntro.visible
+function closePeriod(): void {
+  periodView.hide()
+  zoneIntro.hide()
+  // The press that closed the panel must not also pass or shoot.
+  swallow = true
+}
 const keysView = new KeysView(hud.slot('keys'), app.querySelector('#menu .menuA') as HTMLElement, keyLetter, (b: Bindings) => {
   settings.bindings = b
   controls.bindings = b
@@ -561,6 +580,9 @@ function startMatch(tournament = false, final = false): void {
   fullTimeExtra = ''
   fullTimeStickers = []
   albumWatch.reset()
+  coach.reset()
+  periodView.hide()
+  zoneIntro.hide()
   match.myRole = learn.active ? null : settings.myRole
   match.difficulty = DIFFICULTIES[settings.difficulty]
   match.shootoutOnDraw = tournament ? final : settings.shootout
@@ -570,6 +592,8 @@ function startMatch(tournament = false, final = false): void {
   replay.reset()
   fullTime.hide()
   closeMenu()
+  // A fixed position: first where it plays (the match and the walk-out wait).
+  if (match.locked && !zoneIntro.off) zoneIntro.show(match, controls.lastDevice)
   fullscreen.again()
   reportEvent({ type: 'match_start', mode: settings.mode, category: settings.category, difficulty: settings.difficulty, opponent: settings.opponent })
 }
@@ -578,6 +602,8 @@ function startTraining(): void {
   if (online.playing) return
   leaveLesson()
   match.myRole = null
+  periodView.hide()
+  zoneIntro.hide()
   racket.end()
   cup.playing = false
   match.difficulty = DIFFICULTIES[settings.difficulty]
@@ -628,6 +654,8 @@ function showStart(tab?: MenuTab): void {
   leaveLesson()
   g.menuMode = 'start'
   fullTime.hide()
+  periodView.hide()
+  zoneIntro.hide()
   hud.showMenu('start', settings.difficulty)
   if (tab) hud.setTab(tab)
 }
@@ -637,6 +665,12 @@ window.addEventListener('keydown', (event) => {
   if (g.menuMode === null && online.playing && event.code === 'Enter' && !hud.chatting) {
     event.preventDefault()
     hud.openChat()
+    return
+  }
+  // After a quarter with "Mijn speler": Enter plays on.
+  if (g.menuMode === null && panelOpen() && (event.code === 'Enter' || event.code === 'NumpadEnter')) {
+    event.preventDefault()
+    closePeriod()
     return
   }
   // Full time (alone): Enter plays again, or goes on in the tournament.
@@ -802,6 +836,8 @@ let fullTimeExtra = ''
 let fullTimeStickers: string[] = []
 /** "Mijn speler": the mark for the user's player in the match that just ended. */
 let fullTimeReport: PlayerReport | null = null
+/** "Mijn speler" on a fixed position: the positional-play mark for the match that just ended. */
+let fullTimePosition: { name: string; mark: number } | null = null
 let wasFull = false
 
 /** The finished match as the album sees it, from the user's side. */
@@ -832,9 +868,12 @@ function fullTimeFrame(): void {
     // Alone against the computer: the stickers this match earned (shown on the full-time screen).
     fullTimeStickers = []
     fullTimeReport = null
+    fullTimePosition = null
     if (online.role === null && match.mySlot >= 0) {
       const p = match.players[match.mySlot]
       fullTimeReport = playerReport(match.stats.lineOf(p.team, p.name), p, match.score)
+      const mark = coach.matchMark(match)
+      if (mark !== null) fullTimePosition = { name: POSITION_NAME[p.label] ?? p.label, mark }
     }
     if (online.role === null) {
       fullTimeStickers = album.recordMatch(matchFacts())
@@ -843,7 +882,8 @@ function fullTimeFrame(): void {
     }
   }
   wasFull = full
-  const wanted = full && g.menuMode === null && !replay.playing && !racket.active
+  // The last period's positional play comes first.
+  const wanted = full && g.menuMode === null && !replay.playing && !racket.active && !periodView.visible
   if (wanted && !fullTime.visible) {
     const guest = online.role === 'guest'
     fullTime.show(match, {
@@ -852,8 +892,17 @@ function fullTimeFrame(): void {
       next: fullTimeExtra ? 'Verder in het toernooi' : null,
       stickers: fullTimeStickers,
       report: fullTimeReport,
+      position: fullTimePosition,
     })
   } else if (!wanted && fullTime.visible) fullTime.hide()
+}
+
+/** The end of a quarter or half with "Mijn speler" on a fixed position: how the positional play went. */
+function periodFrame(): void {
+  if (online.role !== null || !match.locked) return
+  if (!match.events.some((e) => e.kind === 'whistle' && e.signal === 'end')) return
+  const r = coach.endPeriod(match)
+  if (r) periodView.show(r, controls.lastDevice)
 }
 
 /** Statistics for the admin page: goals and finished matches (the host counts multiplayer ones). */
@@ -918,7 +967,7 @@ function frame(now: number): void {
     return
   }
   aimWithMouse(g, actions)
-  touch.setVisible(g.menuMode === null && !replay.playing)
+  touch.setVisible(g.menuMode === null && !replay.playing && !panelOpen())
   const role = online.role
   if (performance.now() - replayEndedAt < 200) {
     actions.menu = false
@@ -945,7 +994,11 @@ function frame(now: number): void {
     else if (actions.menu) openPause()
     if (actions.toggleCamera && g.menuMode === null) match.cameraMode = match.cameraMode === 'side' ? 'broadcast' : match.cameraMode === 'broadcast' ? 'pro' : 'side'
     online.guestFrame(dt, g.menuMode !== null || hud.chatting ? emptyActions() : swallowButtons(actions))
-  } else if ((g.menuMode !== null || replay.playing) && role !== 'host') {
+  } else if ((g.menuMode !== null || replay.playing || panelOpen()) && role !== 'host') {
+    if (panelOpen() && g.menuMode === null) {
+      if (actions.menu) openPause()
+      else if (actions.pass || actions.shoot || actions.tackle) closePeriod()
+    }
     if (g.menuMode !== null) menuInput(actions)
     acc = 0
   } else {
@@ -961,6 +1014,7 @@ function frame(now: number): void {
       match.savePrevious()
       if (role === 'host') match.step(STEP, actions, camera.basis, online.takeRemotes())
       else match.step(STEP, actions, camera.basis)
+      if (role === null) coach.sample(match, STEP)
       actions = muteEdges(actions)
       acc -= STEP
       guard++
@@ -969,19 +1023,20 @@ function frame(now: number): void {
   }
   if (role === 'host') online.hostFrame(dt)
   reportMatch()
+  periodFrame()
   training.watch(match)
   if (role === null && !match.training) albumWatch.frame(match)
   if (online.playing) leaveLesson()
   if (g.menuMode === null) learn.frame(dt, match)
   hud.showLearn(g.menuMode === null ? learn.label() : '')
-  if (g.menuMode === null && !replay.playing && !fullTime.visible && !hud.chatting) hud.showTip(tips.frame(dt, match, pressed), controls.lastDevice)
+  if (g.menuMode === null && !replay.playing && !fullTime.visible && !panelOpen() && !hud.chatting) hud.showTip(tips.frame(dt, match, pressed), controls.lastDevice)
   else {
     tips.clear()
     hud.showTip(null, controls.lastDevice)
   }
   fullTimeFrame()
   // Solo matches keep the last seconds for a replay after a goal or foul (not in a shoot-out).
-  if (role === null && !match.training && !match.session && !replay.playing && g.menuMode === null) {
+  if (role === null && !match.training && !match.session && !replay.playing && !panelOpen() && g.menuMode === null) {
     replay.record(match)
     if (replay.due(match)) startReplay()
   }
@@ -1011,6 +1066,7 @@ function frame(now: number): void {
   const ta = performance.now()
   actors.sync(shown, replay.playing ? dt * replay.speed : dt)
   const playersMs = performance.now() - ta
+  zoneView.update(match, dt, role === null && g.menuMode === null && !replay.playing && match.introAt < 0 && !match.celebrating)
   if (replay.playing) {
     camera.replay(shown, dt, replay.spot, replayJustStarted)
     replayJustStarted = false

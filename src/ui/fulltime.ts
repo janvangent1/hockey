@@ -18,6 +18,8 @@ export interface FullTimeOptions {
   stickers?: readonly string[]
   /** "Mijn speler": the mark for the user's player. */
   report?: PlayerReport | null
+  /** "Mijn speler" on a fixed position: the positional-play mark for the whole match. */
+  position?: { name: string; mark: number } | null
 }
 
 const esc = (text: string): string => text.replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c] ?? c)
@@ -77,7 +79,7 @@ export class FullTime {
       ${row('Strafcorners', a.corners, b.corners)}
       ${row('Reddingen', a.saves, b.saves)}
       ${mom}
-      ${opts.report ? this.report(opts.report) : ''}
+      ${opts.report ? this.report(opts.report, opts.position ?? null) : ''}
       ${opts.extra ? `<div class="ftextra">${esc(opts.extra)}</div>` : ''}
       ${this.stickers(opts.stickers ?? [])}
       <div class="actions">${buttons}</div>
@@ -86,9 +88,10 @@ export class FullTime {
     this.shown = true
   }
 
-  private report(r: PlayerReport): string {
+  private report(r: PlayerReport, position: { name: string; mark: number } | null): string {
     const mark = String(r.grade).replace('.', ',')
-    return `<div class="ftreport"><div class="grade">${mark}<small>/10</small></div><div><small>Jouw wedstrijd · ${esc(r.name)}</small><b>${r.notes.map(esc).join(' · ')}</b><span>${esc(r.advice)}</span></div></div>`
+    const pos = position ? `<span class="pos">Positiespel als ${esc(position.name.toLowerCase())}: ${String(position.mark).replace('.', ',')}/10</span>` : ''
+    return `<div class="ftreport"><div class="grade">${mark}<small>/10</small></div><div><small>Jouw wedstrijd · ${esc(r.name)}</small><b>${r.notes.map(esc).join(' · ')}</b>${pos}<span>${esc(r.advice)}</span></div></div>`
   }
 
   private stickers(ids: readonly string[]): string {

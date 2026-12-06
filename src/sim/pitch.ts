@@ -23,7 +23,7 @@ export const PITCH = {
   onField: 8,
   /** Periods and their length in game seconds (U10: 2 halves outdoor, 4 quarters indoor). */
   periods: 2,
-  periodSeconds: 360,
+  periodSeconds: 240,
 }
 
 const OUTDOOR = { ...PITCH }
@@ -50,7 +50,7 @@ const INDOOR = {
   freeDist: 3,
   onField: 6,
   periods: 4,
-  periodSeconds: 180,
+  periodSeconds: 120,
 }
 
 export type GameMode = 'outdoor' | 'indoor'

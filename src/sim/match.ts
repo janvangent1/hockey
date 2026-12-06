@@ -1,4 +1,4 @@
-import { aiSpeed, chooseStrike, desireFor, openMate, pressersOf, type AiSnapshot, type StrikeChoice } from './ai'
+import { aiSpeed, chooseStrike, desireFor, openMate, pickFlank, pressersOf, type AiSnapshot, type StrikeChoice } from './ai'
 import { Ball } from './ball'
 import { OPPONENTS, type OpponentTeam } from './teams'
 import { FULL_STRENGTH, levelOf, type Difficulty } from './difficulty'
@@ -58,9 +58,6 @@ import { SUB_INTERVAL } from './squad'
  * Their state stays on Match; fields without `private` that are not documented as public are
  * meant for those files, not for the renderer.
  */
-
-/** Length of a period in game seconds (outdoor U10: 2 halves; indoor: 4 quarters). */
-export const QUARTER_SECONDS = 180
 
 /** Pass speed in m/s: a tap gives the minimum, a full hold the maximum. */
 export const PASS_MIN_SPEED = 10
@@ -239,6 +236,11 @@ export class Match {
   restrict: Restrict | null = null
   private whistleCool = 0.4
   lastTouch: TeamId = 0
+  /** The flank each team's attack goes down (sign of z, 0 = through the middle), see `pickFlank`. */
+  flank: [number, number] = [0, 0]
+  /** The team the flank plan was made for, and how long ago (a long attack gets a new plan). */
+  private flankFor: TeamId | null = null
+  private flankAge = 0
   /** The last touch was a defender's hit towards their own back-line (over it = penalty corner). */
   private deliberateOut = false
   /** A lifted ball in the air: who played it, from where, and whether it was a shot at goal. */
@@ -475,6 +477,7 @@ export class Match {
     control.handleUserStrike(this, dt, actions, basis)
     for (const { h, input } of live) control.asHuman(this, h, () => control.handleUserStrike(this, dt, input.actions, input.basis))
     if (this.phase === 'set') this.phaseTime += dt
+    this.planFlank(dt)
     this.handleAiStrike(dt)
 
     // Only the taker can self-pass, so at most one human wants to.
@@ -1361,6 +1364,16 @@ export class Match {
     return (!this.spectate && index === this.controlled) || this.others.some((h) => h.controlled === index)
   }
 
+  /** A new plan for each attack: when the ball changes team, and after 12 s on the ball. */
+  private planFlank(dt: number): void {
+    const team = this.ball.carrier !== null ? this.players[this.ball.carrier].team : this.lastTouch
+    this.flankAge += dt
+    if (team === this.flankFor && this.flankAge < 12) return
+    this.flankFor = team
+    this.flankAge = 0
+    this.flank[team] = pickFlank(this.ball.z)
+  }
+
   snapshot(): AiSnapshot {
     return {
       players: this.players,
@@ -1377,6 +1390,7 @@ export class Match {
       team0AttacksPositive: this.team0AttacksPositive,
       difficulty: this.difficulty,
       tactics: this.tactics,
+      flank: this.flank,
     }
   }
 }

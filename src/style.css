@@ -2185,6 +2185,63 @@ body.training .status {
 #hud .fulltime .fthint { text-align: center; font-size: 11px; color: #93a4c4; margin-top: 8px; }
 @media (max-height: 560px) { #hud .fulltime { padding: 10px 14px; } #hud .ftscore .n { font-size: 28px; } #hud .ftrow { margin: 2px 0; font-size: 12px; } #hud .ftmom { margin-top: 6px; padding: 6px 10px; } }
 
+/* ---------------------------------------------------------------- positional play per period (ui/period-view.ts) */
+#hud .periodrep { width: min(520px, calc(100vw - 24px)); z-index: 7; }
+/* The match waits: the play panels step aside. */
+#hud:has(.periodrep.show) .staminabar, #hud:has(.periodrep.show) .banner { opacity: 0; visibility: hidden; animation: none; }
+/* Before the match on a fixed position: the zones (ui/zone-intro.ts). */
+#hud .zoneintro { width: min(760px, calc(100vw - 24px)); }
+#hud .zihead { text-align: center; margin-top: 4px; }
+#hud .zihead b { display: block; font-size: 20px; color: var(--accent); }
+#hud .zihead span { font-size: 12px; color: #c9d6ee; }
+#hud .zifields { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; margin-top: 10px; }
+#hud .zifields figure { margin: 0; }
+#hud .zifields figcaption { font-size: 13px; color: #c9d6ee; margin-bottom: 4px; text-align: center; }
+#hud .zifields figcaption b { color: #fff; }
+#hud .zifields svg { display: block; width: 100%; height: auto; }
+#hud .zilegend { display: flex; flex-wrap: wrap; gap: 6px 16px; justify-content: center; font-size: 12px; color: #c9d6ee; margin-top: 8px; }
+#hud .zilegend span { display: inline-flex; align-items: center; gap: 6px; }
+#hud .zilegend i { display: inline-block; width: 14px; height: 10px; border-radius: 50%; }
+#hud .zilegend i.mine { background: rgba(255, 209, 102, 0.6); border: 2px solid #ffd166; }
+#hud .zilegend i.mate { border: 1px dashed rgba(255, 255, 255, 0.6); }
+#hud .zilegend i.ball { width: 8px; height: 8px; background: #fff; }
+#hud .zoneintro p { margin: 10px 0 0; font-size: 14px; line-height: 1.45; color: #dbe5f7; }
+@media (max-width: 560px) { #hud .zifields { grid-template-columns: 1fr; gap: 8px; } #hud .zifields figure svg { max-width: 360px; margin: 0 auto; } }
+@media (max-height: 560px) {
+  #hud .zoneintro { width: min(760px, calc(100vw - 24px)); }
+  #hud .zihead { margin-top: 0; } #hud .zihead b { font-size: 16px; display: inline; } #hud .zihead span { margin-left: 8px; }
+  #hud .zifields { margin-top: 4px; gap: 10px; } #hud .zifields figcaption { font-size: 11px; margin-bottom: 2px; }
+  #hud .zifields svg { max-height: 150px; margin: 0 auto; }
+  #hud .zilegend { margin-top: 4px; font-size: 11px; }
+  #hud .zoneintro p { margin-top: 4px; font-size: 12px; line-height: 1.35; }
+  #hud .zoneintro .actions { margin-top: 6px; } #hud .zoneintro .actions button { padding: 7px 16px; font-size: 13px; }
+}
+#hud .pvhead { display: flex; gap: 12px; align-items: center; background: rgba(255, 224, 138, 0.1); border: 1px solid rgba(255, 224, 138, 0.35); border-radius: 12px; padding: 8px 12px; margin-top: 10px; }
+#hud .pvhead .grade { flex: none; font-size: 34px; font-weight: 800; color: var(--accent); min-width: 72px; text-align: center; }
+#hud .pvhead .grade small { font-size: 13px; color: #c9d6ee; }
+#hud .pvhead small { display: block; font-size: 10px; letter-spacing: 0.12em; color: var(--accent); text-transform: uppercase; }
+#hud .pvhead b { display: block; font-size: 17px; }
+#hud .pvhead span { display: block; font-size: 12px; color: #c9d6ee; margin-top: 2px; }
+#hud .pvcrit { margin-top: 10px; display: grid; gap: 5px; }
+#hud .pvrow { display: grid; grid-template-columns: minmax(110px, 38%) 1fr 40px; gap: 10px; align-items: center; font-size: 13px; }
+#hud .pvrow i { display: block; height: 8px; border-radius: 4px; background: rgba(255, 255, 255, 0.1); overflow: hidden; }
+#hud .pvrow i b { display: block; height: 100%; border-radius: 4px; background: #6fd08c; }
+#hud .pvrow.mid i b { background: #ffd166; }
+#hud .pvrow.low i b { background: #ff8a6b; }
+#hud .pvrow em { font-style: normal; font-weight: 800; text-align: right; }
+#hud .pvtip, #hud .pvtask { margin: 10px 0 0; font-size: 14px; line-height: 1.4; }
+#hud .pvtip { color: #ffe2ae; }
+#hud .pvtask { color: #c9d6ee; font-size: 13px; }
+#hud .pvtip b, #hud .pvtask b { display: block; font-size: 10px; letter-spacing: 0.12em; color: var(--accent); text-transform: uppercase; }
+#hud .ftreport .pos { color: var(--accent); font-weight: 700; }
+@media (max-height: 560px) {
+  #hud .pvhead { margin-top: 6px; padding: 4px 10px; } #hud .pvhead .grade { font-size: 24px; min-width: 56px; }
+  #hud .pvcrit { margin-top: 6px; gap: 3px; } #hud .pvrow { font-size: 12px; }
+  #hud .pvtip, #hud .pvtask { margin-top: 6px; font-size: 12px; } #hud .pvtask { font-size: 11px; }
+  #hud .periodrep .actions { margin-top: 8px; } #hud .periodrep .actions button { padding: 8px 18px; }
+}
+@media (max-width: 420px) { #hud .pvrow { grid-template-columns: 1fr 1fr 36px; font-size: 12px; } }
+
 /* ---------------------------------------------------------------- tips during play (touchpad) */
 #hud .tiptoast { display: none; position: absolute; left: 50%; bottom: 96px; transform: translateX(-50%); max-width: min(620px, calc(100vw - 24px)); background: rgba(10, 24, 52, 0.95); border: 1px solid rgba(255, 190, 70, 0.5); color: #ffe2ae; border-radius: 12px; padding: 10px 14px; font-size: 13px; line-height: 1.4; pointer-events: auto; z-index: 5; }
 #hud .tiptoast.show { display: flex; gap: 10px; align-items: flex-start; }

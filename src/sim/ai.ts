@@ -41,6 +41,11 @@ export interface AiSnapshot {
   struckBy: number
   /** Each team's formation and playing style (see tactics.ts). */
   tactics: readonly [Tactic, Tactic]
+  /**
+   * The flank each team means to attack down, as a sign of z (0: no plan, straight through the
+   * middle). Picked anew for every attack (see `pickFlank`), so the attacks vary.
+   */
+  flank?: readonly [number, number]
 }
 
 export interface Desire {
@@ -160,6 +165,35 @@ export function pressersOf(view: AiSnapshot): Set<number> {
   return new Set(chasers(view).keys())
 }
 
+/* ---------------------------------------------------------------- the plan of an attack */
+
+/** Wider than this from the middle (in metres) is the flank: the outer two thirds of the field. */
+const flankLine = (): number => PITCH.halfW / 3
+
+/**
+ * The flank a team attacks down, chosen when it wins the ball (and again after a while): often
+ * the side the ball is on (down the line), sometimes the far side (switch the play), sometimes no
+ * plan at all (through the middle). A sign of z, or 0.
+ */
+export function pickFlank(ballZ: number): number {
+  const r = Math.random()
+  if (r < 0.25) return 0
+  const near = Math.abs(ballZ) > 4 ? Math.sign(ballZ) : Math.random() < 0.5 ? 1 : -1
+  return r < 0.65 ? near : -near
+}
+
+/** The flank the team of `p` attacks down (sign of z), or 0. */
+const flankOf = (p: Player, view: AiSnapshot): number => (view.possession === p.team ? (view.flank?.[p.team] ?? 0) : 0)
+
+const WIDE_ROLES: readonly Player['role'][] = ['LB', 'RB', 'LM', 'RM', 'LW', 'RW']
+
+/** A wide player: a full-back, a wide midfielder or a winger, on the side of `sign` (z). */
+function wideOn(p: Player, view: AiSnapshot, sign: number): boolean {
+  if (!sign || Math.abs(p.lane) < 0.4 || !WIDE_ROLES.includes(p.role)) return false
+  const leftSign = attacksPositive(p.team, view.team0AttacksPositive) ? 1 : -1
+  return Math.sign(p.lane * leftSign) === sign
+}
+
 /* ---------------------------------------------------------------- goalkeeper and dribbling */
 
 function goalkeeperPoint(p: Player, view: AiSnapshot): Point {
@@ -180,7 +214,8 @@ function goalkeeperPoint(p: Player, view: AiSnapshot): Point {
 /**
  * Where the carrier dribbles: towards goal, round opponents in the way. With vision the carrier
  * looks at several directions and takes the one with room, instead of only side-stepping the
- * first opponent straight ahead.
+ * first opponent straight ahead. When the attack goes down a flank, the carrier heads there on a
+ * diagonal, and on that flank carries the ball straight up the line until near the circle.
  */
 function dribblePoint(p: Player, view: AiSnapshot): { x: number; z: number; face: number } {
   const attacksPos = attacksPositive(p.team, view.team0AttacksPositive)
@@ -188,6 +223,8 @@ function dribblePoint(p: Player, view: AiSnapshot): { x: number; z: number; face
   const vision = levelOf(p, view.difficulty).vision
   let dx = goalX - p.x
   let dz = -p.z * 0.25
+  const plan = flankOf(p, view)
+  if (plan && Math.abs(dx) > PITCH.circleR + 4) dz = p.z * plan > flankLine() ? 0 : plan * Math.abs(dx) * 0.4
   const len = hypot(dx, dz) || 1
   dx /= len
   dz /= len
@@ -358,7 +395,9 @@ export function shapePoint(p: Player, view: AiSnapshot, attacking: boolean): { x
   depth = clamp(depth, lo, hi)
   const leftSign = attacksPos ? 1 : -1
   const width = PITCH.halfW - 4.2
-  const z = p.lane * leftSign * width * (attacking ? 1 : 0.72) + view.ballZ * (attacking ? 0.25 : 0.4)
+  // In possession the wide players go wider still, to stretch the other team.
+  const lane = attacking && Math.abs(p.lane) >= 0.45 ? Math.sign(p.lane) * Math.min(0.92, Math.abs(p.lane) * 1.2) : p.lane
+  const z = lane * leftSign * width * (attacking ? 1 : 0.72) + view.ballZ * (attacking ? 0.25 : 0.4)
   return { x: defX + span * depth, z: clamp(z, -PITCH.halfW + 2, PITCH.halfW - 2) }
 }
 
@@ -398,13 +437,15 @@ function attackSpot(p: Player, view: AiSnapshot): Point & { run: boolean } {
   const fwd = -into
   const origin: Point = view.carrier !== null ? view.players[view.carrier] : { x: view.ballX, z: view.ballZ }
   const toGoal = Math.abs(goalX - origin.x)
+  const plan = flankOf(p, view)
   let smart: Point | null = null
 
   const sup = supporters(view)
   const k = sup.indexOf(p)
   if (k >= 0) {
-    // Beside and a bit ahead of the ball, one on each side; on the inside near the side-line.
-    let side = k === 0 ? (p.z >= origin.z ? 1 : -1) : sup[0].z >= origin.z ? -1 : 1
+    // Beside and a bit ahead of the ball, one on each side (the first on the side of the attack's
+    // flank); on the inside near the side-line.
+    let side = k === 0 ? (plan || (p.z >= origin.z ? 1 : -1)) : sup[0].z >= origin.z ? -1 : 1
     if (Math.abs(origin.z + side * 7) > PITCH.halfW - 2) side = -side
     if (k === 0 || toGoal < PITCH.circleR * 2.4) {
       smart = { x: origin.x + fwd * (m >= 0.5 ? 4 : 5.5), z: origin.z + side * (m >= 0.5 ? 7 : 6) }
@@ -430,6 +471,11 @@ function attackSpot(p: Player, view: AiSnapshot): Point & { run: boolean } {
     } else if (toGoal < R * 2.4 && p.role === 'CM') {
       // Top of the circle: the cut-back and the rebound.
       smart = { x: goalX + into * (R + 1.5), z: origin.z * 0.35 }
+    } else if (toGoal >= R * 2.4 && wideOn(p, view, plan)) {
+      // The attack goes down this flank: up the line, wide, for the ball down the line (a
+      // full-back overlaps, level with the ball).
+      const ahead = isForward(p.role) ? 14 : p.role === 'LM' || p.role === 'RM' ? 10 : 3
+      smart = { x: origin.x + fwd * ahead, z: plan * (PITCH.halfW - 2.5) }
     } else if (p.depth >= 0.3 && toGoal >= R * 2.4) {
       // Building up: midfielders and forwards who don't offer short run past the ball, on their
       // own side of the field, so there is someone to pass forward to.
@@ -610,6 +656,9 @@ function bestPass(p: Player, view: AiSnapshot, minDist: number, maxDist: number)
   const vision = levelOf(p, view.difficulty).vision
   const attacksPos = attacksPositive(p.team, view.team0AttacksPositive)
   const fwd = attacksPos ? 1 : -1
+  const plan = flankOf(p, view)
+  const wideZ = flankLine()
+  const goalX = goalXOf(attacksPos)
   let best: Option | null = null
   for (const mate of view.players) {
     if (mate.team !== p.team || mate.index === p.index || mate.role === 'GK' || view.parked.has(mate.index)) continue
@@ -617,8 +666,12 @@ function bestPass(p: Player, view: AiSnapshot, minDist: number, maxDist: number)
     if (d0 < minDist || d0 > maxDist) continue
     const travel = d0 / (10 + passPower(d0) * 14) / 0.8
     const spots: Point[] = [{ x: mate.x + mate.vx * travel * vision * 0.9, z: mate.z + mate.vz * travel * vision * 0.9 }]
-    // Into the space ahead of a team-mate who is level or further up.
-    if (vision >= 0.5 && (mate.x - p.x) * fwd > -3) spots.push({ x: mate.x + fwd * 5.5, z: mate.z * 0.92 })
+    const wide = Math.abs(mate.z) > wideZ
+    if (vision >= 0.5 && (mate.x - p.x) * fwd > -3) {
+      // Into the space ahead of a team-mate who is level or further up; on the flank, down the line.
+      spots.push({ x: mate.x + fwd * 5.5, z: wide ? mate.z : mate.z * 0.92 })
+      if (wide && Math.abs(goalX - mate.x) > PITCH.circleR + 6) spots.push({ x: mate.x + fwd * 9, z: Math.sign(mate.z) * Math.min(PITCH.halfW - 2.5, Math.abs(mate.z) + 1) })
+    }
     for (const s of spots) {
       if (Math.abs(s.x) > PITCH.halfL - 1.5 || Math.abs(s.z) > PITCH.halfW - 1.5) continue
       const d = dist(s.x, s.z, p.x, p.z)
@@ -629,6 +682,10 @@ function bestPass(p: Player, view: AiSnapshot, minDist: number, maxDist: number)
       if (inCircle(s.x, s.z, attacksPos)) score += 1 + (9 - Math.min(9, Math.abs(s.z))) * 0.05
       if (margin < 1.2) score -= (1.2 - margin) * (0.5 + 1.3 * vision)
       if (room < 2) score -= 0.6
+      // The plan of the attack: a pass out to its flank, and (for a player who sees it) a switch
+      // of play to a team-mate with room on the other side.
+      if (plan && s.z * plan > wideZ && gain > -4) score += 0.2 + 0.3 * vision
+      if (vision >= 0.5 && Math.abs(s.z - p.z) > PITCH.halfW * 0.6 && room >= 5 && gain > -6) score += 0.45 * vision
       // Never across the front of the own goal.
       if (inCircle(s.x, s.z, !attacksPos)) score -= 1.5
       if (!best || score > best.score) best = { x: s.x, z: s.z, score, mate: mate.index }

@@ -14,6 +14,7 @@ import { DRILLS } from '../sim/drills'
 import { bindingLabel, DEFAULT_BINDINGS, type Bindings, type KeyAction } from '../input/keymap'
 import { teamShape } from '../sim/player'
 import type { TipId } from '../game/tips'
+import { POSITION_NAME } from '../sim/position-coach'
 
 /**
  * Key labels by physical key (event.code). The game is played mostly in Belgium, so the
@@ -59,22 +60,6 @@ export function keysOf(b: Bindings, action: KeyAction): string {
   const labels = [...new Set(b[action].map((c) => bindingLabel(c, keyLetter)))]
   // "Shift" covers "Shift rechts" as well.
   return labels.filter((l) => !labels.some((o) => o !== l && l.startsWith(`${o} `))).join(' of ')
-}
-
-/** Position names for "Mijn speler", by the short label of the line-up. */
-const POSITION_NAME: Record<string, string> = {
-  K: 'Keeper',
-  LV: 'Linksachter',
-  CV: 'Centrale verdediger',
-  LCV: 'Centrale verdediger links',
-  RCV: 'Centrale verdediger rechts',
-  RV: 'Rechtsachter',
-  LM: 'Linkermiddenveld',
-  CM: 'Centraal middenveld',
-  RM: 'Rechtermiddenveld',
-  LS: 'Linkerspits',
-  SP: 'Spits',
-  RS: 'Rechterspits',
 }
 
 /** A tip (tips.ts) in words, with the keys or buttons of the device in use. */
@@ -243,6 +228,8 @@ export class Hud {
           <span data-traintext></span>
         </div>
         <div class="fulltime" data-slot="fulltime"></div>
+        <div class="fulltime periodrep" data-slot="period"></div>
+        <div class="fulltime periodrep zoneintro" data-slot="zoneintro"></div>
         <div class="tiptoast" data-slot="tip"></div>
         <div class="ctip" data-ctip></div>
         <div class="learnpill" data-learn></div>
@@ -374,6 +361,7 @@ export class Hud {
               <h3>Mijn speler: <span data-mpopwhat></span></h3>
               <p>Hiermee train je <b>positiespel</b>. Je speelt de hele wedstrijd één speler, op die positie. Wisselen naar een ploegmaat kan niet.</p>
               <p>Het is belangrijk dat je <b>je positie aanhoudt</b>: blijf zoveel mogelijk op je plek, ook als de bal ver weg is. Zo staat de ploeg goed verdeeld en vinden je ploegmaats je. Heeft een ploegmaat de bal, tik dan op pass om de bal te vragen.</p>
+              <p>Het <b>donkere vlak</b> op het veld toont waar je ongeveer hoort te staan. Het schuift mee op als je ploeg de bal heeft, en zakt terug als de bal verloren is.</p>
               <div class="actions"><button class="primary" data-mpopok>Begrepen</button><button class="secondary" data-mpopteam>Toch de hele ploeg</button></div>
             </div>
           </div>

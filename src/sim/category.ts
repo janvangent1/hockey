@@ -68,7 +68,7 @@ const U10_OUTDOOR: VenueRules = {
   keeperBeyondCircle: 5,
   onField: 8,
   periods: 2,
-  periodSeconds: 360,
+  periodSeconds: 240,
   highOnlyAtGoal: true,
   cornerRest: 'circle',
 }
@@ -85,7 +85,7 @@ const U10_INDOOR: VenueRules = {
   keeperBeyondCircle: 3,
   onField: 6,
   periods: 4,
-  periodSeconds: 180,
+  periodSeconds: 120,
   highOnlyAtGoal: true,
   cornerRest: 'circle',
 }
@@ -120,7 +120,7 @@ export const CATEGORIES: Record<CategoryId, Category> = {
       keeperBeyondCircle: 12,
       onField: 11,
       periods: 4,
-      periodSeconds: 180,
+      periodSeconds: 120,
       highOnlyAtGoal: false,
       cornerRest: 'halfway',
     },

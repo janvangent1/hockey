@@ -6,9 +6,10 @@ import { assistAim, switchControl } from './control'
 import { DIFFICULTIES } from './difficulty'
 import { inCircle, MODE, PITCH, setGameMode } from './pitch'
 import { centerRestart, evaluateBallOut, freeHit, penaltyCorner, restartForFoul } from './rules'
-import { clampGoalkeeper, stickPoint } from './player'
+import { attacksPositive, clampGoalkeeper, stickPoint } from './player'
 import { CATEGORIES, category, keeperReach, rules, setCategory } from './category'
-import { chooseStrike, desireFor, pressersOf } from './ai'
+import { chooseStrike, desireFor, pickFlank, pressersOf } from './ai'
+import { PositionCoach, positionZone } from './position-coach'
 import { skillsOf, specialityOf } from './skills'
 import { levelOf } from './difficulty'
 import { detectOs, gpuAdvice, gpuKind } from '../render/gpu'
@@ -918,7 +919,7 @@ function runChecks(): string[] {
   const senOn = (t: 0 | 1) => sen.players.filter((q) => q.team === t && !sen.isParked(q.index)).length
   check('senior: 11 against 11', senOn(0) === 11 && senOn(1) === 11, failures)
   check('senior: five on the bench', sen.bench.length === 5 && sen.benchOpp.length === 5, failures)
-  check('senior: 4 quarters of 3 minutes', PITCH.periods === 4 && PITCH.periodSeconds === 180, failures)
+  check('senior: 4 quarters of 2 minutes', PITCH.periods === 4 && PITCH.periodSeconds === 120, failures)
   check('senior: the keeper may come further than 5 m out', keeperReach() > PITCH.circleR + 5, failures)
   sen.debugForcePlay()
   sen.clock = 0.02
@@ -1373,6 +1374,8 @@ function runChecks(): string[] {
   check('free hit: the circle around the ball stays empty', inside.length === 0, failures, inside.map((q) => `${q.team}${q.role}`).join(' '))
 
   myPlayerChecks(failures)
+  positionCoachChecks(failures)
+  flankChecks(failures)
   return failures
 }
 
@@ -1437,4 +1440,151 @@ function myPlayerChecks(failures: string[]): void {
   const free = new Match()
   free.startMatch()
   check('my player: off by default', free.mySlot === -1 && !free.locked, failures)
+}
+
+/** "Mijn speler" on a fixed position: the positional-play mark per period (position-coach.ts). */
+/** The plan of an attack: down either flank or through the middle, and the carrier follows it. */
+function flankChecks(failures: string[]): void {
+  const seen = new Set<number>()
+  for (let i = 0; i < 400; i++) seen.add(pickFlank(i % 2 ? 10 : -10))
+  check('flank: left, right and the middle all get picked', seen.has(-1) && seen.has(0) && seen.has(1), failures, [...seen].join(','))
+
+  const m = new Match()
+  m.startMatch()
+  m.debugForcePlay()
+  const p = m.players.find((q) => q.team === 0 && q.role === 'CM')!
+  const fwd = attacksPositive(p.team, m.team0AttacksPositive) ? 1 : -1
+  // The carrier in the middle of the own half, everybody else well behind.
+  const carry = (z: number, plan: number) => {
+    p.x = -10 * fwd
+    p.z = z
+    for (const q of m.players) if (q !== p) { q.x = -40 * fwd; q.z = (q.index % 5) * 3 - 6 }
+    m.ball.carrier = p.index
+    m.ball.x = p.x
+    m.ball.z = p.z
+    m.flank = [plan, 0]
+    const view = m.snapshot()
+    return desireFor(p, view, pressersOf(view))
+  }
+  const left = carry(0, 1)
+  const right = carry(0, -1)
+  check('flank: the carrier heads out to the chosen flank', left.z > 1.5 && right.z < -1.5 && (left.x - p.x) * fwd > 3, failures, `${left.z.toFixed(1)} ${right.z.toFixed(1)}`)
+  const line = carry(16, 1)
+  check('flank: on that flank the carrier goes up the line', Math.abs(line.z - 16) < 1 && (line.x - p.x) * fwd > 5, failures, `${line.x.toFixed(1)} ${line.z.toFixed(1)}`)
+}
+
+function positionCoachChecks(failures: string[]): void {
+  // The keeper: on the line from the ball to the middle of the goal counts, off it does not.
+  const k = new Match()
+  k.myRole = 'GK'
+  k.startMatch()
+  k.debugForcePlay()
+  const keeper = k.players[k.mySlot]
+  const toOwn = attacksPositive(keeper.team, k.team0AttacksPositive) ? -1 : 1
+  const goalX = PITCH.halfL * toOwn
+  const keep = (ballZ: number, keeperZ: number, depth: number): number => {
+    const coach = new PositionCoach()
+    k.ball.carrier = null
+    k.ball.x = goalX - toOwn * 10
+    k.ball.z = ballZ
+    keeper.x = goalX - toOwn * depth
+    keeper.z = keeperZ
+    for (let i = 0; i < 10; i++) coach.sample(k, 0.5)
+    return coach.endPeriod(k)?.criteria.find((c) => c.id === 'gkline')?.score ?? -1
+  }
+  // Ball 10 m out and 5 m to the side: the line passes 1 m out at 0.5 m to the side.
+  check('coach: keeper on the line to the ball', keep(5, 1, 2) === 1, failures, `${keep(5, 1, 2)}`)
+  check('coach: keeper off the line', keep(5, -3, 2) === 0, failures, `${keep(5, -3, 2)}`)
+  check('coach: keeper standing on the goal line', keep(0, 0, 0) === 0, failures, `${keep(0, 0, 0)}`)
+
+  // The computer plays the left back well; running after the ball scores far lower.
+  const play = (chase: boolean): number | null => {
+    const m = new Match()
+    m.myRole = 'LB'
+    m.startMatch()
+    if (!chase) m.spectate = true
+    const coach = new PositionCoach()
+    for (let i = 0; i < 60 * 120 && m.phase !== 'full'; i++) {
+      const a = emptyActions()
+      if (chase) {
+        const me = m.players[m.mySlot]
+        const dx = m.ball.x - me.x
+        const dz = m.ball.z - me.z
+        const n = Math.hypot(dx, dz) || 1
+        a.moveX = -dz / n
+        a.moveY = dx / n
+        a.pass = i % 30 === 0
+      }
+      m.step(1 / 60, a, BASIS_EAST)
+      coach.sample(m, 1 / 60)
+    }
+    return coach.endPeriod(m)?.mark ?? null
+  }
+  const good = play(false)
+  const bad = play(true)
+  check('coach: the computer keeps the position (mark 6 or more)', good !== null && good >= 6, failures, `${good}`)
+  check('coach: chasing the ball scores lower', good !== null && bad !== null && bad <= good - 2, failures, `${bad} vs ${good}`)
+
+  // The zone on the turf: up the field with the ball, back without it; none for the whole team.
+  const z = new Match()
+  z.myRole = 'LM'
+  z.startMatch()
+  z.debugForcePlay()
+  const lm = z.players[z.mySlot]
+  const fwd = attacksPositive(lm.team, z.team0AttacksPositive) ? 1 : -1
+  // The ball in the same spot, on the halfway line, each time.
+  const holder = (team: boolean, x = 0) => {
+    const p = z.players.find((q) => (q.team === lm.team) === team && q.role === 'CM')!
+    p.x = x
+    p.z = 0
+    z.giveBall(p)
+    z.ball.x = p.x
+    z.ball.z = p.z
+    return positionZone(z)
+  }
+  const withBall = holder(true)
+  const without = holder(false)
+  check('coach: the zone moves up in possession', !!withBall && !!without && (withBall.x - without.x) * fwd > 2, failures, `${withBall?.x.toFixed(1)} vs ${without?.x.toFixed(1)}`)
+  const deep = holder(false, -fwd * 25)
+  check('coach: the zone drops back with the ball', !!deep && !!without && (without.x - deep.x) * fwd > 5, failures, `${deep?.x.toFixed(1)} vs ${without?.x.toFixed(1)}`)
+  check('coach: the zone of the left midfielder is on the left', !!without && without.z * fwd < 0, failures, `${without?.z.toFixed(1)}`)
+
+  // Every field position: the zone steps up when the team wins the ball (ball on the halfway line).
+  for (const cat of ['u10', 'senior'] as const) {
+    const before = category().id
+    setCategory(cat)
+    try {
+      const t = new Match()
+      t.startMatch()
+      t.debugForcePlay()
+      const up = attacksPositive(0, t.team0AttacksPositive) ? 1 : -1
+      const deeper: string[] = []
+      for (const p of t.players.filter((q) => q.team === 0 && q.role !== 'GK' && !t.parked.has(q.index))) {
+        const at = (own: boolean) => {
+          const holder = t.players.find((q) => (q.team === 0) === own && q.role !== 'GK' && !t.parked.has(q.index))!
+          holder.x = 0
+          holder.z = 0
+          t.giveBall(holder)
+          t.ball.x = 0
+          t.ball.z = 0
+          t.mySlot = p.index
+          const zone = positionZone(t)!
+          t.mySlot = -1
+          return zone.x * up
+        }
+        if (at(true) - at(false) < 1) deeper.push(p.role)
+      }
+      check(`coach: every zone steps up in possession (${cat})`, deeper.length === 0, failures, deeper.join(' '))
+    } finally {
+      setCategory(before)
+    }
+  }
+
+  // Nothing is judged without a fixed position.
+  const free = new Match()
+  free.startMatch()
+  free.debugForcePlay()
+  const none = new PositionCoach()
+  none.sample(free, 10)
+  check('coach: whole team, no report', none.endPeriod(free) === null && none.matchMark(free) === null, failures)
 }

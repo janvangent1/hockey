@@ -11,6 +11,8 @@ import { matchDay, newTournament, nextMatch, parseTournament, recordResult, stan
 import { bindingLabel, cleanBindings, DEFAULT_BINDINGS, LEFT_HANDED, rebind } from '../input/keymap'
 import { Tips, type TipStore } from './tips'
 import { Learn } from './learn'
+import { periodTitle } from '../ui/period-view'
+import type { PositionReport } from '../sim/position-coach'
 import { Album, MatchWatch, stickersForMatch, stickersForTraining, STICKERS, type AlbumStore, type MatchFacts } from './album'
 
 /**
@@ -34,6 +36,7 @@ export function runGameTests(): string[] {
     album(failures)
     tipsAndLesson(failures)
     reportChecks(failures)
+    periodTitles(failures)
   } catch (err) {
     failures.push(`exception: ${err instanceof Error ? err.message : String(err)}`)
   } finally {
@@ -464,4 +467,12 @@ function reportChecks(failures: string[]): void {
   const wild = playerReport(line({ passes: 10, passesDone: 3, shots: 1 }), { ...who, role: 'CM' }, [1, 1])
   check('report: many lost passes → look up first', wild.advice.startsWith('Kijk eerst op'), failures, wild.advice)
   check('report: marks in halves between 3 and 10', [star, quiet, wild].every((r) => r.grade >= 3 && r.grade <= 10 && Number.isInteger(r.grade * 2)), failures)
+}
+
+/** The title of the positional-play panel after a period. */
+function periodTitles(failures: string[]): void {
+  const r = (period: number, periods: number) => ({ period, periods }) as PositionReport
+  check('period panel: first half', periodTitle(r(1, 2)) === 'Einde 1e helft', failures, periodTitle(r(1, 2)))
+  check('period panel: quarter', periodTitle(r(3, 4)) === 'Einde kwart 3', failures, periodTitle(r(3, 4)))
+  check('period panel: last period', periodTitle(r(4, 4)) === 'Einde wedstrijd' && periodTitle(r(2, 2)) === 'Einde wedstrijd', failures)
 }
