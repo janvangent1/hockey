@@ -1,7 +1,7 @@
 import * as THREE from 'three'
 import { PITCH } from '../sim/pitch'
 import { WEATHER } from '../sim/weather'
-import { endGroup, mulberry32, std, canvas2d, COURT_SPOTS, type Updatable, type Fan, house, autumnTree, pineTree, chainLinkTexture } from './world-common'
+import { endGroup, mulberry32, std, canvas2d, COURT_SPOTS, type Updatable, type Fan, house, chainLinkTexture } from './world-common'
 
 /*
  * The Gantoise ground as on the aerial photos: the clubhouse and stand, the padel and tennis courts,
@@ -114,6 +114,185 @@ function car(paint: THREE.Material, glass: THREE.Material, under: THREE.Material
   return g
 }
 
+/** What `addFarBank` borrows from `addSurroundings`. */
+interface FarBankKit {
+  flat: (x0: number, x1: number, z0: number, z1: number, mat: THREE.Material, y?: number) => THREE.Mesh
+  ground: (color: number, roughness?: number) => THREE.Material
+  asphalt: THREE.Material
+  paint: THREE.Material
+  glass: THREE.Material
+  car: () => THREE.Group
+}
+
+/*
+ * The far bank as on the aerial photo, measured on it: a point on the photo (pixels) becomes metres
+ * from the far quay (`d`, away from the club) and along the water (`s`, 0 opposite the middle of the
+ * main pitch, negative on the clubhouse's side). The buildings there stand square to the photo,
+ * which is turned against the water by FAR_TURN.
+ */
+const FAR_PHOTO = { pitch: [528, 812], quay: [0, 225], along: [0.958, 0.287], away: [0.287, -0.958], pxAlong: 3.6, pxAway: 3.2 }
+const FAR_TURN = Math.atan2(FAR_PHOTO.along[1], FAR_PHOTO.along[0])
+function farSpot(px: number, py: number): { d: number; s: number } {
+  const f = FAR_PHOTO
+  const d = ((px - f.quay[0]) * f.away[0] + (py - f.quay[1]) * f.away[1]) / f.pxAway
+  const s = ((px - f.pitch[0]) * f.along[0] + (py - f.pitch[1]) * f.along[1]) / f.pxAlong
+  return { d, s }
+}
+
+/**
+ * Buildings across the water, as rectangles on the photo [left, top, right, bottom] (pixels), with
+ * their height, walls and roof. Sport Vlaanderen: two big halls and a block, and the café in front;
+ * the white school round a courtyard with a red roof; the long building with solar panels; the
+ * white offices behind; Bleau, the climbing hall, and its low wing.
+ */
+const FAR_BUILDINGS: { rect: [number, number, number, number]; h: number; wall: number; roof: number; turn?: number; windows?: number }[] = [
+  { rect: [115, 10, 330, 150], h: 15, wall: 0xd7dadd, roof: 0x8f969e, windows: 1 },
+  { rect: [330, 25, 540, 172], h: 12, wall: 0xcfd3d8, roof: 0x4d535b, windows: 1 },
+  { rect: [485, 0, 650, 85], h: 13, wall: 0xc9cdd2, roof: 0x474c54, windows: 2 },
+  { rect: [335, 150, 392, 190], h: 5, wall: 0xf0efe9, roof: 0x5a5f66, windows: 1 },
+  { rect: [555, 175, 700, 275], h: 7.5, wall: 0xf2f1ec, roof: 0x8c9198, windows: 2 },
+  { rect: [598, 192, 688, 240], h: 7.9, wall: 0xf2f1ec, roof: 0xa9523e },
+  { rect: [852, 70, 898, 260], h: 10, wall: 0xdfe0de, roof: 0x2b3545, turn: -0.86, windows: 3 },
+  { rect: [745, 0, 832, 60], h: 15, wall: 0xe6e6e2, roof: 0x5b6168, windows: 4 },
+  { rect: [832, 25, 1005, 95], h: 11, wall: 0xe6e6e2, roof: 0x5b6168, windows: 3 },
+  { rect: [1060, 100, 1150, 178], h: 16, wall: 0xeeeeec, roof: 0x2f3a4b, windows: 1 },
+  { rect: [1045, 178, 1150, 262], h: 6.5, wall: 0xd8dadb, roof: 0x8c9198, windows: 1 },
+]
+
+/**
+ * Broad-leaved trees in summer green, as on both banks of the Watersportbaan. The trees of one
+ * planter share their materials, so they merge into a few meshes. `shadow`: near the pitch the
+ * crowns cast a shadow; across the water they are too far for one.
+ */
+function treePlanter(rand: () => number, shadow: boolean): (scale: number) => THREE.Group {
+  const bark = std(0x5a4636, 1)
+  const leaves = [0x4f7f36, 0x5d8f3c, 0x41702f, 0x6b9a44].map((c) => std(c, 0.95))
+  return (scale) => {
+    const t = leafyTree(rand, scale, leaves, bark)
+    t.rotation.y = rand() * Math.PI * 2
+    if (shadow) t.traverse((o) => (o.castShadow = (o as THREE.Mesh).isMesh))
+    return t
+  }
+}
+
+/** One broad-leaved tree: a trunk and a few low-poly blobs of leaves. */
+function leafyTree(rand: () => number, scale: number, leaves: THREE.Material[], bark: THREE.Material): THREE.Group {
+  const g = new THREE.Group()
+  const trunk = new THREE.Mesh(new THREE.CylinderGeometry(0.25, 0.35, 3.2, 5), bark)
+  trunk.position.y = 1.6
+  g.add(trunk)
+  const m = leaves[Math.floor(rand() * leaves.length)]
+  const blobs = 3 + Math.floor(rand() * 2)
+  for (let i = 0; i < blobs; i++) {
+    const r = 2 + rand() * 1.2
+    const b = new THREE.Mesh(new THREE.IcosahedronGeometry(r, 0), m)
+    b.position.set((rand() - 0.5) * 2.6, 4.6 + rand() * 2.6, (rand() - 0.5) * 2.6)
+    b.rotation.set(rand() * 3, rand() * 3, 0)
+    g.add(b)
+  }
+  g.scale.setScalar(scale)
+  return g
+}
+
+/**
+ * Across the Watersportbaan: a grass bank, cars parked along the Zuiderlaan with a row of trees
+ * behind them, the road, more parked cars; then Sport Vlaanderen and the campus (FAR_BUILDINGS),
+ * with a car park in front, trees between the buildings, and on the far right the wood round
+ * Bleau. `bank`: x of the far quay. Too far for shadows: nothing here casts one.
+ */
+function addFarBank(root: THREE.Group, rand: () => number, bank: number, k: FarBankKit): void {
+  const z0 = -340
+  const z1 = 340
+  const at = (d: number) => bank + d
+  // Parking strip, Zuiderlaan, parking strip.
+  const gravel = k.ground(0x9d9d98, 0.9)
+  k.flat(at(9), at(12), z0, z1, gravel)
+  const road = at(15)
+  k.flat(road, road + 7, z0, z1, k.asphalt)
+  for (let z = z0; z < z1; z += 12) k.flat(road + 3.42, road + 3.58, z, z + 5, k.paint, 0.01)
+  k.flat(road + 7, road + 10, z0, z1, gravel)
+  for (const [x, gap] of [[at(10.5), 0.25], [road + 8.5, 0.45]] as const) {
+    for (let z = -300; z <= 300; z += 5.2) {
+      if (rand() < gap) continue
+      const c = k.car()
+      c.rotation.y = rand() < 0.5 ? Math.PI / 2 : -Math.PI / 2
+      c.position.set(x, 0, z)
+      root.add(c)
+    }
+  }
+  const plant = treePlanter(rand, false)
+  const tree = (x: number, z: number, scale: number) => {
+    const t = plant(scale)
+    t.position.set(x, 0, z)
+    root.add(t)
+  }
+  // The row of trees along the road, between the parked cars and the road.
+  for (let z = z0; z <= z1; z += 8 + rand() * 3) tree(at(13.2) + rand() * 0.6, z, 0.95 + rand() * 0.35)
+
+  // Buildings, square to the photo.
+  const spots: { d: number; s: number; r: number }[] = []
+  for (const b of FAR_BUILDINGS) {
+    const [x0, y0, x1, y1] = b.rect
+    const c = farSpot((x0 + x1) / 2, (y0 + y1) / 2)
+    const pxM = (FAR_PHOTO.pxAlong + FAR_PHOTO.pxAway) / 2
+    const long = (x1 - x0) / pxM
+    const deep = (y1 - y0) / pxM
+    const g = new THREE.Group()
+    g.position.set(at(c.d), 0, c.s)
+    g.rotation.y = FAR_TURN + (b.turn ?? 0)
+    const body = new THREE.Mesh(new THREE.BoxGeometry(deep, b.h, long), std(b.wall, 0.85))
+    body.position.y = b.h / 2
+    const roof = new THREE.Mesh(new THREE.BoxGeometry(deep + 0.4, 0.5, long + 0.4), std(b.roof, 0.8))
+    roof.position.y = b.h + 0.2
+    g.add(body, roof)
+    // Bands of windows on the side facing the water (local -x) and on the ends.
+    const floors = b.windows ?? 0
+    for (let f = 0; f < floors; f++) {
+      const y = b.h * ((f + 0.6) / (floors + 0.4))
+      const band = new THREE.Mesh(new THREE.BoxGeometry(deep + 0.12, 1.3, long - 3), k.glass)
+      band.position.y = y
+      g.add(band)
+    }
+    root.add(g)
+    spots.push({ d: c.d, s: c.s, r: Math.hypot(long, deep) / 2 + 3 })
+  }
+  // Car park in front of Sport Vlaanderen.
+  const lot = k.ground(0x55585e, 0.9)
+  const front = farSpot(330, 175)
+  k.flat(at(25), at(front.d - 1), -185, -40, lot)
+  for (let z = -180; z <= -45; z += 2.8) {
+    for (const d of [27.5, 31.5]) {
+      if (rand() < 0.35) continue
+      const c = k.car()
+      c.rotation.y = rand() < 0.5 ? 0 : Math.PI
+      c.position.set(at(d), 0, z)
+      root.add(c)
+    }
+  }
+  // Trees: the wood on the right (round Bleau), scattered trees on the campus, and some beyond
+  // Sport Vlaanderen on the left. None on a building.
+  const free = (d: number, s: number) => spots.every((p) => Math.hypot(p.d - d, p.s - s) > p.r)
+  for (let s = 72; s <= z1; s += 9.5) {
+    for (let d = 26; d <= 175; d += 9.5) {
+      const dd = d + (rand() - 0.5) * 6
+      const ss = s + (rand() - 0.5) * 6
+      if (free(dd, ss)) tree(at(dd), ss, 1.05 + rand() * 0.5)
+    }
+  }
+  for (let n = 0; n < 60; n++) {
+    const d = 26 + rand() * 120
+    const s = -30 + rand() * 100
+    if (free(d, s)) tree(at(d), s, 0.9 + rand() * 0.4)
+  }
+  for (let n = 0; n < 50; n++) {
+    const d = 26 + rand() * 120
+    const s = z0 + rand() * 150
+    if (free(d, s)) tree(at(d), s, 0.9 + rand() * 0.4)
+  }
+  // The wood's floor: darker under the trees, so the gaps don't look like lawn.
+  k.flat(at(22), at(180), 66, z1, k.ground(0x3f6a33, 1))
+}
+
 /**
  * Around the Gantoise ground as on the aerial photos:
  * - east, beyond the end of the pitch: a grass verge, the red cycle path, the Noorderlaan
@@ -188,36 +367,14 @@ function addSurroundings(
   water.rotation.x = -Math.PI / 2
   water.position.set(wx + WATER_WIDTH / 2, -0.25, 0)
   root.add(water)
-  // The far bank: grass, the Zuiderlaan with cars parked along it, a row of trees, and offices.
+  // The far bank: the Zuiderlaan with its trees and parked cars, Sport Vlaanderen, a school, Bleau
+  // and the wood (see addFarBank).
   const farLand = new THREE.Mesh(new THREE.PlaneGeometry(420 - bank, 700), std(0x5b8a4a, 1))
   farLand.rotation.x = -Math.PI / 2
   farLand.position.set((bank + 420) / 2, -0.05, 0)
   farLand.receiveShadow = true
   root.add(farLand)
-  const zuid = bank + 9
-  flat(zuid, zuid + 7, z0, z1, asphalt)
-  for (let z = z0; z < z1; z += 12) flat(zuid + 3.42, zuid + 3.58, z, z + 5, paint, 0.01)
-  flat(zuid + 7, zuid + 9.5, z0, z1, ground(0x9d9d98, 0.9))
-  for (let z = -180; z <= 180; z += 5.4) {
-    if (rand() < 0.3) continue
-    const c = car(pick(), carGlass, under)
-    c.rotation.y = rand() < 0.5 ? Math.PI / 2 : -Math.PI / 2
-    c.position.set(zuid + 8.2, 0, z)
-    root.add(c)
-  }
-  for (let z = -200; z <= 200; z += 11 + rand() * 4) {
-    const t = autumnTree(rand, 0.9 + rand() * 0.4)
-    t.position.set(bank + 4 + rand() * 2, 0, z)
-    root.add(t)
-  }
-  const offices = [0xe4e4e0, 0xcfd6dc, 0xb9b2a6, 0xdcd6cc]
-  for (let z = -170; z <= 170; z += 30 + rand() * 20) {
-    const h = 9 + rand() * 14
-    const w = 16 + rand() * 12
-    const ox = zuid + 30 + rand() * 6
-    box(18, h, w, ox, h / 2, z, std(offices[Math.floor(rand() * offices.length)], 0.85))
-    for (let f = 2.5; f < h - 1; f += 3.2) box(18.1, 1.1, w - 2, ox, f, z, m.glass)
-  }
+  addFarBank(root, rand, bank, { flat, ground, asphalt, paint, glass: m.glass, car: () => car(pick(), carGlass, under) })
   // Street lights along the road.
   for (let z = -150; z <= 150; z += 30) {
     box(0.16, 8, 0.16, lanesA + 8.2, 4, z, black)
@@ -353,8 +510,9 @@ function addSurroundings(
     c.position.set(w0 + 1.2, 0, z)
     root.add(c)
   }
+  const plant = treePlanter(rand, true)
   for (let i = 0; i < 26; i++) {
-    const t = rand() < 0.5 ? autumnTree(rand, 0.9 + rand() * 0.5) : pineTree(rand, 0.9 + rand() * 0.6)
+    const t = plant(0.85 + rand() * 0.4)
     t.position.set(w0 - 10 - rand() * 40, 0, -110 + rand() * 150)
     root.add(t)
   }
@@ -531,9 +689,10 @@ export function buildGantoise(root: THREE.Group, fans: Fan[]): Updatable[] {
     root.add(g)
   }
   // Trees behind the pavilions (the tennis courts and the road keep their space).
+  const plant = treePlanter(rand, true)
   for (let i = 0; i < 22; i++) {
     const x = -90 + i * 6.5 + (rand() - 0.5) * 3
-    const t = rand() < 0.6 ? autumnTree(rand, 0.9 + rand() * 0.4) : pineTree(rand, 0.9 + rand() * 0.6)
+    const t = plant(0.85 + rand() * 0.35)
     t.position.set(x, 0, (x < -10 ? far + 58 : far + 100) + rand() * 10)
     root.add(t)
   }

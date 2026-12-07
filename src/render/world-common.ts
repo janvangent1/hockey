@@ -231,42 +231,6 @@ export function house(w: number, d: number, h: number, wall: number, roof: numbe
   return g
 }
 
-export function autumnTree(rand: () => number, scale: number): THREE.Group {
-  const g = new THREE.Group()
-  const leaves = [0xd2342b, 0xe8642a, 0xf09a30, 0xc43a2c, 0xe25a28]
-  const trunk = new THREE.Mesh(new THREE.CylinderGeometry(0.22, 0.3, 2.4, 6), std(0x5b3d2b, 1))
-  trunk.position.y = 1.2
-  g.add(trunk)
-  const color = leaves[Math.floor(rand() * leaves.length)]
-  const m = std(color, 0.95)
-  const blobs = 4 + Math.floor(rand() * 3)
-  for (let i = 0; i < blobs; i++) {
-    const r = 1.1 + rand() * 0.8
-    const b = new THREE.Mesh(new THREE.IcosahedronGeometry(r, 1), m)
-    b.position.set((rand() - 0.5) * 2.4, 3 + rand() * 1.8, (rand() - 0.5) * 2.4)
-    b.castShadow = true
-    g.add(b)
-  }
-  g.scale.setScalar(scale)
-  return g
-}
-
-export function pineTree(rand: () => number, scale: number): THREE.Group {
-  const g = new THREE.Group()
-  const m = std(rand() < 0.5 ? 0x2d5a3a : 0x264f34, 0.95)
-  const trunk = new THREE.Mesh(new THREE.CylinderGeometry(0.2, 0.28, 1.6, 6), std(0x4b3223, 1))
-  trunk.position.y = 0.8
-  g.add(trunk)
-  for (let i = 0; i < 3; i++) {
-    const c = new THREE.Mesh(new THREE.ConeGeometry(2.2 - i * 0.55, 3.2, 8), m)
-    c.position.y = 2.6 + i * 1.7
-    c.castShadow = true
-    g.add(c)
-  }
-  g.scale.setScalar(scale)
-  return g
-}
-
 export function chainLinkTexture(): THREE.CanvasTexture {
   const [c, g] = canvas2d(64, 64)
   g.strokeStyle = 'rgba(30,35,40,0.95)'

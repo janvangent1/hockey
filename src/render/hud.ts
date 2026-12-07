@@ -26,6 +26,9 @@ const KEY_LABEL: Record<string, string> = { KeyW: 'Z', KeyA: 'Q', KeyS: 'S', Key
 /** The keys whose letter differs between AZERTY and QWERTY. */
 const LAYOUT_KEYS = ['KeyW', 'KeyA', 'KeyQ']
 
+/** The club's badge (public/gantoise-logo.png): in the menu's title and as the home crest. */
+const LOGO = `${import.meta.env.BASE_URL}gantoise-logo.png`
+
 /** One line in the age menu: youth names the penalty corner, senioren the match shape. */
 function ageOption(age: AgeId): string {
   if (age === 'senior') return 'Senioren · Heren 1 en Dames 1 van Gantoise'
@@ -245,7 +248,7 @@ export class Hud {
       <div id="menu">
         <div class="card menuA" data-tab="match">
           <header class="mhead">
-            <h1>GANTOISE</h1>
+            <h1><img class="mlogo" src="${LOGO}" alt="" />GANTOISE</h1>
             <div class="msports">
               <button data-sport="hockey">Hockey</button>
               <button data-sport="tennis">Tennis</button>
@@ -266,7 +269,7 @@ export class Hud {
             <div class="mhero">
               <div class="mtab mtab-match">
                 <div class="versus">
-                  <div><div class="crest home" data-cresthome>GAN</div><div class="team" data-teamhome>Gantoise</div></div>
+                  <div><div class="crest home logo" data-cresthome><img src="${LOGO}" alt="Gantoise" /></div><div class="team" data-teamhome>Gantoise</div></div>
                   <i>tegen</i>
                   <div><div class="crest away" data-crestaway></div><div class="team" data-teamaway></div></div>
                 </div>
@@ -282,7 +285,7 @@ export class Hud {
               </div>
               <div class="mtab mtab-racket">
                 <div class="versus">
-                  <div><div class="crest home">GAN</div><div class="team">Gantoise</div></div>
+                  <div><div class="crest home logo"><img src="${LOGO}" alt="Gantoise" /></div><div class="team">Gantoise</div></div>
                   <i>tegen</i>
                   <div><div class="crest away" data-rcrestaway></div><div class="team" data-rteamaway></div></div>
                 </div>

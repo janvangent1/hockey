@@ -1090,8 +1090,8 @@ function frame(now: number): void {
     camera.camera.position.set(p.x + x, y, p.z + z)
     camera.camera.lookAt(p.x + tx, ty, p.z + tz)
   } else if (g.menuMode === 'start' && !role) {
-    // Start menu: an aerial view of the whole ground behind the menu.
-    camera.overview(dt)
+    // Start menu: a drone flying round the ground behind the menu (it stops on slow computers).
+    camera.overview(dt, frameMs)
   } else if (match.introAt >= 0 && match.introAt < INTRO.lineTo) camera.intro(match, dt)
   else if (match.celebrating && match.scorerIndex >= 0) camera.celebrate(match, dt)
   else camera.update(match, dt, actors.umpireFocus())

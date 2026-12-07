@@ -2000,6 +2000,11 @@ body.training .status {
 #menu .crest { width: 104px; height: 118px; border-radius: 14px 14px 52px 52px; display: grid; place-items: center; font-weight: 800; font-size: 26px; letter-spacing: 0.06em; border: 3px solid rgba(255, 255, 255, 0.85); }
 #menu .crest.home { background: var(--north); color: var(--navy); }
 #menu .crest.away { background: var(--harbour); color: var(--harbour-text); }
+/* Gantoise: the round club badge instead of a shield with letters. */
+#menu .crest.logo { background: none; border: none; border-radius: 50%; }
+#menu .crest.logo img { width: 112%; height: auto; filter: drop-shadow(0 3px 6px rgba(0, 0, 0, 0.35)); }
+#menu .mhead h1 { display: flex; align-items: center; gap: 10px; }
+#menu .mhead h1 .mlogo { height: 1.55em; width: auto; }
 #menu .team { font-weight: 700; margin-top: 8px; font-size: 15px; }
 #menu .mchips { display: flex; gap: 8px; flex-wrap: wrap; justify-content: center; }
 #menu .mchips span { background: #1c3563; border-radius: 999px; padding: 5px 13px; font-size: 14px; }

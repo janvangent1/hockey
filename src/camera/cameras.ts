@@ -12,8 +12,19 @@ const LOOK_AHEAD = 12
 const ZOOM_IN = 0.6
 const ZOOM_KEY = 'fieldhockey.zoom'
 /** Width : height the start menu's aerial view is framed for; wider screens get a closer camera. */
-const OVERVIEW_ASPECT = 1.9
-const _v = new THREE.Vector3()
+/**
+ * The menu drone's circle round the club (metres, model space): its centre, a little off the
+ * middle of the pitch towards the clubhouse, radius, height and speed (one round in two and a half
+ * minutes). It starts over the east end, where the fixed menu view used to be.
+ */
+const DRONE = { x: 6, z: -8, radius: 105, height: 42, speed: (Math.PI * 2) / 150, start: Math.atan2(68, 104) }
+/**
+ * Slow computers: when the menu is drawn at under 25 frames a second (the middle of 90 frames,
+ * after 4 s to settle in), the drone stops where it is and the picture stands still.
+ */
+const DRONE_WATCH = { settleMs: 4000, frames: 90, slowMs: 40 }
+/** People who ask their system for less motion keep the fixed view. */
+const REDUCED_MOTION = typeof matchMedia === 'function' && matchMedia('(prefers-reduced-motion: reduce)').matches
 
 /** Phones and small tablets: the same breakpoint as the compact layout in style.css. */
 export function isSmallScreen(): boolean {
@@ -185,40 +196,61 @@ export class MatchCamera {
   private celebrateLast = Infinity
 
   /**
-   * Start menu: a fixed view from high over the east end, as on the aerial photos: the pitch,
-   * the clubhouse with the stand, the padel courts, the sports halls and the road by the water.
-   * Starting a match flies the camera down to the match view; after it, it flies back up.
+   * Start menu: a drone flying a wide, slow circle round the ground, high up, looking down at the
+   * club: the pitch, the clubhouse with the stand, the padel courts, the sports halls and the road
+   * by the water pass by in turn. It starts where the old fixed view over the east end was.
+   * Starting a match flies the camera down to the match view; after it, it flies back up and on.
+   * Indoors a fixed view over a corner of the hall; people who ask for less motion keep the fixed
+   * view over the east end.
    */
-  overview(dt: number): void {
+  overview(dt: number, frameMs = 0): void {
+    this.watchDrone(frameMs)
     if (PITCH.width < 40) {
       // Indoors: over a corner of the hall.
       this.desired.set(38, 24, 30)
       this.lookAt.set(0, 0, -2)
-    } else {
+    } else if (REDUCED_MOTION) {
       this.desired.set(110, 40, 60)
       this.lookAt.set(40, 0, -40)
-    }
-    // Wider than a usual screen: slide the view to the left by the extra width, so the right edge
-    // stays where it was (otherwise it fills up with water) and the extra shows land on the left.
-    const extra = Math.max(0, this.camera.aspect - OVERVIEW_ASPECT)
-    if (extra > 0) {
-      const fwd = _v.subVectors(this.lookAt, this.desired)
-      const halfH = fwd.length() * Math.tan(THREE.MathUtils.degToRad(this.camera.fov / 2))
-      // Screen-left on the ground: perpendicular to the view's direction.
-      const fl = Math.hypot(fwd.x, fwd.z) || 1
-      const lx = fwd.z / fl
-      const lz = -fwd.x / fl
-      const s = halfH * extra
-      this.desired.x += lx * s
-      this.desired.z += lz * s
-      this.lookAt.x += lx * s
-      this.lookAt.z += lz * s
+    } else {
+      if (!this.droneStill) this.droneAngle += dt * DRONE.speed
+      this.desired.set(DRONE.x + Math.cos(this.droneAngle) * DRONE.radius, DRONE.height, DRONE.z + Math.sin(this.droneAngle) * DRONE.radius)
+      this.lookAt.set(DRONE.x, 0, DRONE.z)
     }
     const k = dt === 0 ? 1 : 1 - Math.exp(-2.5 * dt)
     this.camera.position.lerp(this.desired, k)
     this.target.lerp(this.lookAt, k)
     this.camera.lookAt(this.target)
     this.extract()
+  }
+  /** Where the menu drone is on its circle (radians, see DRONE). */
+  private droneAngle = DRONE.start
+  /** The drone has stopped for the rest of the visit: the menu was drawn too slowly (DRONE_WATCH). */
+  droneStill = false
+  private droneTimes: number[] = []
+  private droneShownMs = 0
+  private droneLastCall = 0
+
+  /** Times the menu's frames; on a slow computer the drone stops (see DRONE_WATCH). */
+  private watchDrone(frameMs: number): void {
+    const now = performance.now()
+    // Back in the menu after a match or a hidden tab: settle in again before measuring.
+    if (now - this.droneLastCall > 1000) {
+      this.droneShownMs = 0
+      this.droneTimes.length = 0
+    }
+    this.droneLastCall = now
+    if (this.droneStill || frameMs <= 0) return
+    this.droneShownMs += frameMs
+    if (this.droneShownMs < DRONE_WATCH.settleMs) return
+    this.droneTimes.push(frameMs)
+    if (this.droneTimes.length < DRONE_WATCH.frames) return
+    const middle = this.droneTimes.sort((a, b) => a - b)[DRONE_WATCH.frames >> 1]
+    this.droneTimes.length = 0
+    if (middle > DRONE_WATCH.slowMs) {
+      this.droneStill = true
+      console.info(`Menu drone stopped: ${(1000 / middle).toFixed(0)} fps`)
+    }
   }
 
   /** Which side-line the camera stands on (+1 / -1): the one from where the player's team attacks to the right. */

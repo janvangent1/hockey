@@ -246,7 +246,7 @@ src/
   ui/         schermen: einde wedstrijd, opstelling bij de opkomst, training, toernooi, toetsen, album
 scripts/      test.mjs: de tests in Node
 deploy/       serve.py (server, lobby, ranglijst, statistieken, beheer), test_serve.py en het deployvenster
-public/       spelermodel, sponsorlogo's, publieksgeluiden (sounds/) en favicon
+public/       spelermodel, sponsorlogo's, publieksgeluiden (sounds/), het Gantoise-logo en de app-iconen
 ```
 
 Gebouwd met [Three.js](https://threejs.org), TypeScript en [Vite](https://vitejs.dev).
