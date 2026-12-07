@@ -1,4 +1,5 @@
 import { MODE, onModeSet, PITCH } from './pitch'
+import { DAMES_1, HEREN_1, type SquadMember } from './gantoise'
 
 /**
  * Age categories. U10 and U12 follow the KBHB / ARBH youth rules. Senioren follow the FIH rules
@@ -15,8 +16,12 @@ import { MODE, onModeSet, PITCH } from './pitch'
  * and the other defenders wait beyond the centre line; a raised ball is allowed unless it is
  * dangerous at an opponent; the keeper is not limited to 5 m outside the circle. Indoors it stays
  * 6 against 6 without hitting, and a deliberate foul in the circle is a penalty stroke.
+ *
+ * Every age has a boys' (men's) and a girls' (women's) category with the same rules. The seniors
+ * are the real first teams of Gantoise, Heren 1 and Dames 1 (see gantoise.ts).
  */
-export type CategoryId = 'u10' | 'u12' | 'senior'
+export type CategoryId = 'u10' | 'u12' | 'senior' | 'u10g' | 'u12g' | 'women'
+export type AgeId = 'u10' | 'u12' | 'senior'
 
 /** The rules of one category on one surface (field or hall). */
 export interface VenueRules {
@@ -50,9 +55,14 @@ export interface VenueRules {
 
 export interface Category {
   id: CategoryId
-  /** Short label: "U10". */
+  /** Short label: "U10 jongens", "Dames". */
   label: string
-  /** Gantoise's squad for this category (shirt numbers follow this order). U10: 11, U12: 10, Senioren: 16. */
+  age: AgeId
+  /** Girls or women: skirts, and the opponents are girls too. */
+  girls: boolean
+  /** Gantoise's squad for this category: U10 11, U12 10, the first teams 21. */
+  members: SquadMember[]
+  /** The squad's names, in the order of `members`. */
   squad: string[]
   outdoor: VenueRules
   indoor: VenueRules
@@ -90,54 +100,62 @@ const U10_INDOOR: VenueRules = {
   cornerRest: 'circle',
 }
 
-export const CATEGORIES: Record<CategoryId, Category> = {
-  u10: {
-    id: 'u10',
-    label: 'U10',
-    // The U10-B4 of Gantoise, for whom the game was made.
-    squad: ['Jeroom', 'Cas', 'Victor', 'Walt', 'Gustave', 'Kasper', 'Raphaël', 'Leo', 'Aster', 'Alexandre', 'Julian'],
-    outdoor: U10_OUTDOOR,
-    indoor: U10_INDOOR,
-  },
-  u12: {
-    id: 'u12',
-    label: 'U12',
-    squad: ['Lucas', 'Noah', 'Arthur', 'Louis', 'Jules', 'Mats', 'Finn', 'Lars', 'Vic', 'Emiel'],
-    outdoor: { ...U10_OUTDOOR, cornerDefenders: 4 },
-    indoor: { ...U10_INDOOR, cornerDefenders: 4 },
-  },
-  senior: {
-    id: 'senior',
-    label: 'Senioren',
-    // A senior squad of 16: 11 start outdoors, five begin on the bench.
-    squad: ['Jan', 'Pieter', 'Thomas', 'Maarten', 'Joris', 'Wouter', 'Stijn', 'Koen', 'Dries', 'Niels', 'Ruben', 'Simon', 'Jonas', 'Hannes', 'Dieter', 'Quinten'],
-    outdoor: {
-      ...U10_OUTDOOR,
-      cornerDefenders: 4,
-      teammatesAway: 'zone23',
-      // FIH does not keep the keeper inside the 5 m line. Kicking stays a circle privilege; the
-      // game only limits where the keeper may run, out to just past the 23 m line.
-      keeperBeyondCircle: 12,
-      onField: 11,
-      periods: 4,
-      periodSeconds: 120,
-      highOnlyAtGoal: false,
-      cornerRest: 'halfway',
-    },
-    indoor: {
-      ...U10_INDOOR,
-      // A deliberate foul that stops a goal is a penalty stroke, indoors too.
-      penaltyStroke: true,
-      keeperBeyondCircle: 10,
-      highOnlyAtGoal: false,
-    },
-  },
+/** A youth squad: shirt numbers follow the order of the names. */
+const youth = (names: string[]): SquadMember[] => names.map((name, i) => ({ name, number: i + 1 }))
+
+const U12_OUTDOOR: VenueRules = { ...U10_OUTDOOR, cornerDefenders: 4 }
+const U12_INDOOR: VenueRules = { ...U10_INDOOR, cornerDefenders: 4 }
+
+const SENIOR_OUTDOOR: VenueRules = {
+  ...U10_OUTDOOR,
+  cornerDefenders: 4,
+  teammatesAway: 'zone23',
+  // FIH does not keep the keeper inside the 5 m line. Kicking stays a circle privilege; the
+  // game only limits where the keeper may run, out to just past the 23 m line.
+  keeperBeyondCircle: 12,
+  onField: 11,
+  periods: 4,
+  periodSeconds: 120,
+  highOnlyAtGoal: false,
+  cornerRest: 'halfway',
 }
 
-export const CATEGORY_ORDER: CategoryId[] = ['u10', 'u12', 'senior']
+const SENIOR_INDOOR: VenueRules = {
+  ...U10_INDOOR,
+  // A deliberate foul that stops a goal is a penalty stroke, indoors too.
+  penaltyStroke: true,
+  keeperBeyondCircle: 10,
+  highOnlyAtGoal: false,
+}
+
+function make(id: CategoryId, label: string, age: AgeId, girls: boolean, members: SquadMember[], outdoor: VenueRules, indoor: VenueRules): Category {
+  return { id, label, age, girls, members, squad: members.map((m) => m.name), outdoor, indoor }
+}
+
+export const CATEGORIES: Record<CategoryId, Category> = {
+  // The U10-B4 of Gantoise, for whom the game was made.
+  u10: make('u10', 'U10 jongens', 'u10', false, youth(['Jeroom', 'Cas', 'Victor', 'Walt', 'Gustave', 'Kasper', 'Raphaël', 'Leo', 'Aster', 'Alexandre', 'Julian']), U10_OUTDOOR, U10_INDOOR),
+  u10g: make('u10g', 'U10 meisjes', 'u10', true, youth(['Lotte', 'Fien', 'Noor', 'Lina', 'Marie', 'Elena', 'Juliette', 'Olivia', 'Mila', 'Nore', 'Ines']), U10_OUTDOOR, U10_INDOOR),
+  u12: make('u12', 'U12 jongens', 'u12', false, youth(['Lucas', 'Noah', 'Arthur', 'Louis', 'Jules', 'Mats', 'Finn', 'Lars', 'Vic', 'Emiel']), U12_OUTDOOR, U12_INDOOR),
+  u12g: make('u12g', 'U12 meisjes', 'u12', true, youth(['Hanne', 'Febe', 'Ella', 'Lisa', 'Amber', 'Zoë', 'Lien', 'Sara', 'Camille', 'Margaux']), U12_OUTDOOR, U12_INDOOR),
+  // The real first teams: 21 players each, 16 of them on the match sheet (11 start, 5 on the bench).
+  senior: make('senior', 'Heren', 'senior', false, HEREN_1, SENIOR_OUTDOOR, SENIOR_INDOOR),
+  women: make('women', 'Dames', 'senior', true, DAMES_1, SENIOR_OUTDOOR, SENIOR_INDOOR),
+}
+
+export const CATEGORY_ORDER: CategoryId[] = ['u10', 'u10g', 'u12', 'u12g', 'senior', 'women']
+
+/** The ages, youngest first (each has a boys' and a girls' category). */
+export const AGE_ORDER: AgeId[] = ['u10', 'u12', 'senior']
+
+/** The category of this age for boys (men) or girls (women). */
+export function categoryOf(age: AgeId, girls: boolean): CategoryId {
+  const id = CATEGORY_ORDER.find((c) => CATEGORIES[c].age === age && CATEGORIES[c].girls === girls)
+  return id ?? 'senior'
+}
 
 /** The category being played; shared by the whole game, like the field/hall choice in pitch.ts. */
-const CURRENT = { category: CATEGORIES.u10 }
+const CURRENT = { category: CATEGORIES.senior }
 
 /** Copy this category's player count and periods onto the pitch (the field size stays put). */
 function applyToPitch(): void {
@@ -148,7 +166,7 @@ function applyToPitch(): void {
 }
 
 export function setCategory(id: CategoryId): void {
-  CURRENT.category = CATEGORIES[id] ?? CATEGORIES.u10
+  CURRENT.category = CATEGORIES[id] ?? CATEGORIES.senior
   applyToPitch()
 }
 
@@ -166,4 +184,9 @@ export function rules(): VenueRules {
 /** How far from the goal mouth the keeper may go: the circle plus the margin the rules allow. */
 export function keeperReach(): number {
   return PITCH.circleR + rules().keeperBeyondCircle
+}
+
+/** A Gantoise player's first name and surname (the first teams); anyone else as they are called. */
+export function fullName(name: string, team: 0 | 1): string {
+  return (team === 0 && CURRENT.category.members.find((m) => m.name === name)?.full) || name
 }

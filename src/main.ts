@@ -225,11 +225,23 @@ if (!new URLSearchParams(location.search).has('simpel')) {
       actors.useBodies(t, match)
       warmUp()
       hud.setLoading(null)
+      loadFemale()
     })
     .catch((err) => {
       console.error('Player model could not be loaded, keeping simple players.', err)
       hud.setLoading(null)
     })
+}
+/** The female model: loaded once a girls' or women's category is played (after the male one). */
+let femaleLoad: Promise<void> | null = null
+function loadFemale(): void {
+  if (femaleLoad || !bodyTemplate || !category().girls) return
+  femaleLoad = loadBodyTemplate(undefined, 'female')
+    .then((t) => {
+      actors.useFemale(t, match)
+      warmUp()
+    })
+    .catch((err) => console.error('Female player model could not be loaded, keeping simple players.', err))
 }
 const post = new Post(renderer, scene, camera.camera, rendererReady)
 const controls = new Controls()
@@ -481,6 +493,7 @@ function selectCategory(id: CategoryId): void {
   setCategory(id)
   match.startMatch()
   actors.fit(match)
+  loadFemale()
   warmUp()
   // Formations are named after the team size (3-3-1 or 4-3-3).
   hud.selectTactic(settings.tactic)
@@ -540,6 +553,7 @@ function useSettings(game: GameMode, difficulty: DifficultyId | null, opponent: 
   hud.selectMode(game)
   setCategory(cat)
   hud.selectCategory(cat)
+  loadFemale()
   setWeather(weather)
   hud.selectWeather(weather)
   match.difficulty = difficulty ? DIFFICULTIES[difficulty] : VERSUS

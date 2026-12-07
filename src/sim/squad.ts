@@ -1,5 +1,6 @@
 import { attacksPositive, gantoiseSquad, squadIdentity, type Identity, teamSize } from './player'
-import { PITCH } from './pitch'
+import { MODE, PITCH } from './pitch'
+import { category } from './category'
 import type { Player, Role, TeamId } from './types'
 import type { Match } from './match'
 
@@ -28,9 +29,9 @@ export function sitsOut(p: Player): boolean {
   return parkedRoles().includes(p.role)
 }
 
-/** The opponent's line-up for a new match: shuffled, as many names as this category's squad. */
+/** The opponent's line-up for a new match: shuffled, as many names as this category's squad (at most 16). */
 export function resetOpponentSquad(m: Match): void {
-  const names = m.opponent.names.slice(0, gantoiseSquad().length)
+  const names = (category().girls ? m.opponent.girls : m.opponent.names).slice(0, gantoiseSquad().length)
   const order = names.map((_, i) => i)
   for (let i = order.length - 1; i > 0; i--) {
     const j = Math.floor(Math.random() * (i + 1))
@@ -105,26 +106,71 @@ function placeMine(m: Match): void {
   if (slot) m.mySlot = slot.index
 }
 
+function shuffled<T>(list: T[]): T[] {
+  const out = [...list]
+  for (let i = out.length - 1; i > 0; i--) {
+    const j = Math.floor(Math.random() * (i + 1))
+    ;[out[i], out[j]] = [out[j], out[i]]
+  }
+  return out
+}
+
+/** The line a position belongs to. */
+function lineOf(role: Role): Identity['line'] {
+  if (role === 'GK') return 'GK'
+  if (role === 'LB' || role === 'LCB' || role === 'RCB' || role === 'RB') return 'D'
+  if (role === 'LM' || role === 'CM' || role === 'RM') return 'M'
+  return 'A'
+}
+
+/** Players on the match sheet of a first team: 16 on the field, 12 in the hall. */
+const MATCH_SHEET = { outdoor: 16, indoor: 12 }
+
+/**
+ * A first team (with keepers, defenders, midfielders and forwards): one of the keepers in goal,
+ * everyone else on a position of their own line (or, when a line runs short, wherever a place is
+ * free), and a few more on the bench. The rest of the squad is not on the match sheet this time.
+ */
+function lineUpFirstTeam(m: Match, slots: Player[]): void {
+  const pool = shuffled(gantoiseSquad().map((_, i) => squadIdentity(i)))
+  const take = (line: Identity['line']): Identity | undefined => {
+    const k = pool.findIndex((id) => id.line === line)
+    return k >= 0 ? pool.splice(k, 1)[0] : undefined
+  }
+  const open: Player[] = []
+  for (const slot of slots) {
+    const id = take(lineOf(slot.role))
+    if (id) Object.assign(slot, id)
+    else open.push(slot)
+  }
+  // A line with too few players: the places left go to whoever is left (never a keeper in the field).
+  for (const slot of open) {
+    const k = pool.findIndex((id) => id.line !== 'GK')
+    if (k >= 0) Object.assign(slot, pool.splice(k, 1)[0])
+  }
+  const sheet = MODE.indoor ? MATCH_SHEET.indoor : MATCH_SHEET.outdoor
+  m.bench = pool.filter((id) => id.line !== 'GK').slice(0, Math.max(0, sheet - slots.length))
+}
+
 /**
  * Line-up for a new match: the whole squad is shuffled, so the keeper and who starts on the
- * bench change every match. Everyone keeps their own shirt number.
+ * bench change every match. Everyone keeps their own shirt number. The first teams play on their
+ * own lines (see `lineUpFirstTeam`).
  */
 export function resetSquad(m: Match): void {
   m.bench = []
   parkForMode(m)
   placeMine(m)
-  const order = gantoiseSquad().map((_, i) => i)
-  for (let i = order.length - 1; i > 0; i--) {
-    const j = Math.floor(Math.random() * (i + 1))
-    ;[order[i], order[j]] = [order[j], order[i]]
-  }
-  // The players on the field get the first names of the shuffled squad; the rest wait on the bench.
   const slots = m.players.filter((p) => p.team === 0 && !m.parked.has(p.index))
-  order.forEach((squadIndex, k) => {
-    const id = squadIdentity(squadIndex)
-    if (k < slots.length) Object.assign(slots[k], id)
-    else m.bench.push(id)
-  })
+  if (category().members.some((member) => member.line)) lineUpFirstTeam(m, slots)
+  else {
+    // The players on the field get the first names of the shuffled squad; the rest wait on the bench.
+    shuffled(gantoiseSquad().map((_, i) => i)).forEach((squadIndex, k) => {
+      const id = squadIdentity(squadIndex)
+      if (k < slots.length) Object.assign(slots[k], id)
+      else m.bench.push(id)
+    })
+  }
   resetOpponentSquad(m)
   m.stint.clear()
   m.sinceSub = 0
@@ -155,9 +201,11 @@ function subTeam(m: Match, team: TeamId, bench: Identity[]): string[] {
   const count = Math.min(bench.length, outfield.length, 2)
   for (let k = 0; k < count; k++) {
     const leaving = outfield[k]
-    const coming = bench.shift()
+    // A first team changes like for like: a defender for a defender, when one is on the bench.
+    const same = leaving.line ? bench.findIndex((id) => id.line === leaving.line) : -1
+    const coming = same >= 0 ? bench.splice(same, 1)[0] : bench.shift()
     if (!coming) break
-    const left: Identity = { name: leaving.name, number: leaving.number, skin: leaving.skin }
+    const left: Identity = { name: leaving.name, number: leaving.number, skin: leaving.skin, line: leaving.line }
     bench.push(left)
     m.stint.delete(key(left.name))
     Object.assign(leaving, coming)

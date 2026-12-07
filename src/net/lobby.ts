@@ -88,7 +88,7 @@ export class Lobby {
   private readonly el: HTMLElement
   private readonly q: (s: string) => HTMLElement
   private youAre: 'host' | 'guest' | null = null
-  private settings: RoomSettings = { mode: 'versus', game: 'outdoor', difficulty: 'normal', opponent: 'leeuwen', category: 'u10', weather: 'sun' }
+  private settings: RoomSettings = { mode: 'versus', game: 'outdoor', difficulty: 'normal', opponent: 'leeuwen', category: 'senior', weather: 'sun' }
   /** This browser's id on the server, to mark "jij" in the list of who is online. */
   me = ''
   readonly chatBox: HTMLElement

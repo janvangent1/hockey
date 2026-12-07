@@ -6,7 +6,7 @@ import { specialityOf } from '../sim/skills'
 import { DIFFICULTIES, DIFFICULTY_ORDER, type DifficultyId } from '../sim/difficulty'
 import { css, OPPONENTS, OPPONENT_ORDER, type OpponentId } from '../sim/teams'
 import type { GameMode } from '../sim/pitch'
-import { CATEGORIES, CATEGORY_ORDER, rules, type CategoryId } from '../sim/category'
+import { AGE_ORDER, CATEGORIES, categoryOf, rules, type AgeId, type CategoryId } from '../sim/category'
 import type { GpuAdvice } from './gpu'
 import { FORMATION_ORDER, FORMATIONS, STYLE_ORDER, STYLES, type Tactic } from '../sim/tactics'
 import { WEATHER_LABEL, WEATHER_ORDER, type WeatherId } from '../sim/weather'
@@ -27,10 +27,14 @@ const KEY_LABEL: Record<string, string> = { KeyW: 'Z', KeyA: 'Q', KeyS: 'S', Key
 const LAYOUT_KEYS = ['KeyW', 'KeyA', 'KeyQ']
 
 /** One line in the age menu: youth names the penalty corner, senioren the match shape. */
-function categoryOption(id: CategoryId): string {
-  const c = CATEGORIES[id]
-  if (id === 'senior') return `${c.label} · 11 tegen 11, 4 kwarten`
-  return `${c.label} · strafcorner met ${c.outdoor.cornerDefenders} verdedigers`
+function ageOption(age: AgeId): string {
+  if (age === 'senior') return 'Senioren · Heren 1 en Dames 1 van Gantoise'
+  return `${age.toUpperCase()} · strafcorner met ${CATEGORIES[age].outdoor.cornerDefenders} verdedigers`
+}
+
+/** The two buttons next to the age: boys and girls, or (senioren) men and women. */
+function genderLabels(age: AgeId): [string, string] {
+  return age === 'senior' ? ['Heren', 'Dames'] : ['Jongens', 'Meisjes']
 }
 
 /**
@@ -167,9 +171,11 @@ export class Hud {
   private readonly opps: HTMLElement[]
   private readonly modes: HTMLElement[]
   private readonly catSelect: HTMLSelectElement
+  /** Boys/men and girls/women, next to the age. */
+  private readonly genders: HTMLButtonElement[]
   private readonly card: HTMLElement
   /** What the menu's choices are now, for the summary under the two crests. */
-  private readonly chosen = { level: '', mode: 'outdoor' as GameMode, cat: 'u10' as CategoryId, games: 4 }
+  private readonly chosen = { level: '', mode: 'outdoor' as GameMode, cat: 'senior' as CategoryId, games: 4 }
   private readonly awayName: HTMLElement
   private readonly homeName: HTMLElement
   private readonly scorer: HTMLElement
@@ -305,8 +311,14 @@ export class Hud {
                 </div>
               </div>
               <label class="mrow" data-show="match training tournament"><span class="pick">Leeftijd</span>
-                <select data-catsel>${CATEGORY_ORDER.map((id) => `<option value="${id}">${categoryOption(id)}</option>`).join('')}</select>
+                <select data-catsel>${AGE_ORDER.map((age) => `<option value="${age}">${ageOption(age)}</option>`).join('')}</select>
               </label>
+              <div class="mrow" data-show="match training tournament"><span class="pick">Ploeg</span>
+                <div class="mopts two">
+                  <button class="mopt" data-girls="0">Heren</button>
+                  <button class="mopt" data-girls="1">Dames</button>
+                </div>
+              </div>
               <div class="mrow" data-show="match training tournament"><span class="pick">Spelvorm</span>
                 <div class="mopts">
                   <button class="mopt" data-mode="outdoor" title="Buiten in het Gantoise-stadion">Veld</button>
@@ -420,7 +432,9 @@ export class Hud {
     this.modes = Array.from(parent.querySelectorAll('[data-mode]')) as HTMLElement[]
     for (const el of this.modes) el.addEventListener('click', () => handlers.onMode(el.dataset.mode as GameMode))
     this.catSelect = q('[data-catsel]') as HTMLSelectElement
-    this.catSelect.addEventListener('change', () => handlers.onCategory(this.catSelect.value as CategoryId))
+    this.catSelect.addEventListener('change', () => handlers.onCategory(categoryOf(this.catSelect.value as AgeId, CATEGORIES[this.chosen.cat].girls)))
+    this.genders = Array.from(parent.querySelectorAll('[data-girls]')) as HTMLButtonElement[]
+    for (const el of this.genders) el.addEventListener('click', () => handlers.onCategory(categoryOf(CATEGORIES[this.chosen.cat].age, el.dataset.girls === '1')))
     // Arrow keys in the list pick an age; they must not also change the level behind it.
     this.catSelect.addEventListener('keydown', (e) => e.stopPropagation())
     this.card = q('.menuA')
@@ -576,7 +590,7 @@ export class Hud {
 
   /** The menu's settings can't be changed (online: the room decides). */
   lockSettings(locked: boolean): void {
-    for (const el of [this.formation, this.style, this.weather, this.shootout, this.catSelect]) el.disabled = locked
+    for (const el of [this.formation, this.style, this.weather, this.shootout, this.catSelect, ...this.genders]) el.disabled = locked
   }
 
   /** Multiplayer on/off: other menu buttons, the in-game mic button and chat. */
@@ -767,13 +781,19 @@ export class Hud {
 
   /** Highlight the age category, and put its rules in the menu's help text. */
   selectCategory(id: CategoryId): void {
-    this.catSelect.value = id
+    const c = CATEGORIES[id]
+    this.catSelect.value = c.age
+    const labels = genderLabels(c.age)
+    for (const el of this.genders) {
+      const girls = el.dataset.girls === '1'
+      el.textContent = labels[girls ? 1 : 0]
+      el.classList.toggle('on', girls === c.girls)
+    }
     this.chosen.cat = id
     this.summarise()
-    const c = CATEGORIES[id]
     const help = this.root.querySelector('[data-rulehelp]') as HTMLElement
     help.textContent =
-      id === 'senior'
+      c.age === 'senior'
         ? `Senioren (FIH): ${c.outdoor.onField} tegen ${c.outdoor.onField}, ${c.outdoor.periods} kwarten. Strafcorner met ${c.outdoor.cornerDefenders} verdedigers + keeper, de rest voorbij de middellijn. Hoge bal mag, behalve gevaarlijk bij een tegenstander. Zaal: ${c.indoor.onField} tegen ${c.indoor.onField}, geen slaan, wel een strafbal.`
         : `${c.label}-regels (KBHB): vrije slag op 5 m (zaal 3 m), hoge bal enkel op doel, strafcorner met ${c.outdoor.cornerDefenders} verdedigers + keeper.`
   }

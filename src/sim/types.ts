@@ -22,6 +22,8 @@ export interface Player {
   think: number
   retrap: number
   skin: number
+  /** The real first teams: where this player plays (keeper, defence, midfield, attack). */
+  line?: 'GK' | 'D' | 'M' | 'A'
   hasBall: boolean
   /** Sprint energy, 0..1. Sprinting drains it; it refills while not sprinting. */
   stamina: number

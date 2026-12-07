@@ -4,6 +4,7 @@ import type { SimEvent, UmpireSignal } from '../sim/events'
 import { MODE, PITCH } from '../sim/pitch'
 import { attacksPositive } from '../sim/player'
 import { ModelBody, type BodyTemplate } from './body'
+import { SKIN_TONES } from '../sim/looks'
 import { footPhase, legPhase, newFeet, newStride, strideFor } from './gait'
 
 /** Scratch for the leg cycle (filled in every frame). */
@@ -61,8 +62,8 @@ export class Umpire {
       shoes: 0x151515,
       numberTex: blank,
       numberColor: '#ffffff',
-      skin: side > 0 ? 1 : 3,
-      hair: side > 0 ? 0 : 1,
+      skin: SKIN_TONES[side > 0 ? 1 : 3],
+      hair: side > 0 ? 'buzzed' : 'parted',
       hairColor: 0x2b211c,
       keeper: false,
     })

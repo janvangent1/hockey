@@ -6,6 +6,7 @@ import { rules } from '../sim/category'
 import type { Player } from '../sim/types'
 import type { OpponentTeam } from '../sim/teams'
 import { ModelBody, type BodyTemplate } from './body'
+import { lookOf } from '../sim/looks'
 import { mergeParts } from './merge'
 import { footPhase, legPhase, newFeet, newStride, strideFor } from './gait'
 
@@ -23,7 +24,6 @@ import { footPhase, legPhase, newFeet, newStride, strideFor } from './gait'
 const _stride = newStride()
 const _feet = newFeet()
 
-const SKIN = [0xf0c7a4, 0xd9a47a, 0xc68642, 0x8d5524, 0xf3d3b8]
 export const HAIR = [0x2b211c, 0x5a3a22, 0x1a1a1a, 0xb08850, 0x3b2a20, 0x7a4a2a]
 
 export interface Kit {
@@ -296,6 +296,10 @@ const TORSO_PROFILE: [number, number][] = [
 const SHORTS_PROFILE: [number, number][] = [
   [0, -0.1], [0.148, -0.1], [0.157, -0.04], [0.155, 0.03], [0.142, 0.08], [0.128, 0.1], [0, 0.1],
 ]
+/** Girls and women: a skirt, flared, down to the middle of the thigh. */
+const SKIRT_PROFILE: [number, number][] = [
+  [0, -0.2], [0.215, -0.2], [0.19, -0.1], [0.162, 0.02], [0.14, 0.1], [0, 0.1],
+]
 
 interface Limb {
   upper: THREE.Mesh
@@ -307,9 +311,9 @@ interface Limb {
   sleeve?: THREE.Mesh
 }
 
-/** Name, shirt number, skin and whether they keep goal: what a player's model is made from. */
+/** Name, shirt number, skin, keeper or not, and boy or girl: what a player's model is made from. */
 export function identityOf(p: Player): string {
-  return `${p.name}#${p.number}#${p.skin}#${p.role === 'GK' ? 'GK' : ''}`
+  return `${p.name}#${p.number}#${p.skin}#${p.role === 'GK' ? 'GK' : ''}#${lookOf(p).female ? 'f' : 'm'}`
 }
 
 export class Rig {
@@ -324,6 +328,8 @@ export class Rig {
   readonly head = new THREE.Group()
   readonly stick = new THREE.Group()
   readonly shorts: THREE.Mesh
+  /** Girls and women (not the keeper) wear a skirt instead of shorts. */
+  private readonly skirt: boolean
   readonly arms: Limb[] = []
   readonly legs: Limb[] = []
   readonly shortLegs: THREE.Mesh[] = []
@@ -409,7 +415,8 @@ export class Rig {
     this.gk = p.role === 'GK'
     this.team = p.team
     const gk = this.gk
-    const skin = mat(SKIN[p.skin])
+    const look = lookOf(p)
+    const skin = mat(look.skin)
     this.pose = copyPose(gk ? GK_READY : READY)
 
     // Legs: thigh (skin), knee, shin (sock / goalkeeper pad), shoe.
@@ -429,7 +436,8 @@ export class Rig {
     }
 
     // Hips / shorts.
-    this.shorts = part(lathe(SHORTS_PROFILE, gk ? 1.15 : 1), mat(kit.shorts))
+    this.skirt = look.female && !gk
+    this.shorts = part(lathe(this.skirt ? SKIRT_PROFILE : SHORTS_PROFILE, gk ? 1.15 : 1), mat(kit.shorts))
     this.shorts.scale.set(0.78, 1, 1.18)
     this.root.add(this.shorts)
 
@@ -484,7 +492,7 @@ export class Rig {
     // Face: eyes, eyebrows, mouth, ears.
     const white = mat(0xffffff, 0.4)
     const dark = mat(0x1a1410, 0.4)
-    const brow = mat(HAIR[(p.number + p.team * 3) % HAIR.length], 0.9)
+    const brow = mat(look.hairColor, 0.9)
     for (const side of [-1, 1]) {
       const eye = part(new THREE.SphereGeometry(0.02, 10, 8), white, false)
       eye.position.set(0.094, 0.118, side * 0.042)
@@ -525,26 +533,35 @@ export class Rig {
       mask.visible = false
       this.head.add(mask)
       this.mask = mask
-      const hairMat = mat(HAIR[(p.number + p.team * 3) % HAIR.length], 0.9)
+      const hairMat = mat(look.hairColor, 0.9)
       const cap = part(new THREE.SphereGeometry(0.122, 14, 10, 0, Math.PI * 2, 0, Math.PI * 0.52), hairMat, false)
       cap.position.set(-0.012, 0.115, 0)
       this.head.add(cap)
-      const style = (p.number * 7 + p.team) % 4
-      if (style === 1) {
+      if (look.hair === 'long') {
         const back = part(new THREE.SphereGeometry(0.1, 10, 8), hairMat, false)
         back.position.set(-0.06, 0.08, 0)
         back.scale.set(0.9, 1.1, 1.1)
         this.head.add(back)
-      } else if (style === 2) {
+      } else if (look.hair === 'bun') {
         const bun = part(new THREE.SphereGeometry(0.055, 8, 6), hairMat, false)
         bun.position.set(-0.1, 0.18, 0)
         this.head.add(bun)
-      } else if (style === 3) {
-        const band = part(new THREE.TorusGeometry(0.118, 0.014, 6, 16), mat(kit.trim), false)
-        band.rotation.x = Math.PI / 2
-        band.rotation.z = 0.25
-        band.position.set(0, 0.15, 0)
-        this.head.add(band)
+      } else if (look.hair === 'ponytail') {
+        const tail = part(new THREE.CapsuleGeometry(0.032, 0.14, 4, 8), hairMat, false)
+        tail.position.set(-0.15, 0.02, 0)
+        tail.rotation.z = -0.25
+        this.head.add(tail)
+      } else if (look.hair === 'buns') {
+        for (const side of [-1, 1]) {
+          const bun = part(new THREE.SphereGeometry(0.045, 8, 6), hairMat, false)
+          bun.position.set(-0.04, 0.19, side * 0.08)
+          this.head.add(bun)
+        }
+      }
+      if (look.beard && look.beard !== 'stubble') {
+        const tache = part(new THREE.BoxGeometry(0.014, 0.012, 0.05), hairMat, false)
+        tache.position.set(0.112, 0.066, 0)
+        this.head.add(tache)
       }
     }
     // The head's parts and the upper body's parts each move as one piece, so each becomes one mesh
@@ -614,7 +631,6 @@ export class Rig {
     this.root.add(this.aim)
 
     if (template) {
-      const style = p.number % 5 === 4 ? 2 : (p.number + p.team) % 2
       this.body = new ModelBody(template, {
         shirt: kit.shirt,
         stripe: kit.stripe,
@@ -626,9 +642,10 @@ export class Rig {
         helmet: gk ? (p.team === 0 ? 0x1c1d21 : kit.shirt) : undefined,
         numberTex: numberTexture(p.number, kit.number),
         numberColor: kit.number,
-        skin: p.skin,
-        hair: style,
-        hairColor: HAIR[(p.number + p.team * 3) % HAIR.length],
+        skin: look.skin,
+        hair: look.hair,
+        hairColor: look.hairColor,
+        beard: look.beard,
         keeper: gk,
       })
       this.root.add(this.body.object)
@@ -981,7 +998,8 @@ export class Rig {
       this.footT[i].set(fx, fy, fz)
       ik(this.hip, this.tgt, THIGH, SHIN, this.pole.set(1, 0, side * 0.15), this.mid, this.end)
       seg(leg.upper, this.hip, this.mid, this.gk ? 0.1 : 0.082)
-      this.tgt.copy(this.hip).lerp(this.mid, 0.42)
+      // Shorts legs to above the knee; under a skirt only to above its hem.
+      this.tgt.copy(this.hip).lerp(this.mid, this.skirt ? 0.3 : 0.42)
       seg(this.shortLegs[i], this.hip, this.tgt, this.gk ? 0.11 : 0.092)
       if (this.gk) seg(leg.lower, this.mid, this.end, 0.1, 0.11)
       else if (leg.knee) {

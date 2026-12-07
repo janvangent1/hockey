@@ -26,6 +26,8 @@ export interface OpponentTeam {
    * (11 start outdoors). Shuffled each match.
    */
   names: string[]
+  /** The same for the girls' and women's categories. */
+  girls: string[]
   /** How this team plays (formation and style); every team plays a little differently. */
   tactic?: Tactic
 }
@@ -43,6 +45,7 @@ export const OPPONENTS: Record<OpponentId, OpponentTeam> = {
     gk: 0x14a56a,
     tactic: { formation: 'standard', style: 'balanced' },
     names: ['Wout', 'Seppe', 'Bram', 'Jasper', 'Milan', 'Tuur', 'Senne', 'Lowie', 'Jarne', 'Arne', 'Dries', 'Niels', 'Hannes', 'Quinten', 'Simon', 'Bas'],
+    girls: ['Lore', 'Jana', 'Emma', 'Nina', 'Lena', 'Hanne', 'Ella', 'Roos', 'Fleur', 'Jade', 'Laure', 'Anke', 'Eline', 'Sien', 'Elise', 'Britt'],
   },
   draken: {
     id: 'draken',
@@ -56,6 +59,7 @@ export const OPPONENTS: Record<OpponentId, OpponentTeam> = {
     gk: 0xf0a202,
     tactic: { formation: 'standard', style: 'press' },
     names: ['Warre', 'Mathis', 'Ferre', 'Rune', 'Stan', 'Jens', 'Cyriel', 'Lander', 'Gilles', 'Joren', 'Pieter', 'Koen', 'Maarten', 'Ruben', 'Stijn', 'Wouter'],
+    girls: ['Liv', 'Mona', 'Yana', 'Kato', 'Lies', 'Axelle', 'Noa', 'Tess', 'Lise', 'Paulien', 'Saar', 'Bente', 'Margot', 'Floor', 'Joke', 'Nele'],
   },
   panters: {
     id: 'panters',
@@ -69,6 +73,7 @@ export const OPPONENTS: Record<OpponentId, OpponentTeam> = {
     gk: 0xd23b4a,
     tactic: { formation: 'defend', style: 'deep' },
     names: ['Wannes', 'Jef', 'Robbe', 'Sander', 'Thibo', 'Vic', 'Nand', 'Kobe', 'Daan', 'Toon', 'Jonas', 'Thomas', 'Brecht', 'Dieter', 'Gert', 'Yves'],
+    girls: ['Amélie', 'Ruth', 'Ona', 'Jitse', 'Luna', 'Feline', 'Stien', 'Marthe', 'Rhune', 'Kaat', 'Ilse', 'Griet', 'Hilde', 'Veerle', 'An', 'Wies'],
   },
   zeemeeuwen: {
     id: 'zeemeeuwen',
@@ -82,6 +87,7 @@ export const OPPONENTS: Record<OpponentId, OpponentTeam> = {
     gk: 0x14a56a,
     tactic: { formation: 'attack', style: 'counter' },
     names: ['Briek', 'Pim', 'Odin', 'Mauro', 'Lars', 'Mats', 'Ward', 'Tibo', 'Siebe', 'Lukas', 'Jelle', 'Sam', 'Klaas', 'Raf', 'Wim', 'Joost'],
+    girls: ['Mira', 'Zita', 'Elin', 'Febe', 'Lien', 'Ilona', 'Tine', 'Fran', 'Maud', 'Nell', 'Sofie', 'Katrien', 'Eva', 'Evi', 'Lotte', 'Lynn'],
   },
 }
 

@@ -1,6 +1,7 @@
 import type { Match } from '../sim/match'
 import type { SimEvent } from '../sim/events'
 import { MODE } from '../sim/pitch'
+import { fullName } from '../sim/category'
 
 /**
  * The stadium announcer, spoken by the browser's own voice
@@ -196,7 +197,8 @@ export class Announcer {
         case 'goal': {
           // The most important line: whatever was being said makes way.
           const p = match.scorerIndex >= 0 ? match.players[match.scorerIndex] : null
-          const who = p && p.team === e.team ? ` Nummer ${p.number}… ${p.name}!` : ''
+          // The first teams by first name and surname.
+          const who = p && p.team === e.team ? ` Nummer ${p.number}… ${fullName(p.name, p.team)}!` : ''
           this.interrupt([
             ...(e.team === 0 ? [{ text: pick(SHOUTS_GOAL), shout: true }] : []),
             { text: `Doelpunt voor ${match.teamName(e.team ?? 0)}!${who}` },
@@ -222,7 +224,8 @@ export class Announcer {
       // One sentence for all of a team's changes at this stop (said with the first of them).
       const subs = all.filter((x) => x.kind === 'sub' && x.team === e.team && x.name)
       if (subs[0] !== e || e.team === undefined) return
-      const parts = subs.map((x) => `${match.players[x.player]?.name ?? ''} voor ${x.name}`)
+      const team = e.team
+      const parts = subs.map((x) => `${fullName(match.players[x.player]?.name ?? '', team)} voor ${fullName(x.name ?? '', team)}`)
       const list = parts.length > 1 ? `${parts.slice(0, -1).join(', ')} en ${parts[parts.length - 1]}` : parts[0]
       this.say({ text: `Wissel bij ${match.teamName(e.team)}: ${list}.` })
     }

@@ -57,7 +57,7 @@ WS_GUID = "258EAFA5-E914-47DA-95CA-C5AB0DC85B11"
 MAX_CLIENTS = 200
 MAX_FRAME = 256 * 1024
 # Age categories the game knows (src/sim/category.ts).
-CATEGORIES = ("u10", "u12", "senior")
+CATEGORIES = ("u10", "u12", "senior", "u10g", "u12g", "women")
 WEATHERS = ("sun", "rain", "night", "nightrain")
 
 
@@ -686,7 +686,7 @@ class Hub:
                     size = 4 if mode == "duo" else 2
                 difficulty = msg.get("difficulty") if msg.get("difficulty") in ("easy", "normal", "hard") else "normal"
                 opponent = msg.get("opponent") if msg.get("opponent") in ("leeuwen", "draken", "panters", "zeemeeuwen") else "leeuwen"
-                category = msg.get("category") if msg.get("category") in CATEGORIES else "u10"
+                category = msg.get("category") if msg.get("category") in CATEGORIES else "senior"
                 weather = msg.get("weather") if msg.get("weather") in WEATHERS else "sun"
                 self.rooms[rid] = {
                     "id": rid, "host": c.id, "members": [c.id], "teams": {c.id: 0}, "size": size,
@@ -1107,7 +1107,7 @@ LABELS = {
     "match_start": "Wedstrijd", "training_start": "Training", "mp_start": "Online", "tennis_start": "Tennis", "padel_start": "Padel",
     "outdoor": "Veld", "indoor": "Zaal", "easy": "Makkelijk", "normal": "Normaal", "hard": "Moeilijk",
     "leeuwen": "Rode Leeuwen", "draken": "Groene Draken", "panters": "Zwarte Panters", "zeemeeuwen": "Oranje Zeemeeuwen",
-    "u10": "U10", "u12": "U12", "senior": "Senioren",
+    "u10": "U10 jongens", "u12": "U12 jongens", "senior": "Heren", "u10g": "U10 meisjes", "u12g": "U12 meisjes", "women": "Dames",
     "versus": "Tegen elkaar", "coop": "Samen tegen de computer", "duo": "Twee tegen twee",
     "gates": "Poortjes", "corner": "Strafcorner", "passing": "Passen", "keeper": "Keeper", "shootout": "Shoot-out",
     "phone": "Telefoon", "tablet": "Tablet", "desktop": "Computer", "tv": "Tv", "other": "Anders", "unknown": "Onbekend",

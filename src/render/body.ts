@@ -4,9 +4,11 @@ import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js'
 import * as SkeletonUtils from 'three/examples/jsm/utils/SkeletonUtils.js'
 import { mergeParts } from './merge'
 import { RoundedBoxGeometry } from 'three/examples/jsm/geometries/RoundedBoxGeometry.js'
+import type { Beard, HairStyle } from '../sim/looks'
 
 /*
- * Rigged player body: Quaternius "Universal Base Characters" (CC0), male base mesh.
+ * Rigged player body: Quaternius "Universal Base Characters" (CC0), the male and the female base
+ * mesh (same skeleton). Girls and women wear a skirt over the shorts (see `skirt`).
  *
  * The base mesh has no clothes, so the kit is painted on in the shader by body region
  * (measured on the rest/T-pose model) and the fabric is "inflated" a little along the
@@ -15,12 +17,23 @@ import { RoundedBoxGeometry } from 'three/examples/jsm/geometries/RoundedBoxGeom
  * arms (hands on the stick) and legs (feet on the turf).
  */
 
+export type BodyKind = 'male' | 'female'
+
 export interface BodyTemplate {
+  kind: BodyKind
   scene: THREE.Object3D
-  hair: THREE.Object3D[]
-  /** Skin colour map without the stubble; tinted per player (see SKIN_TONES). */
+  /** Name of the body mesh in the model. */
+  bodyName: string
+  /** Hair meshes per style (ponytail and bun add their tail or knot to the short cap). */
+  hair: Partial<Record<HairStyle, THREE.Object3D>>
+  /** Full beard, and the moustache cut from it (men only). */
+  beard: THREE.Mesh | null
+  moustache: THREE.Mesh | null
+  /** Skin colour map without the stubble; tinted per player (see `skinTint`). */
   skin: THREE.Texture
   normal: THREE.Texture | null
+  /** The colour the skin texture averages out to: the tints are relative to it. */
+  skinBase: number
 }
 
 /**
@@ -89,35 +102,154 @@ function shaveFace(map: THREE.Texture): THREE.Texture {
   return tex
 }
 
-/** Load the player model; `onProgress` gets 0..1 as the files arrive. */
-export async function loadBodyTemplate(onProgress?: (fraction: number) => void): Promise<BodyTemplate> {
+const BODY_FILE: Record<BodyKind, string> = { male: 'Superhero_Male_FullBody', female: 'Superhero_Female_FullBody' }
+const BODY_MESH: Record<BodyKind, string> = { male: 'SuperHero_Male', female: 'Superhero_Female' }
+/** Measured on each body texture (the skin, without the underwear). */
+const SKIN_BASE: Record<BodyKind, number> = { male: 0xae7c56, female: 0xaf7f58 }
+const HAIR_FILE: Record<BodyKind, Partial<Record<HairStyle, string>>> = {
+  male: { buzzed: 'Hair_Buzzed', parted: 'Hair_SimpleParted', long: 'Hair_Long' },
+  female: { buzzed: 'Hair_BuzzedFemale', long: 'Hair_Long', buns: 'Hair_Buns' },
+}
+
+/**
+ * Load a player model; `onProgress` gets 0..1 as the files arrive. The male model is loaded at the
+ * start; the female one when a girls' or women's category is played.
+ */
+export async function loadBodyTemplate(onProgress?: (fraction: number) => void, kind: BodyKind = 'male'): Promise<BodyTemplate> {
   const base = `${import.meta.env.BASE_URL}models/ubc/`
   const manager = new THREE.LoadingManager()
   manager.onProgress = (_url, loaded, total) => onProgress?.(total > 0 ? loaded / total : 0)
   const loader = new GLTFLoader(manager)
-  const [body, buzzed, parted, long] = await Promise.all(
-    ['Superhero_Male_FullBody.gltf', 'Hair_Buzzed.gltf', 'Hair_SimpleParted.gltf', 'Hair_Long.gltf'].map((f) => loader.loadAsync(base + f)),
-  )
+  const styles = Object.entries(HAIR_FILE[kind]) as [HairStyle, string][]
+  const files = [BODY_FILE[kind], ...styles.map(([, f]) => f), ...(kind === 'male' ? ['Hair_Beard'] : [])]
+  const [body, ...rest] = await Promise.all(files.map((f) => loader.loadAsync(`${base}${f}.gltf`)))
+  const bodyName = BODY_MESH[kind]
+  body.scene.updateMatrixWorld(true)
+  const at = (name: string) => {
+    const b = body.scene.getObjectByName(name)
+    if (!b) throw new Error(`model is missing bone ${name}`)
+    return b.getWorldPosition(new THREE.Vector3())
+  }
+  const toKit = kitSpace(kind, at)
   // (Typed with `as`: TypeScript would otherwise not see the assignment inside the callback.)
   let skin = null as THREE.Texture | null
   let normal: THREE.Texture | null = null
   body.scene.traverse((o) => {
     const m = (o as THREE.Mesh).material as THREE.MeshStandardMaterial | undefined
-    if (o.name === 'SuperHero_Male' && m) {
-      if (m.map) skin = shaveFace(m.map)
+    if (o.name === bodyName && m) {
+      // The male face has stubble painted on; the female one has none.
+      if (m.map) skin = kind === 'male' ? shaveFace(m.map) : m.map
       normal = m.normalMap
-      addClothShape((o as THREE.Mesh).geometry)
+      const geo = (o as THREE.Mesh).geometry
+      if (kind === 'female') {
+        slimFigure(geo)
+        geo.userData.shortsLow = SHORTS_LOW.skirt
+      }
+      addClothShape(geo, toKit)
     }
   })
-  // The long hair was made for a smaller, flatter head (its top is at 1.777 m, this head's crown
-  // at 1.81 m), so the scalp poked through and players looked bald with strands at the sides.
-  // Raised 4.5 cm it covers the crown and back, with the hairline above the forehead.
-  long.scene.traverse((o) => {
-    const mesh = o as THREE.Mesh
-    if (mesh.isMesh) mesh.geometry.translate(0, 0.045, 0)
+  const hair: Partial<Record<HairStyle, THREE.Object3D>> = {}
+  styles.forEach(([style], i) => (hair[style] = rest[i].scene))
+  // The long hair was made for a smaller, flatter head (its top is at 1.777 m, the male head's
+  // crown at 1.81 m), so the scalp poked through and players looked bald with strands at the
+  // sides. Raised 4.5 cm it covers the crown and back, with the hairline above the forehead.
+  if (kind === 'male') {
+    hair.long?.traverse((o) => {
+      const mesh = o as THREE.Mesh
+      if (mesh.isMesh) mesh.geometry.translate(0, 0.045, 0)
+    })
+  }
+  let beard: THREE.Mesh | null = null
+  rest[styles.length]?.scene.updateMatrixWorld(true)
+  rest[styles.length]?.scene.traverse((o) => {
+    if ((o as THREE.Mesh).isMesh && !beard) beard = o as THREE.Mesh
   })
   if (!skin) throw new Error('player model has no skin texture')
-  return { scene: body.scene, hair: [buzzed.scene, parted.scene, long.scene], skin, normal }
+  return { kind, scene: body.scene, bodyName, hair, beard, moustache: beard ? moustacheOf(beard) : null, skin, normal, skinBase: SKIN_BASE[kind] }
+}
+
+/**
+ * The female base mesh is a superhero pin-up: big bust and bottom. Flattened once at load towards
+ * an athletic build: what sticks out in front of the chest and behind the hips beyond a plane is
+ * pulled back by `keep` (smoothly faded out at the edges, so no seams). Rest pose, metres, the
+ * body faces +Z.
+ */
+function slimFigure(geo: THREE.BufferGeometry): void {
+  const pos = geo.getAttribute('position') as THREE.BufferAttribute
+  // 0 outside [a, d], 1 inside [b, c], smooth in between.
+  const band = (v: number, a: number, b: number, c: number, d: number) =>
+    v <= a || v >= d ? 0 : v < b ? THREE.MathUtils.smoothstep(v, a, b) : v > c ? 1 - THREE.MathUtils.smoothstep(v, c, d) : 1
+  const keep = 0.15
+  for (let i = 0; i < pos.count; i++) {
+    const x = Math.abs(pos.getX(i))
+    const y = pos.getY(i)
+    let z = pos.getZ(i)
+    // Bust: in front of z 0.09, between the waist and the armpits.
+    const chest = band(y, 1.16, 1.23, 1.33, 1.42) * band(x, -1, 0, 0.11, 0.17)
+    if (chest > 0 && z > 0.09) z -= (z - 0.09) * (1 - keep) * chest
+    // Bottom: behind z -0.115, from the top of the thighs to above the hips.
+    const seat = band(y, 0.78, 0.86, 0.99, 1.08) * band(x, -1, 0, 0.13, 0.21)
+    if (seat > 0 && z < -0.115) z += (-0.115 - z) * (1 - keep) * seat
+    pos.setZ(i, z)
+  }
+  pos.needsUpdate = true
+  geo.computeBoundingBox()
+  geo.computeBoundingSphere()
+}
+
+/** The moustache: the part of the beard on the upper lip. */
+function moustacheOf(beard: THREE.Mesh): THREE.Mesh {
+  beard.updateMatrixWorld(true)
+  const geo = beard.geometry.clone().applyMatrix4(beard.matrixWorld)
+  const pos = geo.getAttribute('position') as THREE.BufferAttribute
+  const index = geo.index
+  const keep: number[] = []
+  const lip = (i: number) => pos.getY(i) > MOUSTACHE.minY && pos.getY(i) < MOUSTACHE.maxY && pos.getZ(i) > MOUSTACHE.minZ
+  if (index) {
+    for (let t = 0; t < index.count; t += 3) {
+      const a = index.getX(t)
+      const b = index.getX(t + 1)
+      const c = index.getX(t + 2)
+      if (lip(a) && lip(b) && lip(c)) keep.push(a, b, c)
+    }
+    geo.setIndex(keep)
+  }
+  return new THREE.Mesh(geo, beard.material)
+}
+
+/** Where the moustache is on the beard mesh (model space, metres). */
+const MOUSTACHE = { minY: 1.628, maxY: 1.665, minZ: 0.06 }
+
+/**
+ * The kit is laid out on the male body (see REGION_GLSL). The female body is a little shorter and
+ * narrower in the shoulders: its rest pose is mapped onto the male one, joint by joint, before the
+ * regions are looked up, so the shirt ends at the waist and the sleeves on the upper arm there too.
+ */
+function kitSpace(kind: BodyKind, at: (bone: string) => THREE.Vector3): ((p: THREE.Vector3) => THREE.Vector3) | null {
+  if (kind === 'male') return null
+  // Heights of the joints on the female body, and the same joints on the male one.
+  const MALE: Record<string, number> = { foot_l: 0.086, calf_l: 0.542, thigh_l: 0.971, spine_03: 1.311, upperarm_l: 1.455, neck_01: 1.52, Head: 1.6 }
+  const ys: [number, number][] = [[0, 0]]
+  for (const [bone, male] of Object.entries(MALE)) ys.push([at(bone).y, male])
+  ys.push([at('Head').y + 0.217, 1.81])
+  const arm = at('upperarm_l').x
+  // Across: the side of the chest, the shoulder joint and the end of the sleeve (male: 0.185,
+  // 0.212, 0.36), then straight on along the arm.
+  const xs: [number, number][] = [[0, 0], [arm - 0.012, 0.185], [arm, 0.212], [arm + 0.142, 0.36], [arm + 1, 1.218]]
+  const pw = (knots: [number, number][], v: number): number => {
+    for (let i = 1; i < knots.length; i++) {
+      const [a0, b0] = knots[i - 1]
+      const [a1, b1] = knots[i]
+      if (v <= a1 || i === knots.length - 1) return b0 + ((v - a0) / (a1 - a0)) * (b1 - b0)
+    }
+    return v
+  }
+  const waist = at('spine_01').y
+  return (p) => {
+    const y = pw(ys, p.y)
+    const x = p.y > waist ? Math.sign(p.x) * pw(xs, Math.abs(p.x)) : p.x
+    return p.set(x, y, p.z)
+  }
 }
 
 export interface BodyLook {
@@ -128,31 +260,16 @@ export interface BodyLook {
   shoes: number
   numberTex: THREE.Texture
   numberColor: string
-  /** Index into SKIN_TONES (0..4). */
+  /** Skin colour as it should look (hex). */
   skin: number
-  /** Index into the hairstyles (0 buzzed, 1 parted, 2 long). */
-  hair: number
+  hair: HairStyle
   hairColor: number
+  beard?: Beard
   keeper: boolean
   /** Keeper only: leg guards, kickers and hand protectors (see `keeperGear`). */
   gear?: number
   /** Keeper only: the helmet's shell. */
   helmet?: number
-}
-
-/** The same regions as `kitRegion` in the shader, for the CPU. */
-function kitRegionOf(x: number, y: number): number {
-  const ax = Math.abs(x)
-  if (y < 0.125) return 5
-  if (y < 0.47) return 4
-  if (y < 0.6) return 0
-  if (y < 1.03) return ax < 0.32 ? 3 : 0
-  if (ax < 0.36) {
-    if (ax >= 0.19 && y > 1.33 && y < 1.6) return 2
-    if (y < 1.545 || (ax >= 0.115 && y < 1.6)) return 1
-    if (y < 1.578) return 6
-  }
-  return 0
 }
 
 /**
@@ -161,8 +278,11 @@ function kitRegionOf(x: number, y: number): number {
  * clothed parts is made (Taubin smoothing, which doesn't shrink the shape) and stored as extra
  * attributes; the shader uses it for shirt, sleeves and shorts, so the kit hangs like fabric.
  * Nothing extra is computed while playing.
+ *
+ * Also stored: `kitPos` and `kitCloth`, the rest and the smoothed positions in the space the kit is
+ * laid out in (the male body; see `kitSpace`). On the male body they are the positions themselves.
  */
-function addClothShape(geo: THREE.BufferGeometry): void {
+function addClothShape(geo: THREE.BufferGeometry, toKit: ((p: THREE.Vector3) => THREE.Vector3) | null): void {
   const pos = geo.getAttribute('position') as THREE.BufferAttribute
   const nor = geo.getAttribute('normal') as THREE.BufferAttribute
   const index = geo.index
@@ -199,8 +319,10 @@ function addClothShape(geo: THREE.BufferGeometry): void {
   const lists = nbrs.map((s) => [...s])
   // How much each part is smoothed: the shirt fully, sleeves and shorts a bit less, skin not.
   const weight = new Float32Array(m)
+  const kv = new THREE.Vector3()
   for (let k = 0; k < m; k++) {
-    const r = kitRegionOf(wx[k], wy[k])
+    if (toKit) toKit(kv.set(wx[k], wy[k], wz[k]))
+    const r = toKit ? kitRegionAt(kv.x, kv.y) : kitRegionAt(wx[k], wy[k])
     weight[k] = r === 1 ? 1 : r === 2 ? 0.8 : r === 3 ? 0.65 : r === 6 ? 0.6 : 0
   }
   let px = Float32Array.from(wx)
@@ -278,15 +400,35 @@ function addClothShape(geo: THREE.BufferGeometry): void {
   }
   geo.setAttribute('clothPos', new THREE.BufferAttribute(outP, 3))
   geo.setAttribute('clothNormal', new THREE.BufferAttribute(outN, 3))
+  if (!toKit) {
+    geo.setAttribute('kitPos', pos)
+    geo.setAttribute('kitCloth', geo.getAttribute('clothPos'))
+    return
+  }
+  const kitPos = new Float32Array(n * 3)
+  const kitCloth = new Float32Array(n * 3)
+  for (let i = 0; i < n; i++) {
+    toKit(kv.fromBufferAttribute(pos, i)).toArray(kitPos, i * 3)
+    toKit(kv.set(outP[i * 3], outP[i * 3 + 1], outP[i * 3 + 2])).toArray(kitCloth, i * 3)
+  }
+  geo.setAttribute('kitPos', new THREE.BufferAttribute(kitPos, 3))
+  geo.setAttribute('kitCloth', new THREE.BufferAttribute(kitCloth, 3))
 }
+
+/*
+ * Where the shorts end on the leg, in kit space. Shorts reach to just above the knee; under a skirt
+ * they end above its hem, so the thighs below it are bare (keepers wear padded pants to the knee).
+ */
+const SHORTS_LOW = { male: 0.6, skirt: 0.84 }
 
 /* Kit regions measured on the rest pose (metres, model space, character faces +Z, T-pose). */
 const REGION_GLSL = /* glsl */ `
+uniform float uShortsLow;
 float kitRegion(vec3 p) {
   float ax = abs(p.x);
   if (p.y < 0.125) return 5.0;              // shoes
   if (p.y < 0.47) return 4.0;               // socks (shin guards underneath)
-  if (p.y < 0.6) return 0.0;                // knees
+  if (p.y < uShortsLow) return 0.0;         // knees (and the thighs below a skirt)
   if (p.y < 1.03) return ax < 0.32 ? 3.0 : 0.0;   // shorts
   if (ax < 0.36) {
     if (ax >= 0.19 && p.y > 1.33 && p.y < 1.6) return 2.0;  // short sleeves
@@ -298,25 +440,23 @@ float kitRegion(vec3 p) {
 `
 
 /**
- * Skin tones as the colour the skin should average out to. The model has one skin colour (its
- * "Light" and "Dark" maps only differ in the colour of the underwear), about TEXTURE_SKIN, so each
- * tone is that texture times a tint. The order follows SKIN in actors.ts (light, light-medium,
- * medium, dark, fair).
+ * A skin tone as the colour the skin should average out to. Each model has one skin colour (its
+ * "Light" and "Dark" maps only differ in the colour of the underwear), about `skinBase`, so a tone
+ * is that texture times a tint.
  */
-const TEXTURE_SKIN = 0xae7c56
-const SKIN_TONES: [number, number, number][] = [0xe8b894, 0xcf9a70, 0xa8754c, 0x7a4b2e, 0xf0c8a8].map((hex) => {
+function skinTint(t: BodyTemplate, hex: number): [number, number, number] {
   // THREE.Color holds linear values, the space the shader multiplies in.
   const want = new THREE.Color(hex)
-  const base = new THREE.Color(TEXTURE_SKIN)
+  const base = new THREE.Color(t.skinBase)
   return [want.r / base.r, want.g / base.g, want.b / base.b]
-})
+}
 
 /** The kit region of a point on the rest pose: the same rules as REGION_GLSL. */
-function kitRegionAt(x: number, y: number): number {
+function kitRegionAt(x: number, y: number, shortsLow = SHORTS_LOW.male): number {
   const ax = Math.abs(x)
   if (y < 0.125) return 5
   if (y < 0.47) return 4
-  if (y < 0.6) return 0
+  if (y < shortsLow) return 0
   if (y < 1.03) return ax < 0.32 ? 3 : 0
   if (ax < 0.36) {
     if (ax >= 0.19 && y > 1.33 && y < 1.6) return 2
@@ -342,18 +482,20 @@ export function gpuKitGeometry(geo: THREE.BufferGeometry, keeper: boolean): THRE
   if (pair[slot]) return pair[slot]
   const out = geo.clone()
   const pos = geo.getAttribute('position') as THREE.BufferAttribute
+  const kit = geo.getAttribute('kitPos') as THREE.BufferAttribute
   const cloth = geo.getAttribute('clothPos') as THREE.BufferAttribute
   const normal = geo.getAttribute('clothNormal') as THREE.BufferAttribute
   const moved = new Float32Array(pos.count * 3)
   const pads = keeper ? 1 : 0
+  const low = keeper ? SHORTS_LOW.male : ((geo.userData.shortsLow as number | undefined) ?? SHORTS_LOW.male)
   for (let i = 0; i < pos.count; i++) {
-    const r = kitRegionAt(pos.getX(i), pos.getY(i))
+    const r = kitRegionAt(kit.getX(i), kit.getY(i), low)
     const inflate = r > 5.5 ? 0.016 : r > 4.5 ? 0.022 : r > 3.5 ? 0.007 : r > 2.5 ? 0.034 + pads * 0.03 : r > 1.5 ? 0.016 : r > 0.5 ? 0.02 + pads * 0.045 : 0
     moved[i * 3] = cloth.getX(i) + normal.getX(i) * inflate
     moved[i * 3 + 1] = cloth.getY(i) + normal.getY(i) * inflate
     moved[i * 3 + 2] = cloth.getZ(i) + normal.getZ(i) * inflate
   }
-  out.setAttribute('bindPos', pos.clone())
+  out.setAttribute('bindPos', kit.clone())
   out.setAttribute('position', new THREE.BufferAttribute(moved, 3))
   out.setAttribute('normal', normal.clone())
   pair[slot] = out
@@ -365,14 +507,15 @@ function kitNodeMaterial(t: BodyTemplate, look: BodyLook): THREE.Material {
   const gpu = GFX.gpu!
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   const T = GFX.tsl as any
-  const tone = SKIN_TONES[look.skin % SKIN_TONES.length]
+  const tone = skinTint(t, look.skin)
   const m = new gpu.MeshStandardNodeMaterial({ roughness: 0.68, metalness: 0 })
   const bind = T.varying(T.attribute('bindPos', 'vec3'))
-  const cloth = T.varying(T.attribute('clothPos', 'vec3'))
+  const cloth = T.varying(T.attribute('kitCloth', 'vec3'))
   const col = (hex: THREE.ColorRepresentation) => T.uniform(new THREE.Color(hex))
   const shirt = col(look.shirt)
   const stripe = col(look.stripe ?? look.shirt)
   const striped = look.stripe !== undefined
+  const shortsLow = T.float(shortsLowOf(t, look))
   const region = T.Fn(([p]: [any]) => {
     const r = T.float(0).toVar()
     const ax = T.abs(p.x)
@@ -382,7 +525,7 @@ function kitNodeMaterial(t: BodyTemplate, look: BodyLook): THREE.Material {
       .ElseIf(p.y.lessThan(0.47), () => {
         r.assign(4)
       })
-      .ElseIf(p.y.lessThan(0.6), () => {
+      .ElseIf(p.y.lessThan(shortsLow), () => {
         r.assign(0)
       })
       .ElseIf(p.y.lessThan(1.03), () => {
@@ -449,9 +592,14 @@ function kitNodeMaterial(t: BodyTemplate, look: BodyLook): THREE.Material {
   return m
 }
 
+/** Where this player's shorts end: above the skirt's hem for girls and women, except the keeper. */
+function shortsLowOf(t: BodyTemplate, look: BodyLook): number {
+  return t.kind === 'female' && !look.keeper ? SHORTS_LOW.skirt : SHORTS_LOW.male
+}
+
 function kitMaterial(t: BodyTemplate, look: BodyLook): THREE.Material {
   if (GFX.webgpu && GFX.gpu && GFX.tsl) return kitNodeMaterial(t, look)
-  const tone = SKIN_TONES[look.skin % SKIN_TONES.length]
+  const tone = skinTint(t, look.skin)
   const m = new THREE.MeshStandardMaterial({
     map: t.skin,
     normalMap: t.normal,
@@ -469,21 +617,23 @@ function kitMaterial(t: BodyTemplate, look: BodyLook): THREE.Material {
     uNumber: { value: look.numberTex },
     uNumberColor: { value: new THREE.Color(look.numberColor) },
     uPads: { value: look.keeper ? 1 : 0 },
+    uShortsLow: { value: shortsLowOf(t, look) },
   }
   m.onBeforeCompile = (shader) => {
     Object.assign(shader.uniforms, uniforms)
     shader.vertexShader = shader.vertexShader
-      .replace('#include <common>', `#include <common>\nvarying vec3 vBind;\nuniform float uPads;\nattribute vec3 clothPos;\nattribute vec3 clothNormal;\nvarying vec3 vCloth;\n${REGION_GLSL}`)
+      .replace('#include <common>', `#include <common>\nvarying vec3 vBind;\nuniform float uPads;\nattribute vec3 clothPos;\nattribute vec3 clothNormal;\nattribute vec3 kitPos;\nattribute vec3 kitCloth;\nvarying vec3 vCloth;\n${REGION_GLSL}`)
       .replace('#include <beginnormal_vertex>', '#include <beginnormal_vertex>\nobjectNormal = clothNormal;')
       .replace(
         '#include <begin_vertex>',
         `#include <begin_vertex>
-        vBind = position;
+        // Rest positions in the space the kit is laid out in (the male body, see kitSpace).
+        vBind = kitPos;
         // The shirt pattern is laid out on the smoothed rest shape, so it doesn't wave over muscles.
-        vCloth = clothPos;
+        vCloth = kitCloth;
         {
           // Push cloth out along the rest-pose normal so the kit has a little volume.
-          float r = kitRegion(position);
+          float r = kitRegion(kitPos);
           float inflate = r > 5.5 ? 0.016 : r > 4.5 ? 0.022 : r > 3.5 ? 0.007 : r > 2.5 ? 0.034 + uPads * 0.03 : r > 1.5 ? 0.016 : r > 0.5 ? 0.02 + uPads * 0.045 : 0.0;
           transformed = clothPos + clothNormal * inflate;
         }`,
@@ -556,7 +706,7 @@ function kitMaterial(t: BodyTemplate, look: BodyLook): THREE.Material {
         }`,
       )
   }
-  m.customProgramCacheKey = () => 'kit-body-v14'
+  m.customProgramCacheKey = () => 'kit-body-v16'
   return m
 }
 
@@ -743,16 +893,18 @@ export class ModelBody {
 
   constructor(t: BodyTemplate, look: BodyLook) {
     this.object = SkeletonUtils.clone(t.scene)
+    let body: THREE.SkinnedMesh | null = null
     this.object.traverse((o) => {
       if ((o as THREE.Bone).isBone) this.bones.set(o.name, o as THREE.Bone)
       const mesh = o as THREE.SkinnedMesh
       if (!mesh.isMesh) return
       // Only the body casts a shadow; eyes and eyebrows are too small to matter.
-      mesh.castShadow = o.name === 'SuperHero_Male'
+      mesh.castShadow = o.name === t.bodyName
       mesh.frustumCulled = false
-      if (o.name === 'SuperHero_Male') {
+      if (o.name === t.bodyName) {
         if (GFX.webgpu) mesh.geometry = gpuKitGeometry(mesh.geometry, look.keeper === true)
         mesh.material = kitMaterial(t, look)
+        body = mesh
       }
       else this.detail.push(mesh)
       if (o.name === 'Eyebrows') {
@@ -801,28 +953,37 @@ export class ModelBody {
     // Hair (authored in model space) follows the head bone.
     const head = bone('Head')
     const headRest = head.matrixWorld.clone().invert()
-    const hair = SkeletonUtils.clone(t.hair[look.hair % t.hair.length])
-    hair.traverse((o) => {
-      const mesh = o as THREE.Mesh
-      if (!mesh.isMesh) return
-      const m = (mesh.material as THREE.MeshStandardMaterial).clone()
-      m.map = null
-      m.color.setHex(look.hairColor)
-      m.roughness = 0.8
-      mesh.material = m
-      mesh.castShadow = false
-    })
+    const hairMat = new THREE.MeshStandardMaterial({ color: look.hairColor, roughness: 0.8, side: THREE.DoubleSide })
     const attach = new THREE.Group()
     attach.matrixAutoUpdate = false
     attach.matrix.copy(headRest)
-    if (!look.keeper) attach.add(hair)
-    if (look.keeper) attach.add(keeperHelmet(look.helmet ?? look.shirt))
+    if (!look.keeper) attach.add(hairOf(t, look.hair, hairMat))
+    // Beard, moustache or stubble (the stubble: the beard, faint).
+    const beard = look.beard === 'mustache' ? t.moustache : look.beard ? t.beard : null
+    if (beard) {
+      const b = new THREE.Mesh(beard.geometry, look.beard === 'stubble' ? new THREE.MeshStandardMaterial({ color: look.hairColor, roughness: 0.9, transparent: true, opacity: 0.3, depthWrite: false }) : hairMat)
+      if (beard === t.beard) b.applyMatrix4(beard.matrixWorld)
+      attach.add(b)
+    }
+    // The helmet and the face mask are made for the male head; the female head sits a little lower.
+    const fit = new THREE.Group()
+    fit.position.copy(wp('Head')).sub(MALE_HEAD)
+    attach.add(fit)
+    if (look.keeper) fit.add(keeperHelmet(look.helmet ?? look.shirt))
     else {
       this.mask = faceMask()
       this.mask.visible = false
-      attach.add(this.mask)
+      fit.add(this.mask)
     }
     head.add(attach)
+
+    // Girls and women: a skirt over the shorts (not the keeper, in padded pants).
+    if (t.kind === 'female' && !look.keeper && body) {
+      const b = body as THREE.SkinnedMesh
+      const s = skirt(look.shorts, b.skeleton, wp)
+      s.bind(b.skeleton, b.bindMatrix)
+      b.parent?.add(s)
+    }
 
     // Real shoes on both feet (authored in model space, carried by the foot bones).
     for (const s of ['l', 'r'] as const) {
@@ -1089,6 +1250,131 @@ export class ModelBody {
 }
 
 /** A trainer: coloured upper, white sole, laces. `side` is +1 for the left foot (+x). */
+/** Where the male model's head joint is (the helmet and face mask are made for it). */
+const MALE_HEAD = new THREE.Vector3(0, 1.6, -0.017)
+
+/**
+ * The hair for a style. Ponytail and bun are the short cap with a tail or a knot at the back of the
+ * head (female head: crown at 1.767 m, back of the head at about z -0.11).
+ */
+function hairOf(t: BodyTemplate, style: HairStyle, mat: THREE.Material): THREE.Object3D {
+  const tied = style === 'ponytail' || style === 'bun'
+  const src = t.hair[tied ? 'buzzed' : style] ?? t.hair.buzzed ?? Object.values(t.hair)[0]
+  const out = new THREE.Group()
+  if (src) {
+    const hair = SkeletonUtils.clone(src)
+    hair.traverse((o) => {
+      const mesh = o as THREE.Mesh
+      if (!mesh.isMesh) return
+      mesh.material = mat
+      mesh.castShadow = false
+    })
+    out.add(hair)
+  }
+  const h = t.kind === 'female' ? TIED.female : TIED.male
+  if (style === 'ponytail') {
+    const tail = new THREE.Mesh(ponytailGeometry(h.tieY, h.tieZ), mat)
+    out.add(tail)
+    const band = new THREE.Mesh(new THREE.TorusGeometry(0.02, 0.007, 6, 12), new THREE.MeshStandardMaterial({ color: 0x1b1b1f, roughness: 0.6 }))
+    band.position.set(0, h.tieY - 0.012, h.tieZ - 0.012)
+    band.rotation.x = 0.5
+    out.add(band)
+  } else if (style === 'bun') {
+    const bun = new THREE.Mesh(new THREE.SphereGeometry(0.042, 14, 10), mat)
+    bun.scale.set(1, 0.85, 0.9)
+    bun.position.set(0, h.tieY + 0.035, h.tieZ - 0.02)
+    out.add(bun)
+  }
+  return out
+}
+
+/** Where a ponytail or bun is tied, at the back of the head (model space). */
+const TIED = { female: { tieY: 1.69, tieZ: -0.1 }, male: { tieY: 1.74, tieZ: -0.105 } }
+
+/** A ponytail: a tapering tail from the tie, hanging down and a little out behind the neck. */
+function ponytailGeometry(tieY: number, tieZ: number): THREE.BufferGeometry {
+  const curve = new THREE.CatmullRomCurve3([
+    new THREE.Vector3(0, tieY, tieZ - 0.01),
+    new THREE.Vector3(0, tieY - 0.06, tieZ - 0.055),
+    new THREE.Vector3(0, tieY - 0.15, tieZ - 0.065),
+    new THREE.Vector3(0, tieY - 0.23, tieZ - 0.045),
+  ])
+  const segs = 12
+  const radial = 8
+  const geo = new THREE.TubeGeometry(curve, segs, 0.03, radial, false)
+  const pos = geo.getAttribute('position') as THREE.BufferAttribute
+  const c = new THREE.Vector3()
+  const v = new THREE.Vector3()
+  for (let i = 0; i < pos.count; i++) {
+    const u = Math.floor(i / (radial + 1)) / segs
+    curve.getPointAt(u, c)
+    // Full just below the tie, thin at the tip.
+    const r = u < 0.15 ? 0.7 + 2 * u : 1 - 0.75 * ((u - 0.15) / 0.85) ** 1.3
+    v.fromBufferAttribute(pos, i).sub(c).multiplyScalar(r).add(c)
+    pos.setXYZ(i, v.x, v.y, v.z)
+  }
+  geo.computeVertexNormals()
+  return geo
+}
+
+/**
+ * A hockey skirt (model space, rest pose, the body faces +Z): from the waist over the hips to the
+ * top of the thighs, nearly straight with a slight flare, plain like the Gantoise one. The waist
+ * moves with the pelvis; lower down each side follows its thigh more, so a stride doesn't push a
+ * leg through it. Sized to the (slimmed) female body with the shorts under it.
+ */
+function skirt(color: number, skeleton: THREE.Skeleton, wp: (bone: string) => THREE.Vector3): THREE.SkinnedMesh {
+  const waist = wp('spine_01').y - 0.03
+  const hips = wp('pelvis').y
+  const hem = wp('calf_l').y + (wp('thigh_l').y - wp('calf_l').y) * 0.6
+  // Rings from the waist down: height, half-width (x), half-depth (z) and centre (z).
+  const rings: [number, number, number, number][] = [
+    [waist, 0.2, 0.14, -0.025],
+    [hips, 0.245, 0.158, -0.028],
+    [(hips + hem) / 2, 0.255, 0.162, -0.024],
+    [hem, 0.265, 0.166, -0.02],
+  ]
+  const around = 40
+  const pos: number[] = []
+  const skinIndex: number[] = []
+  const skinWeight: number[] = []
+  const pelvis = skeleton.bones.findIndex((b) => b.name === 'pelvis')
+  const left = skeleton.bones.findIndex((b) => b.name === 'thigh_l')
+  const right = skeleton.bones.findIndex((b) => b.name === 'thigh_r')
+  rings.forEach(([y, rx, rz, cz], k) => {
+    const down = k / (rings.length - 1)
+    for (let i = 0; i <= around; i++) {
+      const a = (i / around) * Math.PI * 2
+      const sx = Math.sin(a)
+      pos.push(sx * rx, y, cz + Math.cos(a) * rz)
+      const leg = down ** 1.5 * 0.6
+      // The left thigh is on the +x side.
+      const wl = leg * (0.5 + 0.5 * sx)
+      const wr = leg * (0.5 - 0.5 * sx)
+      skinIndex.push(pelvis, left, right, 0)
+      skinWeight.push(1 - wl - wr, wl, wr, 0)
+    }
+  })
+  const index: number[] = []
+  for (let k = 0; k < rings.length - 1; k++) {
+    for (let i = 0; i < around; i++) {
+      const a = k * (around + 1) + i
+      const b = a + around + 1
+      index.push(a, b, a + 1, a + 1, b, b + 1)
+    }
+  }
+  const geo = new THREE.BufferGeometry()
+  geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3))
+  geo.setAttribute('skinIndex', new THREE.Uint16BufferAttribute(skinIndex, 4))
+  geo.setAttribute('skinWeight', new THREE.Float32BufferAttribute(skinWeight, 4))
+  geo.setIndex(index)
+  geo.computeVertexNormals()
+  const mesh = new THREE.SkinnedMesh(geo, new THREE.MeshStandardMaterial({ color, roughness: 0.75, side: THREE.DoubleSide }))
+  mesh.castShadow = true
+  mesh.frustumCulled = false
+  return mesh
+}
+
 function shoe(side: number, color: number, keeper: boolean): THREE.Object3D {
   const g = new THREE.Group()
   const k = keeper ? 1.25 : 1

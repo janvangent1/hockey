@@ -69,8 +69,9 @@ export class Settings {
     const o = read(KEY.opponent)
     this.opponent = o && o in OPPONENTS ? (o as OpponentId) : 'leeuwen'
     this.mode = read(KEY.mode) === 'indoor' ? 'indoor' : 'outdoor'
+    // Every visit starts with the seniors (Heren 1 or Dames 1); only men or women is remembered.
     const c = read(KEY.category)
-    this.category = c && c in CATEGORIES ? (c as CategoryId) : 'u10'
+    this.category = c && c in CATEGORIES && CATEGORIES[c as CategoryId].girls ? 'women' : 'senior'
     const g = Number(read(KEY.racketGames))
     this.racketGames = [2, 4, 6].includes(g) ? g : 4
     this.racketAuto = read(KEY.racketRun) === 'auto'

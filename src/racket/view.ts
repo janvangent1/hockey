@@ -5,6 +5,7 @@
  */
 import * as THREE from 'three'
 import { ModelBody, type BodyTemplate } from '../render/body'
+import { SKIN_TONES } from '../sim/looks'
 import { footPhase, legPhase, strideFor, type FootPhase, type Stride } from '../render/gait'
 import { HAIR, KITS } from '../render/rig'
 import type { CourtSpot } from '../render/world-common'
@@ -157,8 +158,8 @@ class Figure {
         shoes: look.shoes,
         numberTex: blank,
         numberColor: look.number,
-        skin: (index * 3 + 1) % 5,
-        hair: index % 3,
+        skin: SKIN_TONES[(index * 3 + 1) % 5],
+        hair: (['buzzed', 'parted', 'long'] as const)[index % 3],
         hairColor: HAIR[(index * 2 + 1) % HAIR.length],
         keeper: false,
       })

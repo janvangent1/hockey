@@ -65,8 +65,8 @@ export function teamSize(): number {
 
 /**
  * The user's team (team 0) is always Gantoise, named per category (see category.ts). Each match
- * the line-up is shuffled: a random keeper, and the rest of the squad starts on the bench.
- * Shirt numbers follow the squad's order.
+ * the line-up is shuffled (see squad.ts). Youth shirt numbers follow the squad's order; the first
+ * teams wear their real numbers.
  */
 export function gantoiseSquad(): string[] {
   return category().squad
@@ -77,10 +77,12 @@ export interface Identity {
   name: string
   number: number
   skin: number
+  line?: Player['line']
 }
 
 export function squadIdentity(i: number): Identity {
-  return { name: gantoiseSquad()[i], number: i + 1, skin: (i * 3 + 1) % 5 }
+  const m = category().members[i]
+  return { name: m.name, number: m.number, skin: (i * 3 + 1) % 5, line: m.line }
 }
 
 export const HOME_NAME = 'Gantoise'

@@ -1,4 +1,4 @@
-import { CATEGORIES, CATEGORY_ORDER, type CategoryId } from '../sim/category'
+import { AGE_ORDER, CATEGORIES, CATEGORY_ORDER, type CategoryId } from '../sim/category'
 import type { DifficultyId } from '../sim/difficulty'
 import type { DrillId } from '../sim/drills'
 import type { Match } from '../sim/match'
@@ -7,8 +7,8 @@ import type { RestartKind, TeamId } from '../sim/types'
 import type { WeatherId } from '../sim/weather'
 
 /**
- * The sticker album: a page per age category (U10, U12, senioren) with a sticker for every player
- * of that squad, earned when they score, and pages with stickers for things done in matches,
+ * The sticker album: a page per category (U10, U12 and the first teams, boys and girls) with a
+ * sticker for every player of that squad, earned when they score, and pages with stickers for things done in matches,
  * trainings, the tournament, online and on the racket courts, at any age.
  * Everything is kept on this device (localStorage), nothing goes to the server.
  */
@@ -29,8 +29,11 @@ export interface Sticker {
 
 export const GROUP_LABEL: Record<StickerGroup, string> = {
   u10: `Ploeg ${CATEGORIES.u10.label}`,
+  u10g: `Ploeg ${CATEGORIES.u10g.label}`,
   u12: `Ploeg ${CATEGORIES.u12.label}`,
-  senior: `Ploeg ${CATEGORIES.senior.label}`,
+  u12g: `Ploeg ${CATEGORIES.u12g.label}`,
+  senior: 'Heren 1',
+  women: 'Dames 1',
   match: 'Wedstrijden',
   training: 'Training',
   more: 'Toernooi & meer',
@@ -43,11 +46,16 @@ export function isSquad(s: Sticker): boolean {
 
 const squadId = (cat: CategoryId, name: string): string => `p:${cat}:${name}`
 
+/** "Heren 1", "de U10 meisjes". */
+const teamOf = (cat: CategoryId): string => (cat === 'senior' ? 'Heren 1' : cat === 'women' ? 'Dames 1' : `de ${CATEGORIES[cat].label}`)
+
 const feat = (group: StickerGroup, id: string, icon: string, title: string, hint: string): Sticker => ({ id, group, icon, title, hint })
 
 export const STICKERS: readonly Sticker[] = [
   ...CATEGORY_ORDER.flatMap((cat) =>
-    CATEGORIES[cat].squad.map((name, i): Sticker => ({ id: squadId(cat, name), group: cat, icon: String(i + 1), title: name, hint: `Scoor met ${name} in een ${CATEGORIES[cat].label}-wedstrijd.` })),
+    CATEGORIES[cat].members.map(
+      (m): Sticker => ({ id: squadId(cat, m.name), group: cat, icon: String(m.number), title: m.name, hint: `Scoor met ${m.full ?? m.name} in een wedstrijd met ${teamOf(cat)}.` }),
+    ),
   ),
   feat('match', 'first-goal', '🏑', 'Eerste goal', 'Scoor een goal voor Gantoise.'),
   feat('match', 'win-easy', '⭐', 'Gewonnen', 'Win een wedstrijd op makkelijk.'),
@@ -132,7 +140,9 @@ export function stickersForMatch(f: MatchFacts, beaten: readonly OpponentId[], a
       if (f.weather === 'night' || f.weather === 'nightrain') out.push('night-win')
     }
     if (ALL_OPPONENTS.every((o) => o === f.opponent || beaten.includes(o))) out.push('all-opponents')
-    if (CATEGORY_ORDER.every((c) => c === f.category || ages.includes(c))) out.push('all-ages')
+    // Every age, with the boys or the girls.
+    const played = [f.category, ...ages].map((c) => CATEGORIES[c]?.age)
+    if (AGE_ORDER.every((age) => played.includes(age))) out.push('all-ages')
   }
   return out
 }

@@ -638,7 +638,7 @@ export class Online {
     const people = room.mode !== 'coop'
     // Against each other (1 against 1 or 2 against 2): no computer opponent and no difficulty.
     // Each team is named after its players, and the computer team-mates play at 'normal'.
-    this.hooks.useSettings(room.game, people ? null : room.difficulty, people ? 'leeuwen' : room.opponent, room.category in CATEGORIES ? room.category : 'u10', room.game === 'outdoor' ? (room.weather ?? 'sun') : 'sun')
+    this.hooks.useSettings(room.game, people ? null : room.difficulty, people ? 'leeuwen' : room.opponent, room.category in CATEGORIES ? room.category : 'senior', room.game === 'outdoor' ? (room.weather ?? 'sun') : 'sun')
     if (people) {
       match.homeName = teamName(room.members, 0)
       g.hud.setHomeName(teamShort(room.members, 0))

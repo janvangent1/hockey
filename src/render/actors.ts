@@ -2,6 +2,7 @@ import * as THREE from 'three'
 import { Match } from '../sim/match'
 import { PITCH } from '../sim/pitch'
 import { stickPoint } from '../sim/player'
+import { lookOf } from '../sim/looks'
 import type { Player } from '../sim/types'
 import type { OpponentTeam } from '../sim/teams'
 import type { BodyTemplate } from './body'
@@ -23,6 +24,8 @@ export class Actors {
   private readonly contact: THREE.MeshBasicMaterial
   private opponent: OpponentTeam
   private template: BodyTemplate | null = null
+  /** The female model (girls and women), loaded when such a category is first played. */
+  private female: BodyTemplate | null = null
   private umpires: Umpire[] = []
   /** The umpire nearest the ball when the whistle went: the camera zooms in on them. */
   private focus: Umpire | null = null
@@ -118,7 +121,8 @@ export class Actors {
   }
 
   private makeRig(p: Player): Rig {
-    const rig = new Rig(p, this.opponent, this.template)
+    // Until the female model is in, girls are drawn as simple figures (with a skirt).
+    const rig = new Rig(p, this.opponent, lookOf(p).female ? this.female : this.template)
     const shadow = new THREE.Mesh(new THREE.PlaneGeometry(1.1, 1.1), this.contact)
     shadow.rotation.x = -Math.PI / 2
     shadow.position.y = 0.02
@@ -195,6 +199,16 @@ export class Actors {
     const u = this.focus
     if (!u || !u.signalling) return null
     return { x: u.x, z: u.z, side: u.side }
+  }
+
+  /** The female model has loaded: girls and women get it. */
+  useFemale(template: BodyTemplate, match: Match): void {
+    this.female = template
+    match.players.forEach((p, i) => {
+      if (!lookOf(p).female) return
+      this.scene.remove(this.rigs[i].root)
+      this.rigs[i] = this.makeRig(p)
+    })
   }
 
   /** Swap every player to the rigged 3D body once the model has loaded. */
