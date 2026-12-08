@@ -104,7 +104,7 @@ export class Lobby {
           <div class="ltabs">
             <button data-ltab="match">Wedstrijd<small>tegen de computer</small></button>
             <button data-ltab="training">Training<small>5 oefeningen</small></button>
-            <button class="on">Online<small>2 tot en met 4 spelers</small></button>
+            <button class="on">Multiplayer<small>online, 2 tot en met 4 spelers</small></button>
           </div>
           <button class="lclose" data-lclose title="Terug naar het menu">✕</button>
         </header>

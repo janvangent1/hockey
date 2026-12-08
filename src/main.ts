@@ -65,7 +65,7 @@ const settings = new Settings()
 /** Controllers connected now. */
 const padCount = (): number => Array.from(navigator.getGamepads?.() ?? []).filter(Boolean).length
 /** Two players on this computer (local-play.ts); each visit starts alone. */
-const local = new LocalPlay(settings.localSources, padCount())
+const local = new LocalPlay(settings.localSources, padCount(), isTouchDevice())
 setGameMode(settings.mode)
 setCategory(settings.category)
 setWeather(settings.weather)
@@ -619,7 +619,7 @@ function startMatch(tournament = false, final = false): void {
   // Two players on this computer: player 2 joins Gantoise or plays the opponent (not in the
   // tournament or the lesson). Then nobody has a fixed position, the camera stays on the side, and
   // against each other the computer players on both sides play at the same level.
-  local.setup(match, !tournament && !learn.active)
+  local.setup(match, hud.tab === 'multi' && !tournament && !learn.active)
   const two = local.playing(match)
   match.myRole = learn.active || two ? null : settings.myRole
   match.difficulty = two && local.versus ? VERSUS : DIFFICULTIES[settings.difficulty]
@@ -1039,7 +1039,8 @@ function frame(now: number): void {
     return
   }
   if (!two) aimWithMouse(g, actions)
-  touch.setVisible(g.menuMode === null && !replay.playing && !panelOpen())
+  // With two on this computer the on-screen buttons only show when one of them plays on the screen.
+  touch.setVisible(g.menuMode === null && !replay.playing && !panelOpen() && !(local.playing(match) && !local.sources.includes('touch')))
   const role = online.role
   if (performance.now() - replayEndedAt < 200) {
     actions.menu = false

@@ -9,7 +9,7 @@ import { cleanBindings, KEYS_STORAGE, type Bindings } from '../input/keymap'
 import type { Role } from '../sim/types'
 import type { InputSource } from '../input/controls'
 
-const SOURCES: InputSource[] = ['keys', 'keys-left', 'keys-right', 'pad1', 'pad2']
+const SOURCES: InputSource[] = ['keys', 'keys-left', 'keys-right', 'pad1', 'pad2', 'touch']
 
 const ROLES: readonly Role[] = ['GK', 'LB', 'LCB', 'RCB', 'RB', 'LM', 'CM', 'RM', 'LW', 'ST', 'RW']
 

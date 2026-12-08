@@ -79,7 +79,7 @@ import { DEFAULT_BINDINGS, KEYS_LEFT, KEYS_RIGHT, type Bindings, type KeyAction 
  * Where one of two players on the same computer plays from (see local-play.ts): the whole keyboard
  * (with the player's own keys), its left or right half, or the first or second controller.
  */
-export type InputSource = 'keys' | 'keys-left' | 'keys-right' | 'pad1' | 'pad2'
+export type InputSource = 'keys' | 'keys-left' | 'keys-right' | 'pad1' | 'pad2' | 'touch'
 
 /**
  * Keyboard and Xbox-style pad share one action map.
@@ -202,23 +202,8 @@ export class Controls {
     const actions = emptyActions()
     actions.device = this.lastDevice
 
-    if (this.lastDevice === 'touch' && this.touch) {
-      const t = this.touch.state
-      const p = this.prevTouch
-      actions.moveX = t.moveX
-      actions.moveY = t.moveY
-      actions.sprint = t.sprint
-      actions.pass = t.pass && !p.pass
-      actions.passHeld = t.pass
-      actions.passReleased = !t.pass && p.pass === true
-      actions.shoot = t.shoot && !p.shoot
-      actions.shootHeld = t.shoot
-      actions.shootReleased = !t.shoot && p.shoot === true
-      actions.tackle = t.tackle && !p.tackle
-      actions.switchPlayer = t.switchPlayer && !p.switchPlayer
-      actions.toggleCamera = t.camera && !p.camera
-      this.prevTouch = { ...t }
-    } else if (usePad && pad) {
+    if (this.lastDevice === 'touch' && this.touch) this.touchActions(actions)
+    else if (usePad && pad) {
       actions.moveX = pad.moveX
       actions.moveY = pad.moveY
       actions.aimX = pad.aimX
@@ -246,6 +231,26 @@ export class Controls {
     return actions
   }
 
+  /** The on-screen buttons and joystick (presses count once: compared with the last frame). */
+  private touchActions(actions: InputActions): void {
+    if (!this.touch) return
+    const t = this.touch.state
+    const p = this.prevTouch
+    actions.moveX = t.moveX
+    actions.moveY = t.moveY
+    actions.sprint = t.sprint
+    actions.pass = t.pass && !p.pass
+    actions.passHeld = t.pass
+    actions.passReleased = !t.pass && p.pass === true
+    actions.shoot = t.shoot && !p.shoot
+    actions.shootHeld = t.shoot
+    actions.shootReleased = !t.shoot && p.shoot === true
+    actions.tackle = t.tackle && !p.tackle
+    actions.switchPlayer = t.switchPlayer && !p.switchPlayer
+    actions.toggleCamera = t.camera && !p.camera
+    this.prevTouch = { ...t }
+  }
+
   /**
    * Two players on this computer: each one's input from their own source (see InputSource). The
    * menu button of either one, or Escape, opens the menu (it comes with the first player's input).
@@ -260,6 +265,12 @@ export class Controls {
         const pad = pads[source === 'pad1' ? 0 : 1]
         if (pad) Object.assign(actions, this.readPad(pad))
         actions.device = 'gamepad'
+        return actions
+      }
+      if (source === 'touch') {
+        // A tablet or phone: one player on the screen, the other with a controller.
+        actions.device = 'touch'
+        this.touchActions(actions)
         return actions
       }
       actions.device = 'keyboard'

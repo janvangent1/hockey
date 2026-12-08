@@ -18,9 +18,15 @@ export const SOURCE_LABEL: Record<InputSource, string> = {
   'keys-right': 'Toetsenbord rechts',
   pad1: 'Controller 1',
   pad2: 'Controller 2',
+  touch: 'Aanraakscherm',
 }
 
-export const SOURCE_ORDER: InputSource[] = ['keys-left', 'keys-right', 'keys', 'pad1', 'pad2']
+export const SOURCE_ORDER: InputSource[] = ['keys-left', 'keys-right', 'keys', 'pad1', 'pad2', 'touch']
+
+/** The choices in the menu: the touch screen only on a tablet or phone, and then first. */
+export function sourceChoices(touch: boolean): InputSource[] {
+  return touch ? ['touch', ...SOURCE_ORDER.filter((s) => s !== 'touch')] : SOURCE_ORDER.filter((s) => s !== 'touch')
+}
 
 /** How each source is played, for the menu. */
 export const SOURCE_HELP: Record<InputSource, string> = {
@@ -29,11 +35,16 @@ export const SOURCE_HELP: Record<InputSource, string> = {
   keys: 'je eigen toetsen (zie Toetsen in het menu)',
   pad1: 'linker stick lopen, RT sprinten, A over de grond, B door de lucht, X tackelen, LB andere speler',
   pad2: 'linker stick lopen, RT sprinten, A over de grond, B door de lucht, X tackelen, LB andere speler',
+  touch: 'speelt met de stick en de knoppen op het scherm',
 }
 
-/** A good start: two controllers, one controller and the keyboard, or both on the keyboard. */
-export function defaultSources(pads: number): [InputSource, InputSource] {
+/**
+ * A good start: two controllers, one controller and the keyboard, or both on the keyboard. On a
+ * tablet or phone (`touch`, no keyboard): one on the screen and one with a controller.
+ */
+export function defaultSources(pads: number, touch = false): [InputSource, InputSource] {
   if (pads >= 2) return ['pad1', 'pad2']
+  if (touch) return ['touch', 'pad1']
   if (pads === 1) return ['keys', 'pad1']
   return ['keys-left', 'keys-right']
 }
@@ -58,13 +69,14 @@ export function fixSources(sources: readonly InputSource[], seat: number, source
 }
 
 export class LocalPlay {
-  mode: LocalMode = 'solo'
+  /** The two-player game chosen on the Multiplayer sheet (a match from "Wedstrijd" is always solo). */
+  mode: LocalMode = 'coop'
   sources: [InputSource, InputSource]
   /** Player 2's button presses in a frame that ran no simulation step (they count in the next). */
   private carry: InputActions | null = null
 
-  constructor(sources: [InputSource, InputSource] | null, pads: number) {
-    this.sources = sources ?? defaultSources(pads)
+  constructor(sources: [InputSource, InputSource] | null, pads: number, touch = false) {
+    this.sources = sources ?? defaultSources(pads, touch)
   }
 
   get versus(): boolean {

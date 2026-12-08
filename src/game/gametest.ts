@@ -479,9 +479,9 @@ function tipsAndLesson(failures: string[]): void {
 /** "Mijn speler": the mark after the match and its tip. */
 /** Two players on one computer: sensible inputs, never both on the same one, player 2's team. */
 function localPlayChecks(failures: string[]): void {
-  check('local: default inputs', defaultSources(0).join() === 'keys-left,keys-right' && defaultSources(1).join() === 'keys,pad1' && defaultSources(2).join() === 'pad1,pad2', failures)
+  check('local: default inputs', defaultSources(0).join() === 'keys-left,keys-right' && defaultSources(1).join() === 'keys,pad1' && defaultSources(2).join() === 'pad1,pad2' && defaultSources(0, true).join() === 'touch,pad1' && defaultSources(2, true).join() === 'pad1,pad2', failures)
   const clash = (a: string, b: string) => a === b || (a.startsWith('keys') && b.startsWith('keys') && (a === 'keys' || b === 'keys'))
-  const all = ['keys', 'keys-left', 'keys-right', 'pad1', 'pad2'] as const
+  const all = ['keys', 'keys-left', 'keys-right', 'pad1', 'pad2', 'touch'] as const
   let ok = true
   for (const a of all) for (const b of all) for (const seat of [0, 1]) for (const pick of all) {
     const out = fixSources([a, b], seat, pick)

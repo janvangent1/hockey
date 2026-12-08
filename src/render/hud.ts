@@ -6,7 +6,8 @@ import { specialityOf } from '../sim/skills'
 import { DIFFICULTIES, DIFFICULTY_ORDER, type DifficultyId } from '../sim/difficulty'
 import { css, OPPONENTS, OPPONENT_ORDER, type OpponentId } from '../sim/teams'
 import type { GameMode } from '../sim/pitch'
-import { SOURCE_HELP, SOURCE_LABEL, SOURCE_ORDER, type LocalMode } from '../game/local-play'
+import { SOURCE_HELP, SOURCE_LABEL, sourceChoices, type LocalMode } from '../game/local-play'
+import { isTouchDevice } from '../input/touch'
 import type { InputSource } from '../input/controls'
 import { AGE_ORDER, CATEGORIES, categoryOf, rules, type AgeId, type CategoryId } from '../sim/category'
 import type { GpuAdvice } from './gpu'
@@ -104,7 +105,7 @@ function tipText(id: TipId, device: Device, b: Bindings): string {
 export type MenuMode = 'start' | 'pause'
 
 /** The sheets of the menu. */
-export type MenuTab = 'match' | 'training' | 'tournament' | 'online' | 'tennis' | 'padel'
+export type MenuTab = 'match' | 'training' | 'tournament' | 'multi' | 'online' | 'tennis' | 'padel'
 /** The sport chosen at the top of the menu. */
 export type MenuSport = 'hockey' | 'tennis' | 'padel'
 
@@ -185,7 +186,7 @@ export class Hud {
   /** Alone, together or against each other on this computer, and each player's input. */
   private readonly locals: HTMLButtonElement[]
   private readonly localSelects: HTMLSelectElement[]
-  private localMode: LocalMode = 'solo'
+  private localMode: LocalMode = 'coop'
   private readonly card: HTMLElement
   /** What the menu's choices are now, for the summary under the two crests. */
   private readonly chosen = { level: '', mode: 'outdoor' as GameMode, cat: 'senior' as CategoryId, games: 4 }
@@ -272,7 +273,7 @@ export class Hud {
               <button data-tabbtn="match">Wedstrijd<small data-matchsmall>tegen de computer</small></button>
               <button data-tabbtn="training">Training<small>5 oefeningen</small></button>
               <button data-tabbtn="tournament">Toernooi<small>4 ploegen, 1 beker</small></button>
-              <button data-tabbtn="online">Online<small data-onlinesmall>2 tot en met 4 spelers</small></button>
+              <button data-tabbtn="multi">Multiplayer<small data-onlinesmall>op deze computer of online</small></button>
             </div>
           </header>
           <div class="mbody">
@@ -323,38 +324,38 @@ export class Hud {
                   <button class="mopt" data-rauto="1" title="Makkelijker, voor de jongsten: je speler loopt vanzelf naar de bal, jij slaat">Vanzelf</button>
                 </div>
               </div>
-              <label class="mrow" data-show="match training tournament"><span class="pick">Leeftijd</span>
+              <div class="mrow" data-show="multi"><span class="pick">Spelen</span>
+                <div class="mopts">
+                  <button class="mopt" data-local="coop" title="Met twee op deze computer, samen in Gantoise tegen de computer">Samen</button>
+                  <button class="mopt" data-local="versus" title="Met twee op deze computer: speler 1 met Gantoise, speler 2 met de tegenstander">Tegen elkaar</button>
+                  <button class="mopt" data-onlinebtn title="Via internet, elk op een eigen toestel: met 2 tot en met 4 spelers">Online ›</button>
+                </div>
+              </div>
+              <div class="mrow" data-show="multi"><span class="pick">Bediening</span>
+                <div class="mlocal">
+                  ${[0, 1].map((seat) => `<label><span>Speler ${seat + 1}</span><select data-localsrc="${seat}">${sourceChoices(isTouchDevice()).map((s) => `<option value="${s}">${SOURCE_LABEL[s]}</option>`).join('')}</select></label>`).join('')}
+                  <small data-localhelp></small>
+                </div>
+              </div>
+              <label class="mrow" data-show="match multi training tournament"><span class="pick">Leeftijd</span>
                 <select data-catsel>${AGE_ORDER.map((age) => `<option value="${age}">${ageOption(age)}</option>`).join('')}</select>
               </label>
-              <div class="mrow" data-show="match training tournament"><span class="pick">Ploeg</span>
+              <div class="mrow" data-show="match multi training tournament"><span class="pick">Ploeg</span>
                 <div class="mopts two">
                   <button class="mopt" data-girls="0">Heren</button>
                   <button class="mopt" data-girls="1">Dames</button>
                 </div>
               </div>
-              <div class="mrow" data-show="match"><span class="pick">Spelers</span>
-                <div class="mopts">
-                  <button class="mopt" data-local="solo" title="Jij tegen de computer">Alleen</button>
-                  <button class="mopt" data-local="coop" title="Met twee op deze computer in Gantoise, tegen de computer">Samen</button>
-                  <button class="mopt" data-local="versus" title="Met twee op deze computer: speler 1 met Gantoise, speler 2 met de tegenstander">Tegen elkaar</button>
-                </div>
-              </div>
-              <div class="mrow" data-show="match" data-localrow hidden><span class="pick">Bediening</span>
-                <div class="mlocal">
-                  ${[0, 1].map((seat) => `<label><span>Speler ${seat + 1}</span><select data-localsrc="${seat}">${SOURCE_ORDER.map((s) => `<option value="${s}">${SOURCE_LABEL[s]}</option>`).join('')}</select></label>`).join('')}
-                  <small data-localhelp></small>
-                </div>
-              </div>
-              <div class="mrow" data-show="match training tournament"><span class="pick">Spelvorm</span>
+              <div class="mrow" data-show="match multi training tournament"><span class="pick">Spelvorm</span>
                 <div class="mopts">
                   <button class="mopt" data-mode="outdoor" title="Buiten in het Gantoise-stadion">Veld</button>
                   <button class="mopt" data-mode="indoor" title="In de blaashal — boarding, snelle bal">Zaal</button>
                 </div>
               </div>
-              <div class="mrow" data-show="match training tournament tennis padel"><span class="pick">Niveau</span><div class="mopts">${cards}</div></div>
-              <div class="mrow" data-show="match training tennis padel"><span class="pick">Tegenstander</span><div class="mopts two">${opponents}</div></div>
-              <button type="button" class="mmore" data-morebtn data-show="match training tournament" title="Tactiek, mijn speler, weer en shoot-out"><span>Meer keuzes</span><small data-moresum></small><i>▾</i></button>
-              <div class="mrow" data-extra data-show="match tournament"><span class="pick">Tactiek</span>
+              <div class="mrow" data-levelrow data-show="match multi training tournament tennis padel"><span class="pick">Niveau</span><div class="mopts">${cards}</div></div>
+              <div class="mrow" data-show="match multi training tennis padel"><span class="pick">Tegenstander</span><div class="mopts two">${opponents}</div></div>
+              <button type="button" class="mmore" data-morebtn data-show="match multi training tournament" title="Tactiek, mijn speler, weer en shoot-out"><span>Meer keuzes</span><small data-moresum></small><i>▾</i></button>
+              <div class="mrow" data-extra data-show="match multi tournament"><span class="pick">Tactiek</span>
                 <div class="mpair">
                   <select data-formation title="Opstelling van Gantoise"></select>
                   <select data-style title="Speelstijl van Gantoise">${STYLE_ORDER.map((id) => `<option value="${id}" title="${STYLES[id].blurb}">${STYLES[id].label}</option>`).join('')}</select>
@@ -365,10 +366,10 @@ export class Hud {
                   <select data-myrole title="Mijn speler: speel de hele wedstrijd één positie, met één speler (niet wisselen)"></select>
                 </div>
               </div>
-              <div class="mrow" data-extra data-show="match training tournament"><span class="pick">Weer</span>
+              <div class="mrow" data-extra data-show="match multi training tournament"><span class="pick">Weer</span>
                 <div class="mpair">
                   <select data-weather title="Weer en tijdstip (in de zaal is het altijd droog)">${WEATHER_ORDER.map((id) => `<option value="${id}">${WEATHER_LABEL[id]}</option>`).join('')}</select>
-                  <select data-shootout data-show="match" title="Wat er gebeurt bij een gelijkspel">
+                  <select data-shootout data-show="match multi" title="Wat er gebeurt bij een gelijkspel">
                     <option value="0">Gelijkspel blijft gelijk</option>
                     <option value="1">Gelijkspel: shoot-out</option>
                   </select>
@@ -461,6 +462,7 @@ export class Hud {
     this.catSelect.addEventListener('change', () => handlers.onCategory(categoryOf(this.catSelect.value as AgeId, CATEGORIES[this.chosen.cat].girls)))
     this.locals = Array.from(parent.querySelectorAll('[data-local]')) as HTMLButtonElement[]
     for (const el of this.locals) el.addEventListener('click', () => handlers.onLocal(el.dataset.local as LocalMode))
+    q('[data-onlinebtn]').addEventListener('click', () => handlers.onMultiplayer())
     this.localSelects = Array.from(parent.querySelectorAll('[data-localsrc]')) as HTMLSelectElement[]
     for (const el of this.localSelects) {
       el.addEventListener('change', () => handlers.onLocalSource(Number(el.dataset.localsrc), el.value as InputSource))
@@ -472,8 +474,9 @@ export class Hud {
     this.catSelect.addEventListener('keydown', (e) => e.stopPropagation())
     this.card = q('.menuA')
     for (const el of Array.from(parent.querySelectorAll('[data-tabbtn]')) as HTMLElement[]) el.addEventListener('click', () => {
-      // Online has no sheet of its own: the button goes straight to the lobby (of the chosen sport).
-      if (el.dataset.tabbtn === 'online') handlers.onMultiplayer()
+      // Multiplayer: hockey has a sheet (two on this computer, or online); tennis and padel only
+      // play online, so there the button goes straight to the lobby.
+      if (el.dataset.tabbtn === 'multi' && this.sport !== 'hockey') handlers.onMultiplayer()
       // "Wedstrijd" is the chosen sport's match sheet.
       else if (el.dataset.tabbtn === 'match' && this.sport !== 'hockey') this.setTab(this.sport)
       else this.setTab(el.dataset.tabbtn as MenuTab)
@@ -616,7 +619,9 @@ export class Hud {
   /** What is chosen under "Meer keuzes", in short, on the button. */
   private moreSummary(): void {
     const text = (s: HTMLSelectElement | undefined) => s?.selectedOptions[0]?.textContent ?? ''
-    const parts = [text(this.formation).split(' · ')[0], text(this.myRole).replace('Mijn speler: ', ''), text(this.weather)]
+    // Multiplayer has no fixed position (the row is hidden there).
+    const role = this.card?.dataset.tab === 'multi' ? '' : text(this.myRole).replace('Mijn speler: ', '')
+    const parts = [text(this.formation).split(' · ')[0], role, text(this.weather)]
     const el = this.root.querySelector('[data-moresum]')
     if (el) el.textContent = parts.filter(Boolean).join(' · ')
   }
@@ -776,7 +781,7 @@ export class Hud {
     for (const el of Array.from(this.card.querySelectorAll('[data-sport]')) as HTMLElement[]) el.classList.toggle('on', el.dataset.sport === sport)
     const q = (s: string) => this.root.querySelector(s) as HTMLElement
     q('[data-matchsmall]').textContent = sport === 'hockey' ? 'tegen de computer' : sport === 'tennis' ? 'één tegen één' : 'dubbel, met glas'
-    q('[data-onlinesmall]').textContent = sport === 'hockey' ? '2 tot en met 4 spelers' : sport === 'tennis' ? 'met z\'n tweeën' : '2 tot en met 4 spelers'
+    q('[data-onlinesmall]').textContent = sport === 'hockey' ? 'op deze computer of online' : sport === 'tennis' ? 'online, met z\'n tweeën' : 'online, 2 tot en met 4'
     this.setTab(sport === 'hockey' ? 'match' : sport)
   }
 
@@ -794,6 +799,7 @@ export class Hud {
       if (!this.card.classList.contains('paused')) this.setRacketPaused(false)
     }
     this.summarise()
+    if (this.formation) this.moreSummary()
     this.onTab(tab)
   }
 
@@ -803,8 +809,10 @@ export class Hud {
     const n = set?.onField ?? (this.chosen.mode === 'indoor' ? 6 : 8)
     const venue = this.chosen.mode === 'indoor' ? `${n} tegen ${n} in de zaal` : `${n} tegen ${n} op het veld`
     const cat = CATEGORIES[this.chosen.cat]?.label ?? ''
-    const two = this.localMode === 'coop' ? 'met 2 samen' : this.localMode === 'versus' ? 'speler 1 tegen speler 2' : ''
-    const chips = [cat, venue, two || this.chosen.level].filter(Boolean)
+    // Multiplayer on this computer: together (at the chosen level) or against each other.
+    const multi = this.card?.dataset.tab === 'multi'
+    const two = !multi ? [this.chosen.level] : this.localMode === 'versus' ? ['speler 1 tegen speler 2'] : ['met 2 samen', this.chosen.level]
+    const chips = [cat, venue, ...two].filter(Boolean)
     ;(this.root.querySelector('[data-chips]') as HTMLElement).innerHTML = chips.map((c) => `<span>${c}</span>`).join('')
     // Tennis and padel: the same line under the crests.
     const sport = this.card?.dataset.sport
@@ -820,8 +828,8 @@ export class Hud {
   selectLocal(mode: LocalMode, sources: readonly InputSource[], pads: number): void {
     this.localMode = mode
     for (const el of this.locals) el.classList.toggle('on', el.dataset.local === mode)
-    const row = this.root.querySelector('[data-localrow]') as HTMLElement
-    row.hidden = mode === 'solo'
+    // Against each other both sides' computer players play at the same level: no level to pick.
+    this.card.dataset.localmode = mode
     this.localSelects.forEach((el, seat) => (el.value = sources[seat]))
     const missing = sources.filter((s) => (s === 'pad1' && pads < 1) || (s === 'pad2' && pads < 2))
     const lines = sources.map((s, seat) => `<b>Speler ${seat + 1}</b> ${SOURCE_HELP[s]}.`)
