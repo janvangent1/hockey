@@ -1374,9 +1374,41 @@ function runChecks(): string[] {
   check('free hit: the circle around the ball stays empty', inside.length === 0, failures, inside.map((q) => `${q.team}${q.role}`).join(' '))
 
   myPlayerChecks(failures)
+  firstTeamSubChecks(failures)
   positionCoachChecks(failures)
   flankChecks(failures)
   return failures
+}
+
+/**
+ * Heren 1 / Dames 1 change like for like. With one defender on the bench and the two defenders on
+ * longest going off, the second must not get back the one who just went off: nobody comes straight
+ * back on, and every name stays once in the squad (field + bench).
+ */
+function firstTeamSubChecks(failures: string[]): void {
+  const was = category().id
+  setCategory('senior')
+  for (let round = 0; round < 20; round++) {
+    const m = new Match()
+    const defenders = m.players.filter((p) => p.team === 0 && p.line === 'D' && !m.parked.has(p.index))
+    const benchD = m.bench.filter((id) => id.line === 'D')
+    if (defenders.length < 2 || !benchD.length) continue
+    // One defender left on the bench; the two defenders on the field have played longest.
+    m.bench = [benchD[0], ...m.bench.filter((id) => id.line !== 'D')]
+    for (const p of m.players) m.stint.set(`${p.team}:${p.name}`, 10)
+    const leavers = [defenders[0].name, defenders[1].name]
+    m.stint.set(`0:${leavers[0]}`, 500)
+    m.stint.set(`0:${leavers[1]}`, 400)
+    makeSubs(m)
+    const after = m.players.filter((p) => p.team === 0).map((p) => p.name)
+    const cameBack = leavers.filter((n) => after.includes(n))
+    const all = [...after, ...m.bench.map((id) => id.name)]
+    const backOn = m.subNotice.split('   ').map((t) => t.split(' ⇄ ')).some(([inn], k, list) => list.some(([, out], j) => j < k && out === inn))
+    check('first team subs: nobody comes straight back on', !backOn && !cameBack.length, failures, m.subNotice)
+    check('first team subs: every name once', new Set(all).size === all.length, failures, all.join(','))
+    if (failures.length) break
+  }
+  setCategory(was)
 }
 
 /** "Mijn speler": one player in one position all match, never switched or substituted. */

@@ -21,12 +21,18 @@ import { fullName } from '../sim/category'
  * never reports its end (so one that takes far too long is let go). A voice that
  * fails (an online voice without internet) is swapped for the next best one; F shows the voice
  * and the last problem.
+ *
+ * Two announcers take turns, a man and a woman (Edge: Arnaud and Dena from Flanders), one per
+ * announcement, so the lines of one goal are said by the same voice. With only one Dutch voice
+ * (Chrome: Google Nederlands) the second announcer is that voice a little lower.
  */
 
 interface Line {
   text: string
   /** Shouts from the side-line: higher and quicker, a little softer. */
   shout?: boolean
+  /** Which announcer says it (0 or 1, see `voices`). */
+  speaker?: number
 }
 
 const SHOUTS_GOAL = ['Jaaaa!', 'Goal!', 'Ja! Ja! Ja!']
@@ -39,7 +45,10 @@ function scoreLine(match: Match): string {
 }
 
 export class Announcer {
-  private voice: SpeechSynthesisVoice | null = null
+  /** The announcers: two voices (a man and a woman when the browser has both), one, or none. */
+  private voices: SpeechSynthesisVoice[] = []
+  /** Whose turn the next announcement is. */
+  private turn = 0
   /** Other Dutch voices for the parents (the announcer's own when there is only one). */
   private parents: SpeechSynthesisVoice[] = []
   private readonly synth: SpeechSynthesis | null = typeof speechSynthesis !== 'undefined' ? speechSynthesis : null
@@ -56,7 +65,7 @@ export class Announcer {
   private holdUntil = 0
   /** Voices that failed this visit, and the last problem (for the F overlay). */
   private readonly failed = new Set<string>()
-  /** Called when the announcer (not a shout) starts a line: the crowd quietens down for him. */
+  /** Called when the announcer (not a shout) starts a line: the crowd quietens down. */
   onSpeak: (() => void) | null = null
   private lastProblem = ''
 
@@ -70,14 +79,18 @@ export class Announcer {
   /** Pick the voices, leaving out the ones that failed. */
   private choose(): void {
     const voices = (this.synth?.getVoices() ?? []).filter((v) => !this.failed.has(v.name))
-    this.voice = pickVoice(voices)
-    this.parents = voices.filter((v) => v.lang.toLowerCase().startsWith('nl') && v !== this.voice)
+    this.voices = pickAnnouncers(voices)
+    this.parents = voices.filter((v) => v.lang.toLowerCase().startsWith('nl') && !this.voices.includes(v))
+  }
+
+  private get voice(): SpeechSynthesisVoice | null {
+    return this.voices[0] ?? null
   }
 
   /** For the F overlay: which voice speaks, and the last problem. */
   statusLine(): string {
-    const v = this.voice
-    const voice = v ? `${v.name} (${v.lang}${v.localService ? '' : ', online'})` : 'geen Nederlandse stem in deze browser'
+    const name = (v: SpeechSynthesisVoice) => `${v.name} (${v.lang}${v.localService ? '' : ', online'})`
+    const voice = this.voices.length ? this.voices.map(name).join(' en ') : 'geen Nederlandse stem in deze browser'
     return `\nomroeper: ${voice}${this.lastProblem ? ` · laatste fout: ${this.lastProblem}` : ''}`
   }
 
@@ -101,7 +114,13 @@ export class Announcer {
   private interrupt(lines: Line[]): void {
     this.stop()
     this.holdUntil = performance.now() + 250
-    this.queue.push(...lines)
+    this.queue.push(...this.nextSpeaker(lines))
+  }
+
+  /** The next announcer takes these lines (one announcement: the same voice throughout). */
+  private nextSpeaker(lines: Line[]): Line[] {
+    const speaker = this.turn++ % 2
+    return lines.map((l) => (l.shout ? l : { ...l, speaker }))
   }
 
   /** Hand the next waiting line to the browser when it is free. Called every frame. */
@@ -120,7 +139,10 @@ export class Announcer {
     if (now < this.holdUntil || !this.queue.length) return
     if (synth.paused) synth.resume()
     const line = this.queue.shift() as Line
-    const voice = line.shout && this.parents.length ? pick(this.parents) : this.voice
+    const own = this.voices[(line.speaker ?? 0) % this.voices.length] ?? this.voice
+    const voice = line.shout && this.parents.length ? pick(this.parents) : own
+    // Only one voice: the second announcer speaks it a little lower.
+    const lower = this.voices.length === 1 && line.speaker === 1
     const u = new SpeechSynthesisUtterance(line.text)
     u.voice = voice
     u.lang = voice.lang
@@ -130,8 +152,8 @@ export class Announcer {
       u.rate = 1.15
       u.volume = 0.75
     } else {
-      u.pitch = 0.95
-      u.rate = 1.02
+      u.pitch = lower ? 0.78 : 0.95
+      u.rate = lower ? 0.97 : 1.02
       u.volume = 1
     }
     if (!line.shout) u.onstart = () => this.onSpeak?.()
@@ -247,7 +269,7 @@ export class Announcer {
 
   /** Put a line in the queue (spoken in turn, see `pump`). */
   private say(line: Line): void {
-    if (this.synth && this.voice) this.queue.push(line)
+    if (this.synth && this.voice) this.queue.push(...this.nextSpeaker([line]))
   }
 }
 
@@ -274,4 +296,29 @@ export function pickVoice(voices: readonly SpeechSynthesisVoice[]): SpeechSynthe
     }
   }
   return bestScore >= 0 ? best : null
+}
+
+/** Dutch voices of Edge (Microsoft), Windows, macOS/iOS and Chrome, by the name in them. */
+const MALE_VOICES = /(arnaud|maarten|frank|bart|xander|guus|daan)/i
+const FEMALE_VOICES = /(dena|colette|fenna|hanna|ellen|claire|lotte|google nederlands)/i
+
+/** A man's or a woman's voice, as far as its name tells (null: unknown). */
+export function voiceGender(v: SpeechSynthesisVoice): 'm' | 'f' | null {
+  return MALE_VOICES.test(v.name) ? 'm' : FEMALE_VOICES.test(v.name) ? 'f' : null
+}
+
+/**
+ * The two announcers: the best Dutch voice and, beside it, the best one of the other sex (or
+ * else another Dutch voice that may be). One voice when the browser has only one.
+ */
+export function pickAnnouncers(voices: readonly SpeechSynthesisVoice[]): SpeechSynthesisVoice[] {
+  const first = pickVoice(voices)
+  if (!first) return []
+  const g = voiceGender(first)
+  const rest = voices.filter((v) => v !== first && v.name !== first.name)
+  const second =
+    (g && pickVoice(rest.filter((v) => voiceGender(v) === (g === 'm' ? 'f' : 'm')))) ||
+    pickVoice(rest.filter((v) => !g || voiceGender(v) !== g)) ||
+    pickVoice(rest)
+  return second ? [first, second] : [first]
 }

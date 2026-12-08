@@ -158,6 +158,11 @@ export class MatchStats {
     return this.lines.get(`${team}:${name}`) ?? null
   }
 
+  /** Saves per player of `team` (keepers who stopped a shot), for the sticker album. */
+  savesOf(team: TeamId): { name: string; saves: number }[] {
+    return [...this.lines.values()].filter((l) => l.team === team && l.saves > 0).map((l) => ({ name: l.name, saves: l.saves }))
+  }
+
   /** Goals per player of `team` (players who scored), e.g. for the sticker album. */
   goalsOf(team: TeamId): { name: string; goals: number }[] {
     return [...this.lines.values()].filter((l) => l.team === team && l.goals > 0).map((l) => ({ name: l.name, goals: l.goals }))

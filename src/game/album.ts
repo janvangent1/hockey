@@ -25,7 +25,18 @@ export interface Sticker {
   hint: string
   /** A symbol on the sticker; for squad stickers the shirt number. */
   icon: string
+  /** Heren 1 and Dames 1: the player's face (path under public/, from the league's team photos). */
+  photo?: string
+  /** Squad stickers: what is still missing, in short (under a sticker not earned yet). */
+  todo?: string
 }
+
+/**
+ * A keeper never scores: their sticker comes with this many saves in one match. In the youth
+ * anyone can be in goal (the keeper changes every match), so there a squad sticker comes with a
+ * goal or with these saves; the first teams have their own keepers.
+ */
+export const KEEPER_SAVES = 5
 
 export const GROUP_LABEL: Record<StickerGroup, string> = {
   u10: `Ploeg ${CATEGORIES.u10.label}`,
@@ -54,7 +65,20 @@ const feat = (group: StickerGroup, id: string, icon: string, title: string, hint
 export const STICKERS: readonly Sticker[] = [
   ...CATEGORY_ORDER.flatMap((cat) =>
     CATEGORIES[cat].members.map(
-      (m): Sticker => ({ id: squadId(cat, m.name), group: cat, icon: String(m.number), title: m.name, hint: `Scoor met ${m.full ?? m.name} in een wedstrijd met ${teamOf(cat)}.` }),
+      (m): Sticker => ({
+        id: squadId(cat, m.name),
+        group: cat,
+        icon: String(m.number),
+        title: m.name,
+        hint:
+          m.line === 'GK'
+            ? `Hou met ${m.full ?? m.name} in doel ${KEEPER_SAVES} ballen tegen in één wedstrijd met ${teamOf(cat)}.`
+            : m.line
+              ? `Scoor met ${m.full ?? m.name} in een wedstrijd met ${teamOf(cat)}.`
+              : `Scoor met ${m.name} in een wedstrijd met ${teamOf(cat)}, of hou als keeper ${KEEPER_SAVES} ballen tegen.`,
+        todo: m.line === 'GK' ? `nog geen ${KEEPER_SAVES} reddingen` : 'nog geen goal',
+        ...(CATEGORIES[cat].age === 'senior' ? { photo: `players/${cat}/${m.number}.jpg` } : {}),
+      }),
     ),
   ),
   feat('match', 'first-goal', '🏑', 'Eerste goal', 'Scoor een goal voor Gantoise.'),
@@ -104,6 +128,8 @@ export interface MatchFacts {
   opponent: OpponentId
   /** Goals per scorer of the user's team. */
   scorers: readonly { name: string; goals: number }[]
+  /** Saves per keeper of the user's team (missing: none). */
+  savers?: readonly { name: string; saves: number }[]
   /** Goals of the user's team that came from a penalty corner or stroke. */
   setPieceGoals: readonly RestartKind[]
   /** The user's team was behind at some point. */
@@ -119,15 +145,9 @@ export const ALL_OPPONENTS: readonly OpponentId[] = ['leeuwen', 'draken', 'pante
  * categories won with before (this match counts too when won).
  */
 export function stickersForMatch(f: MatchFacts, beaten: readonly OpponentId[], ages: readonly CategoryId[] = []): string[] {
-  const out: string[] = []
+  const out = stickersForGoals(f)
   const [mine, theirs] = f.score
   const won = mine > theirs || (mine === theirs && !!f.shootout && f.shootout[0] > f.shootout[1])
-  if (mine > 0) out.push('first-goal')
-  const squad = CATEGORIES[f.category].squad
-  for (const s of f.scorers) if (s.goals > 0 && squad.includes(s.name)) out.push(squadId(f.category, s.name))
-  if (f.scorers.some((s) => s.goals >= 3)) out.push('hattrick')
-  if (f.setPieceGoals.includes('corner')) out.push('corner-goal')
-  if (f.setPieceGoals.includes('stroke')) out.push('stroke-goal')
   if (won) {
     out.push(`win-${f.difficulty}`)
     if (theirs === 0 && mine > 0) out.push('clean-sheet')
@@ -144,6 +164,23 @@ export function stickersForMatch(f: MatchFacts, beaten: readonly OpponentId[], a
     const played = [f.category, ...ages].map((c) => CATEGORIES[c]?.age)
     if (AGE_ORDER.every((age) => played.includes(age))) out.push('all-ages')
   }
+  return out
+}
+
+/**
+ * The stickers the goals so far earn: they don't wait for the final whistle, so they are given
+ * the moment the goal is scored (and shown again on the full-time screen).
+ */
+export function stickersForGoals(f: Pick<MatchFacts, 'score' | 'category' | 'scorers' | 'setPieceGoals' | 'savers'>): string[] {
+  const out: string[] = []
+  if (f.score[0] > 0) out.push('first-goal')
+  const squad = CATEGORIES[f.category].squad
+  for (const s of f.scorers) if (s.goals > 0 && squad.includes(s.name)) out.push(squadId(f.category, s.name))
+  // The keeper's sticker: enough saves in this match.
+  for (const s of f.savers ?? []) if (s.saves >= KEEPER_SAVES && squad.includes(s.name)) out.push(squadId(f.category, s.name))
+  if (f.scorers.some((s) => s.goals >= 3)) out.push('hattrick')
+  if (f.setPieceGoals.includes('corner')) out.push('corner-goal')
+  if (f.setPieceGoals.includes('stroke')) out.push('stroke-goal')
   return out
 }
 

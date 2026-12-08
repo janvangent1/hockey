@@ -49,6 +49,37 @@ export const LEFT_HANDED: Bindings = {
   camera: ['KeyC'],
 }
 
+/**
+ * Two players on one keyboard (see local-play.ts). Player 1 on the left half: running on W A S D
+ * (Z Q S D on AZERTY), the ball under the right hand on V, B and C. Player 2 on the right half:
+ * running on the arrows, the ball under the left hand on K, L and J, or on the number pad.
+ */
+export const KEYS_LEFT: Bindings = {
+  up: ['KeyW'],
+  down: ['KeyS'],
+  left: ['KeyA'],
+  right: ['KeyD'],
+  sprint: ['ShiftLeft'],
+  pass: ['KeyV', 'Space'],
+  lift: ['KeyB'],
+  tackle: ['KeyC'],
+  switch: ['KeyQ', 'Tab'],
+  camera: [],
+}
+
+export const KEYS_RIGHT: Bindings = {
+  up: ['ArrowUp'],
+  down: ['ArrowDown'],
+  left: ['ArrowLeft'],
+  right: ['ArrowRight'],
+  sprint: ['ShiftRight', 'Numpad0'],
+  pass: ['KeyK', 'Numpad1'],
+  lift: ['KeyL', 'Numpad2'],
+  tackle: ['KeyJ', 'Numpad3'],
+  switch: ['KeyI', 'NumpadDecimal'],
+  camera: [],
+}
+
 /** Keys the game needs for itself: menu, chat, sound, zoom, the performance line. */
 const RESERVED = new Set(['Escape', 'Enter', 'NumpadEnter', 'KeyM', 'KeyF', 'Equal', 'Minus', 'NumpadAdd', 'NumpadSubtract', 'F5', 'F11', 'F12', 'MetaLeft', 'MetaRight'])
 

@@ -7,6 +7,9 @@ import { WEATHER_ORDER, type WeatherId } from '../sim/weather'
 import { DRILL_ORDER, type DrillId } from '../sim/drills'
 import { cleanBindings, KEYS_STORAGE, type Bindings } from '../input/keymap'
 import type { Role } from '../sim/types'
+import type { InputSource } from '../input/controls'
+
+const SOURCES: InputSource[] = ['keys', 'keys-left', 'keys-right', 'pad1', 'pad2']
 
 const ROLES: readonly Role[] = ['GK', 'LB', 'LCB', 'RCB', 'RB', 'LM', 'CM', 'RM', 'LW', 'ST', 'RW']
 
@@ -29,6 +32,7 @@ const KEY = {
   racketRun: 'fieldhockey.racketRun',
   // A new key: the first version stored a position even when none was chosen.
   myRole: 'fieldhockey.myPosition',
+  local: 'fieldhockey.localInputs',
 } as const
 
 function read(key: string): string | null {
@@ -62,6 +66,8 @@ export class Settings {
   bindings: Bindings
   /** "Mijn speler": the position the user plays all match (null = the whole team, switching). */
   myRole: Role | null
+  /** Two players on this computer: where each one plays from (null = not chosen yet). */
+  localSources: [InputSource, InputSource] | null
 
   constructor() {
     const d = read(KEY.difficulty)
@@ -90,6 +96,8 @@ export class Settings {
     this.bindings = cleanBindings(read(KEYS_STORAGE))
     const r = read(KEY.myRole) as Role | null
     this.myRole = r && ROLES.includes(r) ? r : null
+    const l = (read(KEY.local) ?? '').split(',') as InputSource[]
+    this.localSources = l.length === 2 && l.every((s) => SOURCES.includes(s)) && l[0] !== l[1] ? [l[0], l[1]] : null
   }
 
   /** The nickname used online and on the leaderboard ('' = none yet). */
@@ -115,5 +123,6 @@ export class Settings {
     write(KEY.drill, this.drill)
     write(KEYS_STORAGE, JSON.stringify(this.bindings))
     write(KEY.myRole, this.myRole ?? '')
+    write(KEY.local, this.localSources ? this.localSources.join(',') : '')
   }
 }

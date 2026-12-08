@@ -13,9 +13,10 @@ const esc = (text: string): string => text.replace(/[&<>"']/g, (c) => ({ '&': '&
 /** One sticker as HTML (also used on the full-time screen). */
 export function stickerHtml(s: Sticker, got: boolean, fresh = false): string {
   const squad = isSquad(s)
-  const cls = `stk ${squad ? 'squad' : 'feat'}${got ? ' got' : ''}${fresh ? ' fresh' : ''}`
-  const face = got || squad ? esc(s.icon) : '?'
-  return `<div class="${cls}" title="${esc(s.hint)}"><i>${face}</i><b>${esc(s.title)}</b>${got ? '' : `<small>${squad ? 'nog geen goal' : esc(s.hint)}</small>`}${fresh ? '<em>nieuw</em>' : ''}</div>`
+  const cls = `stk ${squad ? 'squad' : 'feat'}${s.photo ? ' photo' : ''}${got ? ' got' : ''}${fresh ? ' fresh' : ''}`
+  // Heren 1 and Dames 1: the player's face with the shirt number (grey until earned).
+  const face = s.photo ? `<img src="${import.meta.env.BASE_URL}${esc(s.photo)}" alt="" loading="lazy" /><span>${esc(s.icon)}</span>` : got || squad ? esc(s.icon) : '?'
+  return `<div class="${cls}" title="${esc(s.hint)}"><i>${face}</i><b>${esc(s.title)}</b>${got ? '' : `<small>${esc(s.todo ?? s.hint)}</small>`}${fresh ? '<em>nieuw</em>' : ''}</div>`
 }
 
 export class AlbumView {

@@ -6,6 +6,8 @@ import { specialityOf } from '../sim/skills'
 import { DIFFICULTIES, DIFFICULTY_ORDER, type DifficultyId } from '../sim/difficulty'
 import { css, OPPONENTS, OPPONENT_ORDER, type OpponentId } from '../sim/teams'
 import type { GameMode } from '../sim/pitch'
+import { SOURCE_HELP, SOURCE_LABEL, SOURCE_ORDER, type LocalMode } from '../game/local-play'
+import type { InputSource } from '../input/controls'
 import { AGE_ORDER, CATEGORIES, categoryOf, rules, type AgeId, type CategoryId } from '../sim/category'
 import type { GpuAdvice } from './gpu'
 import { FORMATION_ORDER, FORMATIONS, STYLE_ORDER, STYLES, type Tactic } from '../sim/tactics'
@@ -147,6 +149,10 @@ export interface MenuHandlers {
   onMyRole(role: Role | null): void
   /** From the pause menu back to the start menu (to pick another sport, training, ...). */
   onMainMenu(): void
+  /** Alone, two together, or two against each other on this computer. */
+  onLocal(mode: LocalMode): void
+  /** Two players on this computer: where player `seat` (0 or 1) plays from. */
+  onLocalSource(seat: number, source: InputSource): void
 }
 
 export class Hud {
@@ -176,6 +182,10 @@ export class Hud {
   private readonly catSelect: HTMLSelectElement
   /** Boys/men and girls/women, next to the age. */
   private readonly genders: HTMLButtonElement[]
+  /** Alone, together or against each other on this computer, and each player's input. */
+  private readonly locals: HTMLButtonElement[]
+  private readonly localSelects: HTMLSelectElement[]
+  private localMode: LocalMode = 'solo'
   private readonly card: HTMLElement
   /** What the menu's choices are now, for the summary under the two crests. */
   private readonly chosen = { level: '', mode: 'outdoor' as GameMode, cat: 'senior' as CategoryId, games: 4 }
@@ -322,6 +332,19 @@ export class Hud {
                   <button class="mopt" data-girls="1">Dames</button>
                 </div>
               </div>
+              <div class="mrow" data-show="match"><span class="pick">Spelers</span>
+                <div class="mopts">
+                  <button class="mopt" data-local="solo" title="Jij tegen de computer">Alleen</button>
+                  <button class="mopt" data-local="coop" title="Met twee op deze computer in Gantoise, tegen de computer">Samen</button>
+                  <button class="mopt" data-local="versus" title="Met twee op deze computer: speler 1 met Gantoise, speler 2 met de tegenstander">Tegen elkaar</button>
+                </div>
+              </div>
+              <div class="mrow" data-show="match" data-localrow hidden><span class="pick">Bediening</span>
+                <div class="mlocal">
+                  ${[0, 1].map((seat) => `<label><span>Speler ${seat + 1}</span><select data-localsrc="${seat}">${SOURCE_ORDER.map((s) => `<option value="${s}">${SOURCE_LABEL[s]}</option>`).join('')}</select></label>`).join('')}
+                  <small data-localhelp></small>
+                </div>
+              </div>
               <div class="mrow" data-show="match training tournament"><span class="pick">Spelvorm</span>
                 <div class="mopts">
                   <button class="mopt" data-mode="outdoor" title="Buiten in het Gantoise-stadion">Veld</button>
@@ -436,6 +459,13 @@ export class Hud {
     for (const el of this.modes) el.addEventListener('click', () => handlers.onMode(el.dataset.mode as GameMode))
     this.catSelect = q('[data-catsel]') as HTMLSelectElement
     this.catSelect.addEventListener('change', () => handlers.onCategory(categoryOf(this.catSelect.value as AgeId, CATEGORIES[this.chosen.cat].girls)))
+    this.locals = Array.from(parent.querySelectorAll('[data-local]')) as HTMLButtonElement[]
+    for (const el of this.locals) el.addEventListener('click', () => handlers.onLocal(el.dataset.local as LocalMode))
+    this.localSelects = Array.from(parent.querySelectorAll('[data-localsrc]')) as HTMLSelectElement[]
+    for (const el of this.localSelects) {
+      el.addEventListener('change', () => handlers.onLocalSource(Number(el.dataset.localsrc), el.value as InputSource))
+      el.addEventListener('keydown', (e) => e.stopPropagation())
+    }
     this.genders = Array.from(parent.querySelectorAll('[data-girls]')) as HTMLButtonElement[]
     for (const el of this.genders) el.addEventListener('click', () => handlers.onCategory(categoryOf(CATEGORIES[this.chosen.cat].age, el.dataset.girls === '1')))
     // Arrow keys in the list pick an age; they must not also change the level behind it.
@@ -593,7 +623,7 @@ export class Hud {
 
   /** The menu's settings can't be changed (online: the room decides). */
   lockSettings(locked: boolean): void {
-    for (const el of [this.formation, this.style, this.weather, this.shootout, this.catSelect, ...this.genders]) el.disabled = locked
+    for (const el of [this.formation, this.style, this.weather, this.shootout, this.catSelect, ...this.genders, ...this.locals]) el.disabled = locked
   }
 
   /** Multiplayer on/off: other menu buttons, the in-game mic button and chat. */
@@ -773,13 +803,31 @@ export class Hud {
     const n = set?.onField ?? (this.chosen.mode === 'indoor' ? 6 : 8)
     const venue = this.chosen.mode === 'indoor' ? `${n} tegen ${n} in de zaal` : `${n} tegen ${n} op het veld`
     const cat = CATEGORIES[this.chosen.cat]?.label ?? ''
-    const chips = [cat, venue, this.chosen.level].filter(Boolean)
+    const two = this.localMode === 'coop' ? 'met 2 samen' : this.localMode === 'versus' ? 'speler 1 tegen speler 2' : ''
+    const chips = [cat, venue, two || this.chosen.level].filter(Boolean)
     ;(this.root.querySelector('[data-chips]') as HTMLElement).innerHTML = chips.map((c) => `<span>${c}</span>`).join('')
     // Tennis and padel: the same line under the crests.
     const sport = this.card?.dataset.sport
     const racket = sport === 'padel' ? ['Padel', '2 tegen 2'] : ['Tennis', '1 tegen 1', 'op gravel']
     const rchips = [...racket, this.chosen.level, `tot ${this.chosen.games} games`].filter(Boolean)
     ;(this.root.querySelector('[data-rchips]') as HTMLElement).innerHTML = rchips.map((c) => `<span>${c}</span>`).join('')
+  }
+
+  /**
+   * Alone or with two on this computer: the buttons, and (with two) each player's input and how it
+   * is played. `pads`: controllers connected now (a chosen one that is missing gets a warning).
+   */
+  selectLocal(mode: LocalMode, sources: readonly InputSource[], pads: number): void {
+    this.localMode = mode
+    for (const el of this.locals) el.classList.toggle('on', el.dataset.local === mode)
+    const row = this.root.querySelector('[data-localrow]') as HTMLElement
+    row.hidden = mode === 'solo'
+    this.localSelects.forEach((el, seat) => (el.value = sources[seat]))
+    const missing = sources.filter((s) => (s === 'pad1' && pads < 1) || (s === 'pad2' && pads < 2))
+    const lines = sources.map((s, seat) => `<b>Speler ${seat + 1}</b> ${SOURCE_HELP[s]}.`)
+    if (missing.length) lines.push(`<em>${missing.map((s) => SOURCE_LABEL[s]).join(' en ')} niet gevonden: sluit hem aan en druk op een knop.</em>`)
+    ;(this.root.querySelector('[data-localhelp]') as HTMLElement).innerHTML = lines.join('<br>')
+    this.summarise()
   }
 
   /** Highlight the age category, and put its rules in the menu's help text. */

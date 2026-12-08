@@ -13,7 +13,9 @@ import { Tips, type TipStore } from './tips'
 import { Learn } from './learn'
 import { periodTitle } from '../ui/period-view'
 import type { PositionReport } from '../sim/position-coach'
-import { Album, MatchWatch, stickersForMatch, stickersForTraining, STICKERS, type AlbumStore, type MatchFacts } from './album'
+import { pickAnnouncers } from '../render/announcer'
+import { Album, KEEPER_SAVES, MatchWatch, stickersForGoals, stickersForMatch, stickersForTraining, STICKERS, type AlbumStore, type MatchFacts } from './album'
+import { defaultSources, fixSources, LocalPlay } from './local-play'
 
 /**
  * Checks for the additions around the match: tactics, statistics, weather, the shoot-out, the
@@ -369,6 +371,24 @@ function album(failures: string[]): void {
   check('album: in the hall it never rains', hall.includes('hall-win') && !hall.includes('rain-win'), failures)
   check('album: training thresholds', stickersForTraining('corner', 5).includes('corner-5') && stickersForTraining('corner', 4).length === 0 && stickersForTraining('gates', 30, { clean: true }).includes('gates-clean') && stickersForTraining('shootout', 3, { won: true }).includes('shootout-training'), failures)
   check('album: sticker ids are unique', new Set(STICKERS.map((s) => s.id)).size === STICKERS.length, failures)
+  // Goals earn their stickers at once (during the match); the result's stickers wait for full time.
+  const goals = stickersForGoals({ ...base, score: [1, 3], scorers: [{ name: 'Cas', goals: 1 }], setPieceGoals: ['stroke'] })
+  check('album: goal stickers without the result', ['first-goal', 'p:u10:Cas', 'stroke-goal'].every((id) => goals.includes(id)) && !goals.some((id) => id.startsWith('win-')), failures, goals.join(','))
+  const faces = STICKERS.filter((s) => s.group === 'senior' || s.group === 'women')
+  check('album: Heren 1 and Dames 1 stickers have a face', faces.length > 0 && faces.every((s) => s.photo === `players/${s.group}/${s.icon}.jpg`) && STICKERS.filter((s) => s.group === 'u10').every((s) => !s.photo), failures)
+  // A keeper never scores: their sticker comes with saves.
+  const keeper = CATEGORIES.senior.members.find((mm) => mm.line === 'GK')!
+  const kept = stickersForGoals({ ...base, category: 'senior', score: [0, 0], scorers: [], savers: [{ name: keeper.name, saves: KEEPER_SAVES }] })
+  const fewSaves = stickersForGoals({ ...base, category: 'senior', score: [0, 0], scorers: [], savers: [{ name: keeper.name, saves: KEEPER_SAVES - 1 }] })
+  const keeperSticker = STICKERS.find((s) => s.id === `p:senior:${keeper.name}`)
+  check('album: a keeper earns their sticker with KEEPER_SAVES saves', kept.includes(`p:senior:${keeper.name}`) && !fewSaves.length && !!keeperSticker?.hint.includes('ballen tegen') && keeperSticker?.todo === `nog geen ${KEEPER_SAVES} reddingen`, failures, kept.join(','))
+  localPlayChecks(failures)
+  // The announcers: a man and a woman when the browser has both.
+  const v = (name: string, lang: string) => ({ name, lang, localService: false }) as SpeechSynthesisVoice
+  const edge = [v('Microsoft Zira - English (United States)', 'en-US'), v('Microsoft Colette Online (Natural) - Dutch (Netherlands)', 'nl-NL'), v('Microsoft Arnaud Online (Natural) - Dutch (Belgium)', 'nl-BE'), v('Microsoft Dena Online (Natural) - Dutch (Belgium)', 'nl-BE'), v('Microsoft Maarten Online (Natural) - Dutch (Netherlands)', 'nl-NL')]
+  const duo = pickAnnouncers(edge).map((x) => x.name.split(' ')[1])
+  const chrome = pickAnnouncers([v('Google US English', 'en-US'), v('Google Nederlands', 'nl-NL')]).map((x) => x.name)
+  check('announcer: Edge takes turns with Arnaud and Dena (Flemish), Chrome has one voice', duo.join() === 'Arnaud,Dena' && chrome.join() === 'Google Nederlands' && !pickAnnouncers([edge[0]]).length, failures, `${duo} / ${chrome}`)
 
   // Kept between visits; each sticker only once; all four opponents beaten.
   const mem = new Map<string, string>()
@@ -457,6 +477,40 @@ function tipsAndLesson(failures: string[]): void {
 }
 
 /** "Mijn speler": the mark after the match and its tip. */
+/** Two players on one computer: sensible inputs, never both on the same one, player 2's team. */
+function localPlayChecks(failures: string[]): void {
+  check('local: default inputs', defaultSources(0).join() === 'keys-left,keys-right' && defaultSources(1).join() === 'keys,pad1' && defaultSources(2).join() === 'pad1,pad2', failures)
+  const clash = (a: string, b: string) => a === b || (a.startsWith('keys') && b.startsWith('keys') && (a === 'keys' || b === 'keys'))
+  const all = ['keys', 'keys-left', 'keys-right', 'pad1', 'pad2'] as const
+  let ok = true
+  for (const a of all) for (const b of all) for (const seat of [0, 1]) for (const pick of all) {
+    const out = fixSources([a, b], seat, pick)
+    if (out[seat] !== pick || clash(out[0], out[1])) ok = false
+  }
+  check('local: a choice never clashes with the other player', ok, failures)
+  const local = new LocalPlay(null, 0)
+  const m = new Match()
+  local.mode = 'versus'
+  local.setup(m, true)
+  check('local: against each other, player 2 plays the opponent', m.others.length === 1 && m.others[0].team === 1 && local.playing(m), failures)
+  local.mode = 'coop'
+  local.setup(m, true)
+  check('local: together, player 2 plays for Gantoise', m.others[0]?.team === 0, failures)
+  local.setup(m, false)
+  check('local: not in the tournament or the lesson', m.others.length === 0 && !local.playing(m), failures)
+  // Player 2's stick work reaches the match: in a versus match, their player runs where they push.
+  local.mode = 'versus'
+  local.setup(m, true)
+  m.startMatch()
+  m.debugForcePlay()
+  const h = m.others[0]
+  const before = m.players[h.controlled]
+  const x0 = before.x
+  for (let i = 0; i < 60; i++) m.step(1 / 60, emptyActions(), BASIS_EAST, [local.remote({ ...emptyActions(), moveX: 1 }, BASIS_EAST)])
+  const p2 = m.players[h.controlled]
+  check('local: player 2 steers a player of the opponent', p2.team === 1 && (p2 !== before || p2.x > x0 + 1), failures, `${x0.toFixed(1)} -> ${p2.x.toFixed(1)}`)
+}
+
 function reportChecks(failures: string[]): void {
   const line = (o: Partial<Parameters<typeof playerReport>[0] & object>) => ({ name: 'Cas', number: 2, team: 0 as const, keeper: false, goals: 0, assists: 0, shots: 0, onTarget: 0, passes: 0, passesDone: 0, steals: 0, saves: 0, ...o })
   const who = { name: 'Cas', number: 2, team: 0 as const, role: 'ST' as const }

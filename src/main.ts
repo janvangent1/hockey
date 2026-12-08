@@ -43,7 +43,8 @@ import { PositionZoneView } from './render/zone'
 import { POSITION_NAME, PositionCoach } from './sim/position-coach'
 import { KeysView } from './ui/keys-view'
 import { AlbumView, StickerToast } from './ui/album-view'
-import { Album, MatchWatch, type MatchFacts } from './game/album'
+import { fixSources, LocalPlay } from './game/local-play'
+import { Album, MatchWatch, stickersForGoals, type MatchFacts } from './game/album'
 import { Tips } from './game/tips'
 import { playerReport, type PlayerReport } from './sim/stats'
 import { Learn } from './game/learn'
@@ -61,6 +62,10 @@ const STEP = 1 / 60
 
 // The player's choices; the field, age and weather are set before anything is built.
 const settings = new Settings()
+/** Controllers connected now. */
+const padCount = (): number => Array.from(navigator.getGamepads?.() ?? []).filter(Boolean).length
+/** Two players on this computer (local-play.ts); each visit starts alone. */
+const local = new LocalPlay(settings.localSources, padCount())
 setGameMode(settings.mode)
 setCategory(settings.category)
 setWeather(settings.weather)
@@ -125,6 +130,16 @@ const hud = new Hud(app, {
   },
   // After (part of) "Leer spelen" the match sheet, so "Start wedstrijd" is right there.
   onMainMenu: () => showStart(learn.active ? 'match' : match.training ? 'training' : cup.playing ? 'tournament' : 'match'),
+  onLocal: (mode) => {
+    local.mode = mode
+    showLocal()
+  },
+  onLocalSource: (seat, source) => {
+    local.sources = fixSources(local.sources, seat, source)
+    settings.localSources = local.sources
+    settings.save()
+    showLocal()
+  },
 })
 const canvas = hud.canvas()
 // Soft darkening towards the screen edges, as on TV. Plain CSS above the canvas and below the
@@ -192,6 +207,9 @@ match.shootoutOnDraw = settings.shootout
 hud.selectOpponent(settings.opponent)
 hud.selectMode(settings.mode)
 hud.selectCategory(settings.category)
+showLocal()
+// A controller plugged in or out: the menu says which ones it sees.
+for (const type of ['gamepadconnected', 'gamepaddisconnected'] as const) window.addEventListener(type, () => showLocal())
 hud.selectTactic(settings.tactic)
 hud.selectWeather(settings.weather)
 refreshMyPlayer()
@@ -593,12 +611,20 @@ function startMatch(tournament = false, final = false): void {
   cup.playing = tournament
   fullTimeExtra = ''
   fullTimeStickers = []
+  matchStickers = []
   albumWatch.reset()
   coach.reset()
   periodView.hide()
   zoneIntro.hide()
-  match.myRole = learn.active ? null : settings.myRole
-  match.difficulty = DIFFICULTIES[settings.difficulty]
+  // Two players on this computer: player 2 joins Gantoise or plays the opponent (not in the
+  // tournament or the lesson). Then nobody has a fixed position, the camera stays on the side, and
+  // against each other the computer players on both sides play at the same level.
+  local.setup(match, !tournament && !learn.active)
+  const two = local.playing(match)
+  match.myRole = learn.active || two ? null : settings.myRole
+  match.difficulty = two && local.versus ? VERSUS : DIFFICULTIES[settings.difficulty]
+  hud.levelText = two && local.versus ? 'TEGEN ELKAAR' : null
+  if (two) match.cameraMode = 'side'
   match.shootoutOnDraw = tournament ? final : settings.shootout
   match.restartOnPress = !tournament
   // The teams walk out first; a press skips it.
@@ -615,6 +641,8 @@ function startMatch(tournament = false, final = false): void {
 function startTraining(): void {
   if (online.playing) return
   leaveLesson()
+  local.setup(match, false)
+  hud.levelText = null
   match.myRole = null
   periodView.hide()
   zoneIntro.hide()
@@ -848,6 +876,24 @@ function touchpadTip(): void {
 let fullTimeExtra = ''
 /** Album stickers earned with the match that just ended. */
 let fullTimeStickers: string[] = []
+/** Stickers earned by goals in the match under way (shown at once, and again at full time). */
+let matchStickers: string[] = []
+
+/**
+ * A goal for the user's team, or a save by its keeper: their stickers (scorer, first goal,
+ * hattrick, the keeper's sticker, ...) come in right away.
+ */
+function goalStickers(): void {
+  if (!stickersCount()) return
+  const me = match.userTeam
+  const scored = match.events.some((e) => (e.kind === 'whistle' && e.signal === 'goal' && e.team === me) || (e.kind === 'save' && match.players[e.player]?.team === me))
+  if (scored) matchStickers.push(...earn(stickersForGoals(matchFacts())))
+}
+
+/** Does this match earn stickers? Against the computer, alone or together (not against each other). */
+function stickersCount(): boolean {
+  return online.role === null && !match.training && !(local.versus && local.playing(match))
+}
 /** "Mijn speler": the mark for the user's player in the match that just ended. */
 let fullTimeReport: PlayerReport | null = null
 /** "Mijn speler" on a fixed position: the positional-play mark for the match that just ended. */
@@ -867,6 +913,7 @@ function matchFacts(): MatchFacts {
     weather: WEATHER.id,
     opponent: match.opponent.id,
     scorers: match.stats.goalsOf(me),
+    savers: match.stats.savesOf(me),
     setPieceGoals: albumWatch.setPieceGoals,
     trailed: albumWatch.trailed,
     category: category().id,
@@ -889,11 +936,14 @@ function fullTimeFrame(): void {
       const mark = coach.matchMark(match)
       if (mark !== null) fullTimePosition = { name: POSITION_NAME[p.label] ?? p.label, mark }
     }
-    if (online.role === null) {
-      fullTimeStickers = album.recordMatch(matchFacts())
-      if (inCup && cup.won) fullTimeStickers.push(...album.award(['cup']))
-      albumView.added(fullTimeStickers)
+    if (stickersCount()) {
+      // The ones earned by goals during the match first, then the ones the result earns.
+      const fresh = album.recordMatch(matchFacts())
+      if (inCup && cup.won) fresh.push(...album.award(['cup']))
+      albumView.added(fresh)
+      fullTimeStickers = [...matchStickers, ...fresh]
     }
+    matchStickers = []
   }
   wasFull = full
   // The last period's positional play comes first.
@@ -961,7 +1011,15 @@ function frame(now: number): void {
   const t0 = performance.now()
   const dt = Math.min(0.05, (now - last) / 1000) * debug.timeScale
   last = now
-  let actions = controls.sample()
+  // Two players on this computer: each one's own input (the menu is worked with any of them).
+  const two = local.playing(match) && online.role === null && g.menuMode === null && !racket.active && !replay.playing
+  let second: InputActions | null = null
+  let actions: InputActions
+  if (two) {
+    ;[actions, second] = controls.sampleLocal(local.sources)
+    // The camera stays on the side-line: both players have to see their player.
+    actions.toggleCamera = false
+  } else actions = controls.sample()
   /** This frame's input as it came in (for the tips: what the player pressed). */
   const pressed = actions
   sound.setRain(wetPitch() && !racket.active)
@@ -980,7 +1038,7 @@ function frame(now: number): void {
     requestAnimationFrame(frame)
     return
   }
-  aimWithMouse(g, actions)
+  if (!two) aimWithMouse(g, actions)
   touch.setVisible(g.menuMode === null && !replay.playing && !panelOpen())
   const role = online.role
   if (performance.now() - replayEndedAt < 200) {
@@ -1024,26 +1082,34 @@ function frame(now: number): void {
     // Online: the match waits while a player is looking away or lost the connection.
     if (role === 'host' && online.waiting) acc = 0
     let guard = 0
+    // Player 2 on this computer (same camera, so the same directions on screen).
+    let p2 = second && g.menuMode === null ? local.remote(second, camera.basis) : null
     while (acc >= STEP && guard < 5) {
       match.savePrevious()
       if (role === 'host') match.step(STEP, actions, camera.basis, online.takeRemotes())
-      else match.step(STEP, actions, camera.basis)
+      else match.step(STEP, actions, camera.basis, p2 ? [p2] : [])
       if (role === null) coach.sample(match, STEP)
       actions = muteEdges(actions)
+      if (p2) p2 = local.stepped(p2)
       acc -= STEP
       guard++
     }
     carry = guard === 0 ? actions : null
+    local.frameDone(p2, guard)
   }
   if (role === 'host') online.hostFrame(dt)
   reportMatch()
   periodFrame()
   training.watch(match)
-  if (role === null && !match.training) albumWatch.frame(match)
+  if (role === null && !match.training) {
+    albumWatch.frame(match)
+    goalStickers()
+  }
   if (online.playing) leaveLesson()
   if (g.menuMode === null) learn.frame(dt, match)
   hud.showLearn(g.menuMode === null ? learn.label() : '')
-  if (g.menuMode === null && !replay.playing && !fullTime.visible && !panelOpen() && !hud.chatting) hud.showTip(tips.frame(dt, match, pressed), controls.lastDevice)
+  // Tips name one player's keys: not with two on this computer (each has their own keys).
+  if (g.menuMode === null && !replay.playing && !fullTime.visible && !panelOpen() && !hud.chatting && !local.playing(match)) hud.showTip(tips.frame(dt, match, pressed), controls.lastDevice)
   else {
     tips.clear()
     hud.showTip(null, controls.lastDevice)
@@ -1115,3 +1181,8 @@ rendererReady.then(() => {
   warmUp()
   requestAnimationFrame(frame)
 }, fallBackToWebgl)
+
+/** The menu's "Spelers" choice and, with two, each player's input. */
+function showLocal(): void {
+  hud.selectLocal(local.mode, local.sources, padCount())
+}

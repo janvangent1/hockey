@@ -73,7 +73,13 @@ export function readStandardPad(
   return { reading, nextDown: down }
 }
 
-import { DEFAULT_BINDINGS, type Bindings, type KeyAction } from './keymap'
+import { DEFAULT_BINDINGS, KEYS_LEFT, KEYS_RIGHT, type Bindings, type KeyAction } from './keymap'
+
+/**
+ * Where one of two players on the same computer plays from (see local-play.ts): the whole keyboard
+ * (with the player's own keys), its left or right half, or the first or second controller.
+ */
+export type InputSource = 'keys' | 'keys-left' | 'keys-right' | 'pad1' | 'pad2'
 
 /**
  * Keyboard and Xbox-style pad share one action map.
@@ -230,48 +236,103 @@ export class Controls {
       actions.switchPlayer = pad.switchPlayer
       actions.toggleCamera = pad.toggleCamera
       actions.menu = pad.menu
-    } else {
-      // Keys are read by physical position (event.code): on AZERTY the Z Q S D keys sit where
-      // W A S D are on QWERTY, so both layouts work. The arrow keys move as well (see keymap.ts).
-      const up = this.down('up')
-      const down = this.down('down')
-      const left = this.down('left')
-      const right = this.down('right')
-      actions.moveX = (right ? 1 : 0) - (left ? 1 : 0)
-      actions.moveY = (up ? 1 : 0) - (down ? 1 : 0)
-      const moveMag = Math.hypot(actions.moveX, actions.moveY)
-      if (moveMag > 1) {
-        actions.moveX /= moveMag
-        actions.moveY /= moveMag
-      }
-      // No separate aiming on the keyboard: the ball goes where the player faces.
-      actions.aimActive = false
-      actions.sprint = this.down('sprint')
-      // Ground pass (tap) or shot (hold): the space bar, or K.
-      actions.pass = this.pressed('pass') || (this.mousePass && !this.prevMousePass)
-      const passDown = this.passKeyDown() || this.mousePass
-      actions.passHeld = passDown
-      actions.passReleased = this.keyWasPass && !passDown
-      const shootDown = this.down('lift') || this.mouseShoot
-      actions.shoot = this.pressed('lift') || (this.mouseShoot && !this.prevMouseShoot)
-      actions.shootHeld = shootDown
-      actions.shootReleased = this.keyWasShoot && !shootDown
-      actions.tackle = this.pressed('tackle')
-      actions.switchPlayer = this.pressed('switch')
-      actions.toggleCamera = this.pressed('camera')
-      actions.menu = this.keyEdge.has('Escape')
-    }
+    } else this.keyActions(actions, this.bindings, this.keyMemo, true)
 
-    this.keyWasShoot = this.down('lift') || this.mouseShoot
-    this.keyWasPass = this.passKeyDown() || this.mousePass
+    this.keyMemo.pass = this.down('pass') || this.mousePass
+    this.keyMemo.shoot = this.down('lift') || this.mouseShoot
     this.prevMousePass = this.mousePass
     this.prevMouseShoot = this.mouseShoot
     this.keyEdge.clear()
     return actions
   }
 
-  private keyWasShoot = false
-  private keyWasPass = false
+  /**
+   * Two players on this computer: each one's input from their own source (see InputSource). The
+   * menu button of either one, or Escape, opens the menu (it comes with the first player's input).
+   */
+  sampleLocal(sources: readonly InputSource[]): InputActions[] {
+    const pads = this.livePads()
+    this.padConnected = pads.length > 0
+    const out = sources.map((source, seat) => {
+      const actions = emptyActions()
+      if (source === 'pad1' || source === 'pad2') {
+        actions.device = 'gamepad'
+        const pad = pads[source === 'pad1' ? 0 : 1]
+        if (pad) Object.assign(actions, this.readPad(pad))
+        actions.device = 'gamepad'
+        return actions
+      }
+      actions.device = 'keyboard'
+      const memo = (this.seatMemo[seat] ??= { pass: false, shoot: false })
+      const b = source === 'keys' ? this.bindings : source === 'keys-left' ? KEYS_LEFT : KEYS_RIGHT
+      this.keyActions(actions, b, memo, false)
+      memo.pass = this.downIn(b, 'pass')
+      memo.shoot = this.downIn(b, 'lift')
+      return actions
+    })
+    if (out[0]) {
+      out[0].menu = out.some((a) => a.menu) || this.keyEdge.has('Escape')
+      this.lastDevice = out[0].device
+    }
+    this.keyEdge.clear()
+    return out
+  }
+
+  /**
+   * The keyboard's part: keys are read by physical position (event.code), so on AZERTY the Z Q S D
+   * keys sit where W A S D are on QWERTY and both layouts work. `mouse`: the mouse buttons pass and
+   * shoot as well (one player alone). `memo`: which buttons were down last time (for releases).
+   */
+  private keyActions(actions: InputActions, b: Bindings, memo: { pass: boolean; shoot: boolean }, mouse: boolean): void {
+    const up = this.downIn(b, 'up')
+    const down = this.downIn(b, 'down')
+    const left = this.downIn(b, 'left')
+    const right = this.downIn(b, 'right')
+    actions.moveX = (right ? 1 : 0) - (left ? 1 : 0)
+    actions.moveY = (up ? 1 : 0) - (down ? 1 : 0)
+    const moveMag = Math.hypot(actions.moveX, actions.moveY)
+    if (moveMag > 1) {
+      actions.moveX /= moveMag
+      actions.moveY /= moveMag
+    }
+    // No separate aiming on the keyboard: the ball goes where the player faces.
+    actions.aimActive = false
+    actions.sprint = this.downIn(b, 'sprint')
+    const mPass = mouse && this.mousePass
+    const mShoot = mouse && this.mouseShoot
+    // Ground pass (tap) or shot (hold): the space bar, or K.
+    actions.pass = this.pressedIn(b, 'pass') || (mPass && !this.prevMousePass)
+    const passDown = this.downIn(b, 'pass') || mPass
+    actions.passHeld = passDown
+    actions.passReleased = memo.pass && !passDown
+    const shootDown = this.downIn(b, 'lift') || mShoot
+    actions.shoot = this.pressedIn(b, 'lift') || (mShoot && !this.prevMouseShoot)
+    actions.shootHeld = shootDown
+    actions.shootReleased = memo.shoot && !shootDown
+    actions.tackle = this.pressedIn(b, 'tackle')
+    actions.switchPlayer = this.pressedIn(b, 'switch')
+    actions.toggleCamera = this.pressedIn(b, 'camera')
+    actions.menu = this.keyEdge.has('Escape')
+  }
+
+  /** One controller, by itself (two players on this computer): its own button memory. */
+  private readPad(pad: Gamepad): PadReading {
+    const prev = this.padPrev.get(pad.index) ?? []
+    const { reading, nextDown } = readStandardPad(
+      pad.buttons.map((button) => button.value),
+      pad.axes,
+      prev,
+    )
+    this.padPrev.set(pad.index, nextDown)
+    reading.shootReleased = prev[1] === true && !reading.shootHeld
+    reading.passReleased = prev[0] === true && !reading.passHeld
+    return reading
+  }
+
+  /** Which ball buttons were down last time: alone, and per seat with two players. */
+  private keyMemo = { pass: false, shoot: false }
+  private seatMemo: { pass: boolean; shoot: boolean }[] = []
+  private padPrev = new Map<number, boolean[]>()
   private pointerX = 0
   private pointerY = 0
   private pointerAt = -Infinity
@@ -286,18 +347,18 @@ export class Controls {
     return recent || this.mousePass || this.mouseShoot ? { x: this.pointerX, y: this.pointerY } : null
   }
 
-  private passKeyDown(): boolean {
-    return this.down('pass')
-  }
-
   /** Is a key of this action held? */
   private down(action: KeyAction): boolean {
-    return this.bindings[action].some((c) => this.keys.has(c))
+    return this.downIn(this.bindings, action)
+  }
+
+  private downIn(b: Bindings, action: KeyAction): boolean {
+    return b[action].some((c) => this.keys.has(c))
   }
 
   /** Was a key of this action pressed since the last sample? */
-  private pressed(action: KeyAction): boolean {
-    return this.bindings[action].some((c) => this.keyEdge.has(c))
+  private pressedIn(b: Bindings, action: KeyAction): boolean {
+    return b[action].some((c) => this.keyEdge.has(c))
   }
 
   private moveKeyDown(): boolean {

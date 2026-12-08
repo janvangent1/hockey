@@ -190,13 +190,19 @@ export function makeSubs(m: Match): void {
   }
 }
 
-/** One team's rolling substitutions: the bench comes on for the outfield players on longest. */
+/**
+ * One team's rolling substitutions: the bench comes on for the outfield players on longest.
+ * Who comes on is picked from the bench as it was before this stoppage: the players who go off
+ * only join the bench afterwards, so nobody comes straight back on in the same stoppage (with
+ * like-for-like changes the one who just went off was otherwise the only defender left to pick).
+ */
 function subTeam(m: Match, team: TeamId, bench: Identity[]): string[] {
   const key = (name: string) => `${team}:${name}`
   const outfield = m.players
     .filter((p) => p.team === team && p.role !== 'GK' && !m.parked.has(p.index) && p.index !== m.mySlot)
     .sort((a, b) => (m.stint.get(key(b.name)) ?? 0) - (m.stint.get(key(a.name)) ?? 0))
   const swaps: string[] = []
+  const wentOff: Identity[] = []
   // At most two changes at a time (indoor the bench has four).
   const count = Math.min(bench.length, outfield.length, 2)
   for (let k = 0; k < count; k++) {
@@ -206,7 +212,7 @@ function subTeam(m: Match, team: TeamId, bench: Identity[]): string[] {
     const coming = same >= 0 ? bench.splice(same, 1)[0] : bench.shift()
     if (!coming) break
     const left: Identity = { name: leaving.name, number: leaving.number, skin: leaving.skin, line: leaving.line }
-    bench.push(left)
+    wentOff.push(left)
     m.stint.delete(key(left.name))
     Object.assign(leaving, coming)
     leaving.stamina = 1
@@ -215,5 +221,6 @@ function subTeam(m: Match, team: TeamId, bench: Identity[]): string[] {
     swaps.push(`${coming.name} ⇄ ${left.name}`)
     m.emit({ kind: 'sub', player: leaving.index, power: 0, team, name: left.name })
   }
+  bench.push(...wentOff)
   return swaps
 }
