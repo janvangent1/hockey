@@ -7,6 +7,7 @@ import type { Player } from '../sim/types'
 import type { OpponentTeam } from '../sim/teams'
 import type { BodyTemplate } from './body'
 import { blobTexture, identityOf, Rig } from './rig'
+import { FLUO, glowing } from './glow'
 import { Spray } from './spray'
 import { Umpire } from './umpire'
 
@@ -267,6 +268,19 @@ export class Actors {
     match.events.length = 0
   }
 
+  /** In or out of the fluo hall: the ball (and its trail) in fluo yellow that gives its own light. */
+  private ballGlow: boolean | null = null
+  private dressBall(): void {
+    const glow = glowing()
+    if (glow === this.ballGlow) return
+    this.ballGlow = glow
+    const m = this.ball.material as THREE.MeshStandardMaterial
+    m.color.set(glow ? FLUO.yellow : 0xffffff)
+    m.emissive.set(glow ? FLUO.yellow : 0x222222)
+    m.emissiveIntensity = glow ? 1.1 : 1
+    for (const t of this.trail) (t.material as THREE.MeshBasicMaterial).color.set(glow ? FLUO.yellow : 0xffffff)
+  }
+
   /** Rebuild every model so the rig count matches the roster (8-a-side or 11-a-side). */
   fit(match: Match): void {
     while (this.rigs.length > match.players.length) {
@@ -289,6 +303,7 @@ export class Actors {
 
   sync(match: Match, dt: number): void {
     this.t += dt
+    this.dressBall()
     if (match.opponent !== this.opponent) {
       // A different opponent was picked: dress their players in the new kit.
       this.opponent = match.opponent

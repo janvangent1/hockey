@@ -6,6 +6,7 @@ import { rules } from '../sim/category'
 import type { Player } from '../sim/types'
 import type { OpponentTeam } from '../sim/teams'
 import { ModelBody, type BodyTemplate } from './body'
+import { FLUO, FLUO_GEAR, FLUO_KITS, fluoMat, glowing, STICKERS } from './glow'
 import { lookOf } from '../sim/looks'
 import { mergeParts } from './merge'
 import { footPhase, legPhase, newFeet, newStride, strideFor } from './gait'
@@ -43,6 +44,8 @@ export const KITS = {
 } satisfies Record<string, Kit>
 
 function kitOf(p: Player, opp: OpponentTeam): Kit {
+  // The glow-in-the-dark edition: everyone in fluo.
+  if (glowing()) return p.team === 0 ? (p.role === 'GK' ? FLUO_KITS.homeGk : FLUO_KITS.home) : p.role === 'GK' ? FLUO_KITS.awayGk : FLUO_KITS.away
   if (p.team === 0) return p.role === 'GK' ? KITS.gkNorth : KITS.north
   if (p.role === 'GK') return { shirt: opp.gk, trim: 0xffffff, shorts: 0x2a2a2a, socks: opp.gk, number: '#ffffff', stick: 0x222222 }
   return { shirt: opp.shirt, trim: opp.trim, shorts: opp.shorts, socks: opp.socks, number: opp.number, stick: opp.shirt }
@@ -313,7 +316,8 @@ interface Limb {
 
 /** Name, shirt number, skin, keeper or not, and boy or girl: what a player's model is made from. */
 export function identityOf(p: Player): string {
-  return `${p.name}#${p.number}#${p.skin}#${p.role === 'GK' ? 'GK' : ''}#${lookOf(p).female ? 'f' : 'm'}`
+  // In fluo the model is dressed again (glow.ts).
+  return `${p.name}#${p.number}#${p.skin}#${p.role === 'GK' ? 'GK' : ''}#${lookOf(p).female ? 'f' : 'm'}#${glowing() ? 'fluo' : ''}`
 }
 
 export class Rig {
@@ -594,18 +598,21 @@ export class Rig {
     const shaft = part(new THREE.CylinderGeometry(0.019, 0.017, STICK_LEN, 8), shaftMat)
     shaft.position.y = -STICK_LEN / 2
     this.stick.add(shaft)
-    const grip = part(new THREE.CylinderGeometry(0.024, 0.024, 0.26, 8), mat(0xe8e8e8, 0.85), false)
+    // In fluo: fluo stickers on the stick (a colour of their own per player) and a glowing grip.
+    const fluo = glowing()
+    const sticker = fluo ? fluoMat(STICKERS[p.number % STICKERS.length]) : null
+    const grip = part(new THREE.CylinderGeometry(0.024, 0.024, 0.26, 8), fluo ? fluoMat(FLUO.white, 0.6) : mat(0xe8e8e8, 0.85), false)
     grip.position.y = -0.13
     this.stick.add(grip)
-    const accent = part(new THREE.CylinderGeometry(0.021, 0.021, 0.18, 8), mat(kit.stick, 0.35), false)
+    const accent = part(new THREE.CylinderGeometry(0.021, 0.021, 0.18, 8), sticker ?? mat(kit.stick, 0.35), false)
     accent.position.y = -STICK_LEN * 0.62
     this.stick.add(accent)
     // The hook: a short curve forward and up from the heel.
-    const hook = part(new THREE.TorusGeometry(0.055, 0.022, 6, 12, Math.PI * 0.9), mat(kit.stick === 0x1d1d1d ? 0x444444 : kit.stick, 0.35))
+    const hook = part(new THREE.TorusGeometry(0.055, 0.022, 6, 12, Math.PI * 0.9), sticker ?? mat(kit.stick === 0x1d1d1d ? 0x444444 : kit.stick, 0.35))
     hook.position.set(0.055, -STICK_LEN + 0.01, 0)
     hook.rotation.z = Math.PI
     this.stick.add(hook)
-    const toe = part(new THREE.CapsuleGeometry(0.021, 0.05, 4, 6), mat(kit.stick, 0.35), false)
+    const toe = part(new THREE.CapsuleGeometry(0.021, 0.05, 4, 6), sticker ?? mat(kit.stick, 0.35), false)
     toe.position.set(0.11, -STICK_LEN + 0.05, 0)
     this.stick.add(toe)
     // One draw call for the whole stick.
@@ -638,8 +645,9 @@ export class Rig {
         socks: gk ? 0x1d1d1d : kit.socks,
         shoes: gk ? kit.shirt : p.team === 0 ? 0x1f3a66 : 0x1d1d1d,
         // Gantoise's keeper in orange pads and a black helmet; the visitors' in their keeper colour.
-        gear: gk ? (p.team === 0 ? 0xf47b20 : kit.shirt) : undefined,
-        helmet: gk ? (p.team === 0 ? 0x1c1d21 : kit.shirt) : undefined,
+        gear: gk ? (glowing() ? (p.team === 0 ? FLUO_GEAR.home : FLUO_GEAR.away) : p.team === 0 ? 0xf47b20 : kit.shirt) : undefined,
+        helmet: gk ? (p.team === 0 && !glowing() ? 0x1c1d21 : kit.shirt) : undefined,
+        glow: glowing(),
         numberTex: numberTexture(p.number, kit.number),
         numberColor: kit.number,
         skin: look.skin,

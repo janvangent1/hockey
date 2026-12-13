@@ -348,5 +348,67 @@ class StatsPageTest(unittest.TestCase):
         self.assertEqual(serve.nice_top(0), (1, 1))
 
 
+
+class FlagsTest(unittest.TestCase):
+    """The glow edition: switched on the admin page for everyone, read by the game."""
+
+    def setUp(self):
+        self.dir = tempfile.TemporaryDirectory()
+        self.addCleanup(self.dir.cleanup)
+        self.path = Path(self.dir.name) / "flags.json"
+
+    def test_off_by_default_and_kept(self):
+        flags = serve.Flags(self.path)
+        self.assertEqual(flags.get(), {"glow": False})
+        self.assertTrue(flags.set("glow", True))
+        self.assertFalse(flags.set("nonsense", True))
+        self.assertEqual(serve.Flags(self.path).get(), {"glow": True})
+
+    def test_admin_page_shows_the_switch(self):
+        page = serve.stats_html({}, 0, 0, flags={"glow": True})
+        self.assertIn("Fluo-editie", page)
+        self.assertIn("Zet uit", page)
+        self.assertIn("Zet aan", serve.stats_html({}, 0, 0, flags={"glow": False}))
+        self.assertNotIn("Fluo-editie", serve.stats_html({}, 0, 0))
+
+    def test_only_a_logged_in_admin_can_switch(self):
+        import http.client
+        import threading as th
+
+        site = Path(self.dir.name) / "site"
+        site.mkdir()
+        (site / "index.html").write_text("<!doctype html>", encoding="utf-8")
+        old = (serve.SITE, serve.FLAGS, serve.ADMIN_PASSWORD)
+        serve.SITE, serve.FLAGS, serve.ADMIN_PASSWORD = site, serve.Flags(self.path), "geheim"
+        self.addCleanup(lambda: setattr(serve, "SITE", old[0]) or setattr(serve, "FLAGS", old[1]) or setattr(serve, "ADMIN_PASSWORD", old[2]))
+        server = serve.Server(("127.0.0.1", 0), serve.Handler)
+        th.Thread(target=server.serve_forever, daemon=True).start()
+        self.addCleanup(server.server_close)
+        self.addCleanup(server.shutdown)
+        port = server.server_address[1]
+
+        def call(method, path, body="", cookie=""):
+            conn = http.client.HTTPConnection("127.0.0.1", port, timeout=5)
+            headers = {"Content-Type": "application/x-www-form-urlencoded"}
+            if cookie:
+                headers["Cookie"] = cookie
+            conn.request(method, path, body, headers)
+            res = conn.getresponse()
+            data = res.read()
+            conn.close()
+            return res, data
+
+        res, data = call("GET", "/api/flags")
+        self.assertEqual(json.loads(data), {"glow": False})
+        call("POST", "/admin", "flag=glow&on=1")
+        self.assertEqual(serve.FLAGS.get(), {"glow": False})
+        res, _ = call("POST", "/admin", "password=geheim")
+        cookie = res.getheader("Set-Cookie").split(";")[0]
+        res, _ = call("POST", "/admin", "flag=glow&on=1", cookie)
+        self.assertEqual(res.status, 303)
+        _, data = call("GET", "/api/flags")
+        self.assertEqual(json.loads(data), {"glow": True})
+
+
 if __name__ == "__main__":
     unittest.main()

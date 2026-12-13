@@ -6,7 +6,8 @@
   messages between the players of a room (two to four). One browser (the host) runs the match.
 - /api/event: the game reports what is played (mode, difficulty, ...) for the statistics.
 - /api/scores: the leaderboard of the trainings (a nickname and a score, nothing else).
-- /admin: statistics page, behind a password.
+- /admin: statistics page, behind a password, with switches for everyone (the glow edition).
+- /api/flags: those switches, read by the game when it starts.
 
 Python standard library only, so the Raspberry Pi needs nothing extra. Listens on
 127.0.0.1; the Cloudflare tunnel is the only way in (it carries WebSockets too).
@@ -105,6 +106,36 @@ def save_json(path: Path, text: str, what: str) -> None:
         os.replace(tmp, path)
     except OSError as exc:
         print(f"{what}: could not save: {exc}", flush=True)
+
+
+class Flags:
+    """Switches the admin turns on or off for everyone, kept in flags.json.
+
+    - glow: the "glow-in-the-dark" edition. Once a year Gantoise holds an indoor tournament in a
+      dark hall under blacklights, everyone in fluo. While it is on, the game offers "Fluo" next
+      to field and hall, and the start page shows the news with the tournament.
+    """
+
+    NAMES = ("glow",)
+
+    def __init__(self, path: Path):
+        self.path = path
+        self.lock = threading.Lock()
+        loaded = load_json(path, "flags") or {}
+        self.values = {n: bool(loaded.get(n)) for n in self.NAMES}
+
+    def get(self) -> dict:
+        with self.lock:
+            return dict(self.values)
+
+    def set(self, name: str, on: bool) -> bool:
+        if name not in self.NAMES:
+            return False
+        with self.lock:
+            self.values[name] = bool(on)
+            text = json.dumps(self.values)
+        save_json(self.path, text, "flags")
+        return True
 
 
 class SavesSoon:
@@ -763,6 +794,7 @@ class Hub:
 HUB = Hub()
 STATS: Stats | None = None
 SCORES: Scores | None = None
+FLAGS: Flags | None = None
 SESSIONS: dict[str, float] = {}
 FAILED: dict[str, list[float]] = {}
 
@@ -823,6 +855,9 @@ class Handler(SimpleHTTPRequestHandler):
             me = (query.get("me") or [""])[0][:16]
             body = json.dumps(HUB.available(me), separators=(",", ":")).encode()
             return self.reply(200, body, "application/json", {"Cache-Control": "no-store"})
+        if path == "/api/flags":
+            body = json.dumps(FLAGS.get() if FLAGS else {n: False for n in Flags.NAMES}).encode()
+            return self.reply(200, body, "application/json", {"Cache-Control": "no-store"})
         if path in ("/admin", "/admin/"):
             return self.admin_page()
         if path in ("/", "/index.html") and STATS:
@@ -850,6 +885,14 @@ class Handler(SimpleHTTPRequestHandler):
             ok = isinstance(payload, dict) and SCORES is not None and SCORES.submit(payload.get("board"), payload.get("name"), payload.get("score"), who)
             return self.reply(200 if ok else 400, json.dumps({"ok": bool(ok)}).encode(), "application/json")
         if path in ("/admin", "/admin/"):
+            form = parse_qs(body.decode("utf-8", "replace"))
+            # A switch on the admin page (only when logged in; the cookie is SameSite=Strict, so
+            # another site can't send this for the admin).
+            if "flag" in form:
+                if ADMIN_PASSWORD and self.session_ok() and FLAGS:
+                    FLAGS.set(form["flag"][0], form.get("on", ["0"])[0] == "1")
+                    print(f"admin: {form['flag'][0]} set to {form.get('on', ['0'])[0]}", flush=True)
+                return self.reply(303, b"", "text/plain", {"Location": "/admin"})
             return self.admin_login(body)
         return self.reply(404, b"Not found", "text/plain")
 
@@ -905,7 +948,7 @@ class Handler(SimpleHTTPRequestHandler):
         boards = SCORES.summary() if SCORES else []
         query = parse_qs(self.path.split("?", 1)[1] if "?" in self.path else "")
         period = (query.get("periode") or ["30"])[0]
-        page = stats_html(stats, online, rooms, period, boards)
+        page = stats_html(stats, online, rooms, period, boards, flags=FLAGS.get() if FLAGS else None)
         self.reply(200, page.encode(), "text/html; charset=utf-8", {"Cache-Control": "no-store"})
 
     # -- WebSocket (RFC 6455, text frames)
@@ -1068,6 +1111,9 @@ footer{color:var(--ink2);font-size:12px;margin-top:18px;line-height:1.6}
 .info{background:var(--card);border-left:3px solid var(--accent);border-radius:8px;padding:9px 14px;margin:0 0 12px;font-size:13px;color:var(--ink2)} .info a{color:var(--ink)}
 @media (max-width:560px){body{padding:14px 10px 30px} h1{font-size:19px} .kpis{grid-template-columns:1fr 1fr;gap:8px} .kpi{padding:12px} .kpi .v{font-size:24px}
  .card{padding:14px 12px 12px} nav a{padding:6px 9px} .cc{padding-left:28px} .rank .l{max-width:110px}}
+.flag{display:flex;align-items:center;gap:14px;flex-wrap:wrap;font-size:15px}
+.flag b{color:var(--ink2)} .flag b.on{color:var(--good)}
+.flag button{font:inherit;font-size:14px;padding:7px 16px;border-radius:8px;border:none;background:var(--accent);color:#1b1400;font-weight:700;cursor:pointer}
 """
 
 # Shows the numbers of a column or row in a small box, on hover, tap and keyboard focus. Every value
@@ -1266,7 +1312,22 @@ def delta(now: int, before: int | None, words: str) -> str:
     return f"<div class='d'><span class='{cls}'>{arrow} {abs(change)}%</span> t.o.v. {words}</div>"
 
 
-def stats_html(s: dict, online: int, rooms: int, period: str = "30", boards: list | None = None, today: date | None = None) -> str:
+def flags_html(flags: dict | None) -> str:
+    """The switches for everyone, at the top of the admin page."""
+    if flags is None:
+        return ""
+    on = bool(flags.get("glow"))
+    state = "<b class='on'>AAN</b>" if on else "<b>UIT</b>"
+    button = "Zet uit" if on else "Zet aan"
+    form = (
+        "<form method='post' action='/admin' class='flag'><input type='hidden' name='flag' value='glow'>"
+        f"<input type='hidden' name='on' value='{'0' if on else '1'}'>"
+        f"<span>Glow-in-the-dark (fluo in de zaal): {state}</span><button>{button}</button></form>"
+    )
+    return card("Fluo-editie", form, "Aan: in het menu kan iedereen <i>Fluo</i> kiezen (de zaal in het donker onder blacklights, alles in fluo), en de startpagina toont het nieuws met het glow-in-the-dark toernooi.")
+
+
+def stats_html(s: dict, online: int, rooms: int, period: str = "30", boards: list | None = None, today: date | None = None, flags: dict | None = None) -> str:
     today = today or date.today()
     visits = s.get("visits", {})
     visitors = s.get("visitors", {})
@@ -1487,7 +1548,7 @@ def stats_html(s: dict, online: int, rooms: int, period: str = "30", boards: lis
 <title>Gantoise Hockey · statistieken</title><style>{STYLE}</style></head><body><div class="wrap">
 <header><div><h1><b>Gantoise</b> Hockey · statistieken</h1><div class="sub">{shown} · {since_text} · bijgewerkt {time.strftime('%H:%M')}</div></div>
 <div class="tools"><span class="live{' on' if online else ''}"><i></i>{live_text}</span><nav>{nav}</nav></div></header>
-<div class="kpis">{kpi_html}</div>{f"<p class='info'>{games_note}</p>" if games_note else ""}
+{flags_html(flags)}<div class="kpis">{kpi_html}</div>{f"<p class='info'>{games_note}</p>" if games_note else ""}
 {visit_card}{play_card}
 <h3>Wanneer</h3>{when}
 <h3>Wat wordt er gespeeld</h3>{what}
@@ -1515,7 +1576,7 @@ class Server(ThreadingHTTPServer):
 
 
 def main():
-    global SITE, STATS, SCORES
+    global SITE, STATS, SCORES, FLAGS
     parser = argparse.ArgumentParser(description="Serve the field hockey game.")
     parser.add_argument("--host", default="127.0.0.1")
     parser.add_argument("--port", type=int, default=8766)
@@ -1527,6 +1588,7 @@ def main():
         raise SystemExit(f"Missing {SITE / 'index.html'}. Deploy the built site first.")
     STATS = Stats(Path(args.data).resolve() / "stats.json")
     SCORES = Scores(Path(args.data).resolve() / "scores.json")
+    FLAGS = Flags(Path(args.data).resolve() / "flags.json")
     server = Server((args.host, args.port), Handler)
     print(f"Field hockey on http://{args.host}:{args.port}/ (WebSocket /ws, admin /admin)", flush=True)
     if not ADMIN_PASSWORD:

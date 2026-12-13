@@ -51,6 +51,7 @@ import { Learn } from './game/learn'
 import { teamShape } from './sim/player'
 import { parkedRoles } from './sim/squad'
 import { LineupCard } from './ui/lineup'
+import { GLOW, loadGlowFlag } from './render/glow'
 
 /*
  * The game's start: the renderer, the scene, the match and the menu, and the frame loop. The modes
@@ -79,6 +80,10 @@ const hud = new Hud(app, {
   onSelect: (id) => select(id),
   onOpponent: (id) => selectOpponent(id),
   onMode: (mode) => selectMode(mode),
+  onGlowPlay: () => {
+    hud.setTab('match')
+    selectMode('glow')
+  },
   onCategory: (id) => selectCategory(id),
   onTraining: () => startTraining(),
   onPause: () => {
@@ -362,7 +367,8 @@ const training = new Training(g, () => startTraining())
 const cup = new Cup(g, {
   play: (s, opponent, final) => {
     // The tournament's own field, age and level (they show in the menu as well).
-    selectMode(s.mode)
+    // In the hall the tournament is played in fluo when that is the choice.
+    selectMode(s.mode === 'indoor' && settings.glow ? 'glow' : s.mode)
     selectCategory(s.category)
     select(s.difficulty)
     selectOpponent(opponent)
@@ -489,17 +495,47 @@ function selectOpponent(id: OpponentId): void {
   rebuildWorld(OPPONENTS[id])
 }
 
-function selectMode(mode: GameMode): void {
+/** Field, hall, or the hall in fluo ("glow": only while the admin has that edition on). */
+function selectMode(choice: GameMode | 'glow'): void {
   if (online.playing) return
-  hud.selectMode(mode)
-  if (mode === settings.mode && MODE.indoor === (mode === 'indoor')) return
+  const glow = choice === 'glow' && GLOW.available
+  const mode: GameMode = choice === 'glow' ? 'indoor' : choice
+  hud.selectMode(mode, glow)
+  if (mode === settings.mode && MODE.indoor === (mode === 'indoor') && GLOW.chosen === glow) return
   settings.mode = mode
+  settings.glow = glow
   settings.save()
+  GLOW.chosen = glow
   setGameMode(mode)
+  // The hall dark or lit; the players are dressed again by themselves (actors.ts).
   rebuildWorld(OPPONENTS[settings.opponent])
   match.startMatch()
   refreshSheets()
 }
+
+/**
+ * The glow-in-the-dark edition: on when the admin switched it on (asked once at start). Then
+ * "Fluo" shows in the menu, the last choice of it comes back, and the news shows once a day.
+ */
+void loadGlowFlag().then((on) => {
+  if (!on) return
+  GLOW.available = true
+  hud.setGlowAvailable(true)
+  if (settings.glow && settings.mode === 'indoor' && !online.playing) {
+    GLOW.chosen = true
+    hud.selectMode('indoor', true)
+    rebuildWorld(match.opponent)
+  }
+  const today = new Date().toISOString().slice(0, 10)
+  let seen = ''
+  try {
+    seen = localStorage.getItem('fieldhockey.glowNews') ?? ''
+    localStorage.setItem('fieldhockey.glowNews', today)
+  } catch {
+    // private mode: show it each visit
+  }
+  if (seen !== today && g.menuMode === 'start') hud.showGlowNews()
+})
 
 /** Another age category: its rules and its squad; a new match starts with the new line-up. */
 function selectCategory(id: CategoryId): void {
@@ -568,7 +604,7 @@ function useSettings(game: GameMode, difficulty: DifficultyId | null, opponent: 
   match.myRole = null
   const rebuild = MODE.indoor !== (game === 'indoor') || match.opponent.id !== opponent || WEATHER.id !== weather
   setGameMode(game)
-  hud.selectMode(game)
+  hud.selectMode(game, GLOW.chosen && GLOW.available)
   setCategory(cat)
   hud.selectCategory(cat)
   loadFemale()

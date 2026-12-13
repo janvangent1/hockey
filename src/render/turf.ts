@@ -44,7 +44,7 @@ export function pitchTexture(v: Venue): THREE.CanvasTexture {
   const xOf = (x: number) => ((x + PITCH.halfL) / PITCH.length) * width
   const yOf = (z: number) => ((PITCH.halfW - z) / PITCH.width) * height
   const ppm = width / PITCH.length
-  ctx.strokeStyle = 'rgba(255,255,255,0.96)'
+  ctx.strokeStyle = v.lines ?? 'rgba(255,255,255,0.96)'
   ctx.lineWidth = Math.max(4, 0.075 * ppm)
   ctx.lineCap = 'butt'
 

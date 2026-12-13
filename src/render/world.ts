@@ -9,6 +9,7 @@ import { pitchTexture, turfNormalMap, skyDome } from './turf'
 import { addBoards, addCrowd } from './stands'
 import { buildGantoise, waterX } from './club'
 import { addSideBoards, buildHall } from './hall'
+import { FLUO, fluoMat, glowing } from './glow'
 
 /*
  * The world round the match: the pitch, the goals, the light and the weather, and the venue,
@@ -55,8 +56,33 @@ function weatherVenue(v: Venue): Venue {
   return { ...v, skyTop: 0x5d6875, skyHorizon: 0xaab3bc, fog: 0x9fa8b1, sun: 0xe6ecf2, sunIntensity: 1.15, hemi: 0xd0d8e2, hemiIntensity: 0.95 }
 }
 
+/**
+ * Glow-in-the-dark (glow.ts): the hall with its lights out. Only the blacklights shine, a dim
+ * violet light from above; the floor is near black and its lines are fluo tape.
+ */
+function glowVenue(v: Venue): Venue {
+  return {
+    ...v,
+    turfA: '#1b1640',
+    turfB: '#1b1640',
+    runoff: 0x0e0b22,
+    surround: 0x08071a,
+    skyTop: 0x05040f,
+    skyHorizon: 0x0b0922,
+    fog: 0x0b0922,
+    sun: 0x7d55ff,
+    sunIntensity: 0.75,
+    hemi: 0x6a45ff,
+    hemiIntensity: 0.45,
+    lines: '#f2ff4a',
+  }
+}
+
 export function buildWorld(scene: THREE.Scene, opponent: OpponentTeam): World {
-  const v = MODE.indoor ? VENUES.hall : weatherVenue(VENUES.gantoise)
+  const glow = glowing()
+  const v = MODE.indoor ? (glow ? glowVenue(VENUES.hall) : VENUES.hall) : weatherVenue(VENUES.gantoise)
+  // The soft studio light everything gets (post.ts): almost none in the dark hall.
+  scene.environmentIntensity = glow ? 0.03 : 0.2
   OPP.shirt = opponent.shirt
   OPP.text = opponent.name.toUpperCase()
   OPP.fg = opponent.number
@@ -87,7 +113,7 @@ export function buildWorld(scene: THREE.Scene, opponent: OpponentTeam): World {
   root.add(sun)
   root.add(sun.target)
   const fitShadow = shadowFitter(sun, v.sunPos)
-  const fill = new THREE.DirectionalLight(0xbcd4ff, !MODE.indoor && WEATHER.night ? 0.22 : 0.5)
+  const fill = new THREE.DirectionalLight(glow ? 0x8a5cff : 0xbcd4ff, glow ? 0.25 : !MODE.indoor && WEATHER.night ? 0.22 : 0.5)
   fill.position.set(40, 30, -30)
   root.add(fill)
 
@@ -115,11 +141,18 @@ export function buildWorld(scene: THREE.Scene, opponent: OpponentTeam): World {
       normalScale: new THREE.Vector2(0.45, 0.45),
     }),
   )
+  if (glow) {
+    // The fluo tape of the lines lights up (and the dark floor a very little).
+    const m = pitch.material as THREE.MeshStandardMaterial
+    m.emissiveMap = m.map
+    m.emissive = new THREE.Color(0xffffff)
+    m.emissiveIntensity = 0.85
+  }
   pitch.rotation.x = -Math.PI / 2
   pitch.receiveShadow = true
   root.add(pitch)
 
-  addGoals(root)
+  addGoals(root, glow)
   addCornerFlags(root)
   const fans: Fan[] = []
   const parts: Updatable[] = []
@@ -292,8 +325,9 @@ function shadowFitter(sun: THREE.DirectionalLight, sunPos: [number, number, numb
   }
 }
 
-function addGoals(root: THREE.Group): void {
-  const white = std(0xf6f6f6, 0.4)
+function addGoals(root: THREE.Group, glow = false): void {
+  // Glow-in-the-dark: white posts glow violet under the blacklight.
+  const white = glow ? fluoMat(FLUO.white, 0.55, 0.4) : std(0xf6f6f6, 0.4)
   const board = std(0x13233f, 0.7)
   const netMat = new THREE.LineBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.5 })
   const W = PITCH.goalWidth

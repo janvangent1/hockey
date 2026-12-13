@@ -15,7 +15,7 @@ export class Post {
     private readonly camera: THREE.PerspectiveCamera,
     ready: Promise<unknown> = Promise.resolve(),
   ) {
-    scene.environmentIntensity = 0.2
+    // (How strong: set by the world, see buildWorld: 0.2, almost none in the dark fluo hall.)
     if (GFX.webgpu && GFX.gpu) {
       const gpu = GFX.gpu
       void ready.then(() => {

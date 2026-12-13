@@ -22,6 +22,7 @@ const KEY = {
   difficulty: 'fieldhockey.difficulty',
   opponent: 'fieldhockey.opponent',
   mode: 'fieldhockey.mode',
+  glow: 'fieldhockey.glow',
   category: 'fieldhockey.category',
   racketGames: 'fieldhockey.racketGames',
   tactic: 'fieldhockey.tactic',
@@ -55,6 +56,8 @@ export class Settings {
   difficulty: DifficultyId
   opponent: OpponentId
   mode: GameMode
+  /** The hall in fluo (glow-in-the-dark), when the admin has the edition switched on. */
+  glow: boolean
   category: CategoryId
   racketGames: number
   /** Tennis and padel: the player runs to the ball by itself (for the youngest; normally you run yourself). */
@@ -75,6 +78,7 @@ export class Settings {
     const o = read(KEY.opponent)
     this.opponent = o && o in OPPONENTS ? (o as OpponentId) : 'leeuwen'
     this.mode = read(KEY.mode) === 'indoor' ? 'indoor' : 'outdoor'
+    this.glow = read(KEY.glow) === '1'
     // Every visit starts with the seniors (Heren 1 or Dames 1); only men or women is remembered.
     const c = read(KEY.category)
     this.category = c && c in CATEGORIES && CATEGORIES[c as CategoryId].girls ? 'women' : 'senior'
@@ -114,6 +118,7 @@ export class Settings {
     write(KEY.difficulty, this.difficulty)
     write(KEY.opponent, this.opponent)
     write(KEY.mode, this.mode)
+    write(KEY.glow, this.glow ? '1' : '0')
     write(KEY.category, this.category)
     write(KEY.racketGames, String(this.racketGames))
     write(KEY.racketRun, this.racketAuto ? 'auto' : 'self')

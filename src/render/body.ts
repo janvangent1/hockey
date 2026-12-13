@@ -5,6 +5,10 @@ import * as SkeletonUtils from 'three/examples/jsm/utils/SkeletonUtils.js'
 import { mergeParts } from './merge'
 import { RoundedBoxGeometry } from 'three/examples/jsm/geometries/RoundedBoxGeometry.js'
 import type { Beard, HairStyle } from '../sim/looks'
+import { glowing } from './glow'
+
+/** How strongly a fluo kit gives its own light (glow-in-the-dark). */
+const GLOW_KIT = 0.85
 
 /*
  * Rigged player body: Quaternius "Universal Base Characters" (CC0), the male and the female base
@@ -270,6 +274,8 @@ export interface BodyLook {
   gear?: number
   /** Keeper only: the helmet's shell. */
   helmet?: number
+  /** Glow-in-the-dark (glow.ts): the kit is fluo and gives its own light, the skin doesn't. */
+  glow?: boolean
 }
 
 /**
@@ -544,7 +550,7 @@ function kitNodeMaterial(t: BodyTemplate, look: BodyLook): THREE.Material {
       })
     return r
   })
-  m.colorNode = T.Fn(() => {
+  const kitColor = T.Fn(() => {
     // Textures are read first, outside the branches (WebGPU wants that).
     const skin = T.texture(t.skin, T.uv()).rgb.mul(T.vec3(...tone)).toVar()
     const nuv = T.vec2(T.float(0.5).sub(cloth.x.div(0.27)), cloth.y.sub(1.1).div(0.27)).toVar()
@@ -583,12 +589,15 @@ function kitNodeMaterial(t: BodyTemplate, look: BodyLook): THREE.Material {
     })
     return out
   })()
+  m.colorNode = kitColor
   // No muscle relief under the kit (the shirt hangs loose); skin keeps the model's detail.
   if (t.normal) m.normalNode = T.normalMap(T.texture(t.normal, T.uv()), T.vec2(T.select(region(bind).greaterThan(0.5), 0, 1)))
   // Rim light: a thin bright edge along the silhouette (not on the face and neck, see kitMaterial).
   const facing = T.float(1).sub(T.saturate(T.dot(T.normalView, T.positionViewDirection)))
   const rim = T.select(region(bind).lessThan(0.5).and(bind.y.greaterThan(1.55)), 0, 0.4)
-  m.emissiveNode = T.vec3(0.62, 0.72, 0.85).mul(T.pow(facing, 3)).mul(rim)
+  const rimLight = T.vec3(0.62, 0.72, 0.85).mul(T.pow(facing, 3)).mul(rim)
+  // Fluo under the blacklight: the kit glows in its own colour (glow.ts).
+  m.emissiveNode = look.glow ? rimLight.mul(0.5).add(T.select(region(bind).greaterThan(0.5), kitColor.mul(GLOW_KIT), T.vec3(0))) : rimLight
   return m
 }
 
@@ -618,6 +627,7 @@ function kitMaterial(t: BodyTemplate, look: BodyLook): THREE.Material {
     uNumberColor: { value: new THREE.Color(look.numberColor) },
     uPads: { value: look.keeper ? 1 : 0 },
     uShortsLow: { value: shortsLowOf(t, look) },
+    uGlow: { value: look.glow ? GLOW_KIT : 0 },
   }
   m.onBeforeCompile = (shader) => {
     Object.assign(shader.uniforms, uniforms)
@@ -647,7 +657,7 @@ function kitMaterial(t: BodyTemplate, look: BodyLook): THREE.Material {
         varying vec3 vCloth;
         uniform vec3 uShirt; uniform vec3 uStripe; uniform float uHasStripe; uniform vec3 uShorts;
         uniform vec3 uSocks; uniform vec3 uShoes; uniform vec3 uSkinTint;
-        uniform sampler2D uNumber; uniform vec3 uNumberColor;
+        uniform sampler2D uNumber; uniform vec3 uNumberColor; uniform float uGlow;
         ${REGION_GLSL}`,
       )
       .replace(
@@ -702,11 +712,13 @@ function kitMaterial(t: BodyTemplate, look: BodyLook): THREE.Material {
         {
           float facing = 1.0 - saturate(dot(normal, normalize(vViewPosition)));
           float rim = (kitR < 0.5 && vBind.y > 1.55) ? 0.0 : 0.4;
-          totalEmissiveRadiance += vec3(0.62, 0.72, 0.85) * (facing * facing * facing) * rim;
+          totalEmissiveRadiance += vec3(0.62, 0.72, 0.85) * (facing * facing * facing) * rim * (1.0 - 0.5 * step(0.001, uGlow));
+          // Fluo under the blacklight: the kit glows in its own colour (glow.ts).
+          if (kitR > 0.5) totalEmissiveRadiance += diffuseColor.rgb * uGlow;
         }`,
       )
   }
-  m.customProgramCacheKey = () => 'kit-body-v16'
+  m.customProgramCacheKey = () => 'kit-body-v17'
   return m
 }
 
@@ -1423,7 +1435,8 @@ function faceMask(): THREE.Object3D {
 
 /** Keeper padding: one colour, a little shine. */
 function padMat(color: number, roughness = 0.45): THREE.MeshStandardMaterial {
-  return new THREE.MeshStandardMaterial({ color, roughness })
+  // Glow-in-the-dark: the keeper's pads are fluo too.
+  return glowing() ? new THREE.MeshStandardMaterial({ color, roughness, emissive: color, emissiveIntensity: 0.7 }) : new THREE.MeshStandardMaterial({ color, roughness })
 }
 
 const DARK_PAD = 0x1c1d21

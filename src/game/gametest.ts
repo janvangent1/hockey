@@ -14,6 +14,7 @@ import { Learn } from './learn'
 import { periodTitle } from '../ui/period-view'
 import type { PositionReport } from '../sim/position-coach'
 import { pickAnnouncers } from '../render/announcer'
+import { FLUO_KITS, GLOW, glowing } from '../render/glow'
 import { Album, KEEPER_SAVES, MatchWatch, stickersForGoals, stickersForMatch, stickersForTraining, STICKERS, type AlbumStore, type MatchFacts } from './album'
 import { defaultSources, fixSources, LocalPlay } from './local-play'
 
@@ -383,6 +384,20 @@ function album(failures: string[]): void {
   const keeperSticker = STICKERS.find((s) => s.id === `p:senior:${keeper.name}`)
   check('album: a keeper earns their sticker with KEEPER_SAVES saves', kept.includes(`p:senior:${keeper.name}`) && !fewSaves.length && !!keeperSticker?.hint.includes('ballen tegen') && keeperSticker?.todo === `nog geen ${KEEPER_SAVES} reddingen`, failures, kept.join(','))
   localPlayChecks(failures)
+  // Glow-in-the-dark: only in the hall, only when chosen, and only while the admin has it on.
+  const wasIndoor = MODE.indoor
+  setGameMode('indoor')
+  GLOW.available = true
+  GLOW.chosen = true
+  const inHall = glowing()
+  setGameMode('outdoor')
+  const onField = glowing()
+  setGameMode('indoor')
+  GLOW.available = false
+  const switchedOff = glowing()
+  GLOW.chosen = false
+  setGameMode(wasIndoor ? 'indoor' : 'outdoor')
+  check('glow: fluo only in the hall, chosen, and switched on by the admin', inHall && !onField && !switchedOff && (FLUO_KITS.home.shirt as number) !== FLUO_KITS.away.shirt, failures)
   // The announcers: a man and a woman when the browser has both.
   const v = (name: string, lang: string) => ({ name, lang, localService: false }) as SpeechSynthesisVoice
   const edge = [v('Microsoft Zira - English (United States)', 'en-US'), v('Microsoft Colette Online (Natural) - Dutch (Netherlands)', 'nl-NL'), v('Microsoft Arnaud Online (Natural) - Dutch (Belgium)', 'nl-BE'), v('Microsoft Dena Online (Natural) - Dutch (Belgium)', 'nl-BE'), v('Microsoft Maarten Online (Natural) - Dutch (Netherlands)', 'nl-NL')]

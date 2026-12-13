@@ -18,6 +18,7 @@ import { bindingLabel, DEFAULT_BINDINGS, type Bindings, type KeyAction } from '.
 import { teamShape } from '../sim/player'
 import type { TipId } from '../game/tips'
 import { POSITION_NAME } from '../sim/position-coach'
+import { GLOW_EVENT } from './glow'
 
 /**
  * Key labels by physical key (event.code). The game is played mostly in Belgium, so the
@@ -112,7 +113,10 @@ export type MenuSport = 'hockey' | 'tennis' | 'padel'
 export interface MenuHandlers {
   onSelect(id: DifficultyId): void
   onOpponent(id: OpponentId): void
-  onMode(mode: GameMode): void
+  /** Field, hall, or the hall in fluo (glow-in-the-dark, when the admin switched it on). */
+  onMode(mode: GameMode | 'glow'): void
+  /** The news about the fluo edition: "Speel in fluo". */
+  onGlowPlay(): void
   onCategory(id: CategoryId): void
   onTraining(): void
   onPause(): void
@@ -189,7 +193,7 @@ export class Hud {
   private localMode: LocalMode = 'coop'
   private readonly card: HTMLElement
   /** What the menu's choices are now, for the summary under the two crests. */
-  private readonly chosen = { level: '', mode: 'outdoor' as GameMode, cat: 'senior' as CategoryId, games: 4 }
+  private readonly chosen = { level: '', mode: 'outdoor' as GameMode, glow: false, cat: 'senior' as CategoryId, games: 4 }
   private readonly awayName: HTMLElement
   private readonly homeName: HTMLElement
   private readonly scorer: HTMLElement
@@ -350,6 +354,7 @@ export class Hud {
                 <div class="mopts">
                   <button class="mopt" data-mode="outdoor" title="Buiten in het Gantoise-stadion">Veld</button>
                   <button class="mopt" data-mode="indoor" title="In de blaashal — boarding, snelle bal">Zaal</button>
+                  <button class="mopt mfluo" data-mode="glow" hidden title="Glow-in-the-dark: de zaal in het donker onder blacklights, alles in fluo">Fluo</button>
                 </div>
               </div>
               <div class="mrow" data-levelrow data-show="match multi training tournament tennis padel"><span class="pick">Niveau</span><div class="mopts">${cards}</div></div>
@@ -394,6 +399,20 @@ export class Hud {
           </div>
           <div class="mkeys" data-slot="keys"></div>
           <div class="malbum" data-slot="album"></div>
+          <div class="mglow" data-glownews>
+            <div>
+              <img src="${import.meta.env.BASE_URL}${GLOW_EVENT.poster}" alt="Affiche van het glow-in-the-dark indoor hockeytoernooi van Gantoise" />
+              <div class="gtext">
+                <small>Nieuw</small>
+                <h2>Glow-in-the-dark</h2>
+                <p>Speel nu <b>indoor hockey in fluo</b>: de zaal is donker en blacklights doen alles oplichten wat fluo is: de shirts, de bal en de stickers op de sticks. Kies bij <b>Spelvorm</b> voor <b>Fluo</b>.</p>
+                <h3>Kom naar het echte toernooi</h3>
+                <p>Gantoise houdt een glow-in-the-dark indoor hockeytoernooi in de <b>${GLOW_EVENT.place}</b>, ${GLOW_EVENT.address}.</p>
+                <ul>${GLOW_EVENT.days.map((d) => `<li><b>${d.day}:</b> ${d.teams}</li>`).join('')}<li>Deuren ${GLOW_EVENT.doors} · start toernooi ${GLOW_EVENT.start}</li></ul>
+                <div class="actions"><button class="primary" data-glowplay>Speel in fluo</button><button class="secondary" data-glowclose>Sluiten</button></div>
+              </div>
+            </div>
+          </div>
           <div class="mpop" data-mpop>
             <div>
               <h2>Positiespel</h2>
@@ -457,7 +476,12 @@ export class Hud {
       el.addEventListener('dblclick', () => handlers.onStart())
     }
     this.modes = Array.from(parent.querySelectorAll('[data-mode]')) as HTMLElement[]
-    for (const el of this.modes) el.addEventListener('click', () => handlers.onMode(el.dataset.mode as GameMode))
+    for (const el of this.modes) el.addEventListener('click', () => handlers.onMode(el.dataset.mode as GameMode | 'glow'))
+    q('[data-glowplay]').addEventListener('click', () => {
+      this.card.classList.remove('glowopen')
+      handlers.onGlowPlay()
+    })
+    q('[data-glowclose]').addEventListener('click', () => this.card.classList.remove('glowopen'))
     this.catSelect = q('[data-catsel]') as HTMLSelectElement
     this.catSelect.addEventListener('change', () => handlers.onCategory(categoryOf(this.catSelect.value as AgeId, CATEGORIES[this.chosen.cat].girls)))
     this.locals = Array.from(parent.querySelectorAll('[data-local]')) as HTMLButtonElement[]
@@ -712,10 +736,23 @@ export class Hud {
     return this.root.querySelector('canvas.view') as HTMLCanvasElement
   }
 
-  selectMode(mode: GameMode): void {
-    for (const el of this.modes) el.classList.toggle('on', el.dataset.mode === mode)
+  /** Field or hall; `glow`: the hall in fluo (glow-in-the-dark). */
+  selectMode(mode: GameMode, glow = false): void {
+    const on = glow && mode === 'indoor' ? 'glow' : mode
+    for (const el of this.modes) el.classList.toggle('on', el.dataset.mode === on)
     this.chosen.mode = mode
+    this.chosen.glow = on === 'glow'
     this.summarise()
+  }
+
+  /** The admin switched the fluo edition on: "Fluo" shows next to field and hall. */
+  setGlowAvailable(on: boolean): void {
+    for (const el of this.modes) if (el.dataset.mode === 'glow') el.hidden = !on
+  }
+
+  /** The news about the fluo edition, with the real tournament (glow.ts). */
+  showGlowNews(): void {
+    this.card.classList.add('glowopen')
   }
 
   /**
@@ -807,7 +844,7 @@ export class Hud {
   private summarise(): void {
     const set = this.chosen.mode === 'indoor' ? CATEGORIES[this.chosen.cat]?.indoor : CATEGORIES[this.chosen.cat]?.outdoor
     const n = set?.onField ?? (this.chosen.mode === 'indoor' ? 6 : 8)
-    const venue = this.chosen.mode === 'indoor' ? `${n} tegen ${n} in de zaal` : `${n} tegen ${n} op het veld`
+    const venue = this.chosen.mode === 'indoor' ? `${n} tegen ${n} ${this.chosen.glow ? 'in fluo' : 'in de zaal'}` : `${n} tegen ${n} op het veld`
     const cat = CATEGORIES[this.chosen.cat]?.label ?? ''
     // Multiplayer on this computer: together (at the chosen level) or against each other.
     const multi = this.card?.dataset.tab === 'multi'

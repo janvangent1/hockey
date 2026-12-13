@@ -30,6 +30,8 @@ export interface Venue {
   boardAccent: string
   /** Text colour on the boards. */
   boardFg: string
+  /** Colour of the lines (default white). */
+  lines?: string
 }
 
 /** Venue colours and light. Tweak these to restyle a ground. */

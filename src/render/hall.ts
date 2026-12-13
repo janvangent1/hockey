@@ -1,13 +1,15 @@
 import * as THREE from 'three'
 import { PITCH } from '../sim/pitch'
 import { mulberry32, std, canvas2d, type Fan } from './world-common'
+import { FLUO, fluoMat, glowing } from './glow'
 
 /* The indoor hall (an inflatable "blaashal") with its side-boards. */
 
 /** Indoor side-boards: low white boards with a wooden top along both side-lines. */
 export function addSideBoards(root: THREE.Group): void {
-  const white = std(0xf4f4f2, 0.6)
-  const wood = std(0xc8a06a, 0.7)
+  // Glow-in-the-dark: the white boards glow violet, with pink fluo tape along the top.
+  const white = glowing() ? fluoMat(FLUO.white, 0.45, 0.6) : std(0xf4f4f2, 0.6)
+  const wood = glowing() ? fluoMat(FLUO.pink, 0.9, 0.7) : std(0xc8a06a, 0.7)
   for (const sz of [1, -1]) {
     const board = new THREE.Mesh(new THREE.BoxGeometry(PITCH.length, 0.12, 0.08), white)
     board.position.set(0, 0.06, sz * (PITCH.halfW + 0.04))
@@ -46,18 +48,23 @@ export function buildHall(root: THREE.Group, fans: Fan[]): void {
   const a = PITCH.halfL + 12
   const c = PITCH.halfW + 10
   const h = 13
+  const glow = glowing()
   const dome = new THREE.Mesh(
     new THREE.SphereGeometry(1, 64, 24, 0, Math.PI * 2, 0, Math.PI / 2),
-    new THREE.MeshStandardMaterial({ map: membraneTexture(), side: THREE.BackSide, roughness: 0.9, emissive: 0x9aa4ad, emissiveIntensity: 0.35 }),
+    // Glow-in-the-dark: the lights are out, the membrane is dark with a violet sheen.
+    glow
+      ? new THREE.MeshStandardMaterial({ map: membraneTexture(), color: 0x2a2150, side: THREE.BackSide, roughness: 0.9, emissive: 0x1a0f45, emissiveIntensity: 0.6 })
+      : new THREE.MeshStandardMaterial({ map: membraneTexture(), side: THREE.BackSide, roughness: 0.9, emissive: 0x9aa4ad, emissiveIntensity: 0.35 }),
   )
   dome.scale.set(a, h, c)
   dome.userData.dynamic = true
   root.add(dome)
   // The membrane meets the floor on a low anchoring skirt.
-  const skirt = new THREE.Mesh(new THREE.CylinderGeometry(1, 1, 0.6, 64, 1, true), new THREE.MeshStandardMaterial({ color: 0xc9ced3, side: THREE.BackSide }))
+  const skirt = new THREE.Mesh(new THREE.CylinderGeometry(1, 1, 0.6, 64, 1, true), new THREE.MeshStandardMaterial({ color: glow ? 0x1a1533 : 0xc9ced3, side: THREE.BackSide }))
   skirt.scale.set(a, 1, c)
   skirt.position.y = 0.3
   root.add(skirt)
+  if (glow) addBlacklights(root, a, c)
 
   // (No lamp fittings: from the high camera they got in the way. The hall is lit by the scene lights.)
 
@@ -81,4 +88,58 @@ export function buildHall(root: THREE.Group, fans: Fan[]): void {
   const door = new THREE.Mesh(new THREE.BoxGeometry(0.3, 2.4, 1.6), std(0xe6e9ec, 0.6))
   door.position.set(a - 1.2, 1.2, c * 0.45)
   root.add(door)
+}
+
+/**
+ * Glow-in-the-dark: the blacklights. UV tubes in a ring round the hall on the membrane, their
+ * violet glow on the wall above and below them, and a few beams of light slanting down from the
+ * roof, as on the tournament's poster.
+ */
+function addBlacklights(root: THREE.Group, a: number, c: number): void {
+  const tube = new THREE.MeshBasicMaterial({ color: 0xb48cff, toneMapped: false })
+  // A soft glow round each tube (no hard edges).
+  // (Round on the canvas, stretched to an oval on the plane, faded out well before its edge.)
+  const [hc, hg] = canvas2d(64, 64)
+  const rad = hg.createRadialGradient(32, 32, 0, 32, 32, 31)
+  rad.addColorStop(0, 'rgba(255,255,255,1)')
+  rad.addColorStop(0.3, 'rgba(255,255,255,0.4)')
+  rad.addColorStop(1, 'rgba(255,255,255,0)')
+  hg.fillStyle = rad
+  hg.fillRect(0, 0, 64, 64)
+  const haloTex = new THREE.CanvasTexture(hc)
+  const halo = new THREE.MeshBasicMaterial({ color: 0x7a4cff, map: haloTex, transparent: true, opacity: 0.6, depthWrite: false, side: THREE.DoubleSide, blending: THREE.AdditiveBlending, toneMapped: false })
+  const n = 28
+  for (let i = 0; i < n; i++) {
+    const t = (i / n) * Math.PI * 2
+    // On the membrane at about 3 m high (the dome is an ellipsoid: a bit inside its foot).
+    const x = Math.cos(t) * a * 0.93
+    const z = Math.sin(t) * c * 0.93
+    const rot = -t + Math.PI / 2
+    const bar = new THREE.Mesh(new THREE.BoxGeometry(1.8, 0.08, 0.08), tube)
+    bar.position.set(x, 3.2, z)
+    bar.rotation.y = rot
+    root.add(bar)
+    const glow = new THREE.Mesh(new THREE.PlaneGeometry(3.4, 1.6), halo)
+    glow.position.set(x * 0.995, 3.2, z * 0.995)
+    glow.rotation.y = rot
+    glow.userData.dynamic = true
+    root.add(glow)
+  }
+  // Beams from the roof: long, faint violet cones that fade out before the floor.
+  const [bc, bg] = canvas2d(4, 64)
+  const fade = bg.createLinearGradient(0, 0, 0, 64)
+  fade.addColorStop(0, 'rgba(255,255,255,1)')
+  fade.addColorStop(0.6, 'rgba(255,255,255,0.35)')
+  fade.addColorStop(1, 'rgba(255,255,255,0)')
+  bg.fillStyle = fade
+  bg.fillRect(0, 0, 4, 64)
+  const beamTex = new THREE.CanvasTexture(bc)
+  const beam = new THREE.MeshBasicMaterial({ color: 0x7c4dff, map: beamTex, transparent: true, opacity: 0.16, depthWrite: false, side: THREE.DoubleSide, blending: THREE.AdditiveBlending, toneMapped: false })
+  for (const [x, z, tilt] of [[-14, -8, 0.35], [-4, 9, -0.3], [8, -9, 0.3], [17, 7, -0.35]] as const) {
+    const cone = new THREE.Mesh(new THREE.ConeGeometry(2.2, 12, 20, 1, true), beam)
+    cone.position.set(x, 6, z)
+    cone.rotation.set(tilt, 0, tilt * 0.6)
+    cone.userData.dynamic = true
+    root.add(cone)
+  }
 }

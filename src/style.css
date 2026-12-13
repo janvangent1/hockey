@@ -2451,3 +2451,34 @@ body.touch #hud .stoast { top: 64px; right: 50%; transform: translateX(50%); ani
   body.touch #hud .stoast { top: 160px; }
   body.touch #hud .learnpill { left: auto; right: 8px; top: 52px; }
 }
+
+/* ---------------------------------------------------------------- glow-in-the-dark (render/glow.ts) */
+#menu .mopt[hidden] { display: none; }
+#menu .mopt.mfluo { color: #eaff4a; text-shadow: 0 0 8px rgba(120, 255, 60, 0.7); }
+#menu .mopt.mfluo.on { background: linear-gradient(90deg, #5cff2b, #eeff2e 45%, #ff6d12); color: #1a0f3a; text-shadow: none; }
+#menu .mglow { display: none; position: absolute; inset: 0; background: rgba(6, 3, 20, 0.78); z-index: 6; align-items: center; justify-content: center; padding: 12px; box-sizing: border-box; }
+#menu .menuA.glowopen .mglow { display: flex; }
+#menu .mglow > div { display: flex; gap: 18px; max-width: 760px; max-height: 100%; overflow-y: auto; box-sizing: border-box; background: linear-gradient(160deg, #1d0f4d, #0b0722); border: 1px solid #7c4dff; border-radius: 14px; padding: 18px; text-align: left; box-shadow: 0 0 40px rgba(124, 77, 255, 0.45), 0 10px 30px rgba(0, 0, 0, 0.5); }
+#menu .mglow img { width: 230px; height: auto; align-self: flex-start; border-radius: 8px; flex: none; box-shadow: 0 0 18px rgba(45, 244, 255, 0.35); }
+#menu .mglow .gtext { min-width: 0; }
+#menu .mglow small { display: inline-block; font-weight: 800; letter-spacing: 0.14em; text-transform: uppercase; font-size: 11px; color: #1a0f3a; background: #2df4ff; border-radius: 999px; padding: 2px 10px; }
+#menu .mglow h2 { margin: 6px 0 10px; font-size: 30px; font-weight: 900; font-style: italic; text-transform: uppercase; letter-spacing: 0.04em; background: linear-gradient(90deg, #5cff2b, #eeff2e 40%, #ff6d12 75%, #ff2e4a); -webkit-background-clip: text; background-clip: text; color: transparent; }
+#menu .mglow h3 { margin: 12px 0 6px; font-size: 15px; color: #2df4ff; }
+#menu .mglow p, #menu .mglow li { margin: 0 0 8px; font-size: 14px; line-height: 1.45; color: #e4dcff; }
+#menu .mglow ul { margin: 0 0 8px; padding-left: 18px; }
+#menu .mglow li { margin-bottom: 3px; }
+#menu .mglow b { color: #fff; }
+#menu .mglow .actions { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 10px; }
+#menu .mglow .primary { background: linear-gradient(90deg, #5cff2b, #eeff2e); color: #1a0f3a; }
+@media (max-width: 620px) {
+  #menu .mglow > div { flex-direction: column; align-items: center; padding: 14px; gap: 10px; }
+  #menu .mglow img { width: 150px; align-self: center; }
+  #menu .mglow h2 { font-size: 24px; }
+}
+@media (max-height: 460px) {
+  #menu .mglow > div { padding: 10px 14px; gap: 12px; }
+  #menu .mglow img { width: 120px; }
+  #menu .mglow h2 { font-size: 20px; margin: 4px 0 6px; }
+  #menu .mglow h3 { margin: 6px 0 4px; font-size: 13px; }
+  #menu .mglow p, #menu .mglow li { font-size: 12px; margin-bottom: 4px; }
+}
