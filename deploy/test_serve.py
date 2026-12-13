@@ -22,6 +22,9 @@ class FakeHandler:
     def ws_send(self, data: bytes) -> None:
         self.sent.append(json.loads(data))
 
+    def ws_drop(self) -> None:
+        pass
+
     def of(self, kind: str) -> list[dict]:
         return [m for m in self.sent if m.get("t") == kind]
 
@@ -31,6 +34,125 @@ def connect(hub: serve.Hub, name: str) -> serve.Client:
     hub.add(c)
     hub.handle(c, {"t": "hello", "name": name})
     return c
+
+
+class StuckHandler(FakeHandler):
+    """A browser that has stopped reading: every write hangs until it is let go or cut off."""
+
+    def __init__(self):
+        super().__init__()
+        self.release = threading.Event()
+        self.writing = threading.Event()
+        self.dropped = False
+
+    def ws_send(self, data: bytes) -> None:
+        self.writing.set()
+        self.release.wait(5)
+        if self.dropped:
+            raise OSError("connection cut off")
+        super().ws_send(data)
+
+    def ws_drop(self) -> None:
+        self.dropped = True
+        self.release.set()
+
+
+class QueuedSendTest(unittest.TestCase):
+    """A browser that stops reading must not hold up the rest of the server."""
+
+    def setUp(self):
+        self.hub = serve.Hub()
+        self.threads: list[threading.Thread] = []
+
+    def tearDown(self):
+        for c in list(self.hub.clients.values()):
+            if isinstance(c.handler, StuckHandler):
+                c.handler.release.set()
+            c.stop()
+        for t in self.threads:
+            t.join(2)
+
+    def queued(self, handler: FakeHandler, name: str) -> serve.Client:
+        c = serve.Client(handler, queued=True)
+        t = threading.Thread(target=c.write_loop, daemon=True)
+        t.start()
+        self.threads.append(t)
+        self.hub.add(c)
+        self.hub.handle(c, {"t": "hello", "name": name})
+        return c
+
+    def wait_for(self, check, seconds: float = 2.0) -> bool:
+        end = threading.Event()
+        for _ in range(int(seconds / 0.01)):
+            if check():
+                return True
+            end.wait(0.01)
+        return check()
+
+    def test_stuck_browser_does_not_hold_up_the_others(self):
+        stuck = self.queued(StuckHandler(), "Slaap")
+        self.assertTrue(stuck.handler.writing.wait(2))  # its writer now hangs on the first message
+        other = self.queued(FakeHandler(), "Wakker")
+        done = threading.Event()
+
+        def chat():
+            for i in range(5):
+                self.hub.handle(other, {"t": "chat", "text": f"hallo {i}"})
+                other.last_chat = 0.0
+            done.set()
+
+        threading.Thread(target=chat, daemon=True).start()
+        self.assertTrue(done.wait(2), "the hub waited on the stuck browser")
+        self.assertTrue(self.wait_for(lambda: len(other.handler.of("chat")) == 5))
+        self.assertEqual([m["text"] for m in other.handler.of("chat")], [f"hallo {i}" for i in range(5)])
+
+    def test_messages_arrive_in_order_once_it_reads_again(self):
+        stuck = self.queued(StuckHandler(), "Traag")
+        self.assertTrue(stuck.handler.writing.wait(2))
+        for n in range(20):
+            stuck.send({"t": "pong", "n": n})
+        stuck.handler.release.set()
+        self.assertTrue(self.wait_for(lambda: len(stuck.handler.of("pong")) == 20))
+        self.assertEqual([m["n"] for m in stuck.handler.of("pong")], list(range(20)))
+        self.assertTrue(stuck.alive)
+
+    def test_browser_that_stops_reading_is_cut_off_and_can_come_back(self):
+        # The grace timer for the lost player is not left running after the test.
+        real = serve.threading.Timer
+        timers: list[threading.Timer] = []
+
+        def timer(*args, **kwargs):
+            timers.append(real(*args, **kwargs))
+            return timers[-1]
+
+        serve.threading.Timer = timer  # type: ignore[assignment]
+        try:
+            host = self.queued(FakeHandler(), "Host")
+            stuck = self.queued(StuckHandler(), "Gast")
+            self.hub.handle(host, {"t": "create", "mode": "versus", "game": "outdoor"})
+            room = next(iter(self.hub.rooms.values()))
+            self.hub.handle(stuck, {"t": "join", "room": room["id"]})
+            self.hub.handle(host, {"t": "start"})
+            self.assertTrue(stuck.handler.writing.wait(2))
+            picture = {"p": [1.23] * 4000}  # some 20 KB, more than a real match picture
+            for _ in range(serve.MAX_BACKLOG // 20000 + 2):
+                self.hub.handle(host, {"t": "relay", "data": picture})
+            self.assertTrue(stuck.handler.dropped)
+            self.assertFalse(stuck.alive)
+            self.assertEqual(stuck.backlog, 0)
+            # The hub hears it by itself, as a lost connection: the place is kept for a while.
+            self.assertTrue(self.wait_for(lambda: bool(host.handler.of("peer_away"))))
+            # Its reading loop ending later changes nothing.
+            self.hub.remove(stuck)
+            self.assertEqual(len(host.handler.of("peer_away")), 1)
+            back = serve.Client(FakeHandler())
+            self.hub.add(back)
+            self.hub.handle(back, {"t": "resume", "token": stuck.token})
+            self.assertTrue(back.handler.of("resumed"))
+        finally:
+            serve.threading.Timer = real  # type: ignore[assignment]
+            for t in timers:
+                t.cancel()
 
 
 class ScoresTest(unittest.TestCase):

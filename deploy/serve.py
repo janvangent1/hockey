@@ -30,6 +30,7 @@ import struct
 import sys
 import threading
 import time
+from collections import deque
 from datetime import date, timedelta
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -436,10 +437,31 @@ class Scores(SavesSoon):
 # --------------------------------------------------------------------------- multiplayer hub
 
 
+# Bytes waiting to go out to one browser. A browser that stops reading (a phone gone to sleep, a
+# connection that hangs) makes this grow; past this much (some 7 s of match pictures) it is cut
+# off, and it can take its place back with Hub.resume.
+MAX_BACKLOG = 512 * 1024
+
+
 class Client:
-    def __init__(self, handler: "Handler"):
+    """One browser on the WebSocket.
+
+    With `queued`, `send` only puts the message in an outbox and a writer thread (`write_loop`)
+    sends it. That way the hub never waits on a slow browser while it holds its lock, which would
+    stall the lobby, the chat and every match on the server. Without `queued` (the tests), a
+    message goes out at once.
+    """
+
+    def __init__(self, handler: "Handler", queued: bool = False):
         self.id = secrets.token_hex(4)
         self.handler = handler
+        self.queued = queued
+        self.outbox: deque[bytes] = deque()
+        self.backlog = 0
+        self.wake = threading.Condition()
+        # The hub it joined (Hub.add), and whether the hub has already heard it is gone.
+        self.hub: Hub | None = None
+        self.removed = False
         self.name = "Speler"
         # Has this browser given its name yet (only then is it listed as online)?
         self.named = False
@@ -456,11 +478,62 @@ class Client:
         if not self.alive:
             return
         data = json.dumps(obj, separators=(",", ":")).encode("utf-8")
-        try:
-            with self.send_lock:
-                self.handler.ws_send(data)
-        except OSError:
+        if not self.queued:
+            try:
+                with self.send_lock:
+                    self.handler.ws_send(data)
+            except OSError:
+                self.alive = False
+            return
+        with self.wake:
+            if self.backlog + len(data) > MAX_BACKLOG:
+                # Not reading any more: cut it off instead of piling up messages for it.
+                self.outbox.clear()
+                self.backlog = 0
+                self._drop()
+                return
+            self.outbox.append(data)
+            self.backlog += len(data)
+            self.wake.notify()
+
+    def _drop(self) -> None:
+        """Close the connection and tell the hub at once, as for any lost connection (Hub.remove).
+
+        The hub hears it on its own thread: this may be called with the hub's lock held. The
+        reading loop ends too, but on some systems only at its timeout, so the hub doesn't wait.
+        """
+        if not self.alive:
+            return
+        self.alive = False
+        self.wake.notify_all()
+        self.handler.ws_drop()
+        if self.hub is not None:
+            threading.Thread(target=self.hub.remove, args=(self,), daemon=True).start()
+
+    def stop(self) -> None:
+        """The connection is over: the writer thread ends."""
+        with self.wake:
             self.alive = False
+            self.wake.notify_all()
+
+    def write_loop(self) -> None:
+        """Writer thread: sends what is in the outbox, in order, without holding the hub's lock."""
+        while True:
+            with self.wake:
+                while self.alive and not self.outbox:
+                    self.wake.wait()
+                if not self.alive:
+                    return
+                batch = list(self.outbox)
+                self.outbox.clear()
+                self.backlog = 0
+            try:
+                for data in batch:
+                    self.handler.ws_send(data)
+            except OSError:
+                with self.wake:
+                    self._drop()
+                return
 
 
 # Room modes and how many players each one holds: "versus" is 1 against 1, "duo" teams of up to
@@ -585,14 +658,21 @@ class Hub:
             if len(self.clients) >= MAX_CLIENTS:
                 return False
             self.clients[c.id] = c
+            c.hub = self
         c.send({"t": "welcome", "id": c.id, "token": c.token})
         return True
 
     def remove(self, c: Client) -> None:
         """The connection closed. In a match the place is kept for GRACE seconds, so the player can
-        come back (a lost Wi-Fi, a reload); otherwise, or after that, they leave the room."""
+        come back (a lost Wi-Fi, a reload); otherwise, or after that, they leave the room.
+
+        Heard once per connection: a browser cut off for not reading (Client._drop) is reported
+        at once, and again when its reading loop ends."""
         with self.lock:
             c.alive = False
+            if c.removed:
+                return
+            c.removed = True
             if self.clients.get(c.id) is not c:
                 # This place was taken back by a new connection (resume): nothing to do.
                 return
@@ -967,8 +1047,11 @@ class Handler(SimpleHTTPRequestHandler):
         self.close_connection = True
         self.ws_lock = threading.Lock()
         self.connection.settimeout(90)
-        client = Client(self)
+        client = Client(self, queued=True)
+        writer = threading.Thread(target=client.write_loop, daemon=True)
+        writer.start()
         if not HUB.add(client):
+            client.stop()
             return
         try:
             while client.alive:
@@ -985,6 +1068,14 @@ class Handler(SimpleHTTPRequestHandler):
             pass
         finally:
             HUB.remove(client)
+            client.stop()
+
+    def ws_drop(self) -> None:
+        """Cut the connection off (from any thread): a blocked read or write on it fails at once."""
+        try:
+            self.connection.shutdown(socket.SHUT_RDWR)
+        except OSError:
+            pass
 
     def _read(self, n: int) -> bytes:
         data = b""
