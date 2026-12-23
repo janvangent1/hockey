@@ -1,6 +1,8 @@
 import * as THREE from 'three'
 import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js'
 import { GFX } from './gfx'
+import { GpuTimer } from './gputimer'
+import { isTouchDevice } from '../input/touch'
 
 /**
  * Rendering: straight to the screen (no post-processing passes, which were too heavy),
@@ -15,6 +17,8 @@ export class Post {
     private readonly camera: THREE.PerspectiveCamera,
     ready: Promise<unknown> = Promise.resolve(),
   ) {
+    // Only computers measure the card: it decides on ultra, which tablets and phones never get.
+    this.gpu = new GpuTimer(renderer, !isTouchDevice())
     // (How strong: set by the world, see buildWorld: 0.2, almost none in the dark fluo hall.)
     if (GFX.webgpu && GFX.gpu) {
       const gpu = GFX.gpu
@@ -29,7 +33,12 @@ export class Post {
     pmrem.dispose()
   }
 
+  /** How long the graphics card works on each picture (for the automatic quality). */
+  readonly gpu: GpuTimer
+
   render(): void {
+    this.gpu.begin()
     this.renderer.render(this.scene, this.camera)
+    this.gpu.end()
   }
 }

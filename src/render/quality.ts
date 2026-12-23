@@ -7,7 +7,10 @@
  * device gets busy it steps down, when it has room again it steps back up.
  *
  *  -1  ultra, only on computers (not tablets or phones) with room to spare: sharper picture
- *      (more pixels than the screen's own scale) and shadows at twice the resolution
+ *      (up to 1.5 times the pixels of level 0, at most a 4K picture) and sharper shadows. It is
+ *      only tried when the graphics card's own time per picture (render/gputimer.ts) shows room
+ *      for that extra work, and left again when that room is gone; a browser that can't measure
+ *      the card stays at level 0
  *   0  everything
  *   1  no real-time shadows (the soft blob shadows under players and ball stay)
  *   2  a little lower resolution (80%)
@@ -66,12 +69,54 @@ const MAX_FAILS = 3
 const MAX_ULTRA_FAILS = 2
 /** A better level tried below the screen's full rate is kept unless frames get this much slower (10%). */
 const TRIAL_SLOWER = 1.1
+/**
+ * Ultra is only tried when the card's time at level 0, times what ultra costs extra, stays within
+ * this share of a frame (70%): room left for busier moments and for the browser's own drawing.
+ */
+const ULTRA_ROOM = 0.7
+/** At ultra the card may use up to this share of a frame (85%); above it, back to level 0. */
+const ULTRA_KEEP = 0.85
+/** A window needs the card's time for at least this share of its frames to count (it is read back later). */
+const GPU_SAMPLES = 0.5
+
+/**
+ * Ultra draws more pixels than the screen's own scale, for a smoother, sharper picture: at most 1.5
+ * times the pixels of level 0, and never more than a 4K picture. (Without those limits a big or
+ * high-DPI screen got 2 to 2.5 times the drawing work, more than most cards have spare.)
+ * `base`: level 0's pixel ratio; `width`, `height`: the window in CSS pixels.
+ */
+export function ultraPixelRatio(base: number, devicePixelRatio: number, width: number, height: number): number {
+  const area = Math.max(1, width * height)
+  const ratio = Math.min(2, devicePixelRatio * 1.25, base * Math.sqrt(ULTRA_MORE_PIXELS), Math.sqrt(ULTRA_MAX_PIXELS / area))
+  return Math.max(base, ratio)
+}
+const ULTRA_MORE_PIXELS = 1.5
+const ULTRA_MAX_PIXELS = 3840 * 2160
+
+/**
+ * How much more the card has to do at ultra than at level 0, as far as can be told beforehand: the
+ * extra pixels, plus about 0.3 of level 0's work for the sharper shadows and the traffic at the
+ * club (measured on a Quadro T2000: 1.5 times the pixels took 1.8 times the card's time).
+ */
+export function ultraCost(base: number, ultra: number): number {
+  return (ultra / base) ** 2 + 0.3
+}
 
 export interface QualityHooks {
   /** Apply a level (0 = full quality). */
   apply(level: number): void
   /** Tell the player something changed (short message). */
   notify(text: string): void
+  /** How many times the card's work at level 0 ultra is expected to take (e.g. 1.5). */
+  ultraCost(): number
+}
+
+/** Where the level is kept and the address it reads its test settings from (other ones in the checks). */
+export interface QualityEnv {
+  storage: Pick<Storage, 'getItem' | 'setItem' | 'removeItem'>
+  search: string
+  /** The clock's time at the start (performance.now()). */
+  now: number
 }
 
 export class AutoQuality {
@@ -91,6 +136,9 @@ export class AutoQuality {
   /** Frame times of the current window, and a scratch copy for sorting. */
   private readonly times = new Float32Array(WINDOW_FRAMES)
   private readonly sorted = new Float32Array(WINDOW_FRAMES)
+  /** The card's own time per picture in the current window: sum and count of the known ones. */
+  private gpuSum = 0
+  private gpuCount = 0
   /** Shortest steady frame time seen (the screen's rhythm), from the fastest tenth of each window. */
   private screenMs = Infinity
   /** Frame time steadily reached at the 30-per-second level (every 2nd or 3rd refresh). */
@@ -111,19 +159,26 @@ export class AutoQuality {
   /** Stepping down from level `from`, where frames took `avg` ms: has a lower level helped yet? */
   private probe: { from: number; avg: number } | null = null
   /** Frame time the device can't get below whatever we draw (0 = none seen). */
-  private ceiling = Number(localStorage.getItem(CEILING_KEY)) || 0
+  private ceiling: number
+  private readonly storage: QualityEnv['storage']
 
   /** Best level this device may use: ultra on computers, "everything" on tablets and phones. */
   private readonly best: number
 
   /**
    * `allowUltra`: computers only. Ultra is only reached when the game already runs at the screen's
-   * full rate; it stays when it keeps that up.
+   * full rate and the card shows room for it; it stays while both hold.
    */
-  constructor(private readonly hooks: QualityHooks, allowUltra: boolean) {
+  constructor(
+    private readonly hooks: QualityHooks,
+    allowUltra: boolean,
+    env: QualityEnv = { storage: localStorage, search: location.search, now: performance.now() },
+  ) {
+    this.storage = env.storage
+    this.ceiling = Number(this.storage.getItem(CEILING_KEY)) || 0
     this.best = allowUltra ? ULTRA_LEVEL : 0
     // ?kwaliteit=0 (to 5) fixes the level for testing: no automatic changes then.
-    const params = new URLSearchParams(location.search)
+    const params = new URLSearchParams(env.search)
     const forced = params.get('kwaliteit')
     // ?fps=30 caps the drawn frames (20 to 240), mainly for automated tests. Below 20 the match
     // itself would slow down (a step is at most 50 ms). Like the level, the rate is a test setting,
@@ -132,11 +187,11 @@ export class AutoQuality {
     const fps = Number(params.get('fps'))
     this.capMs = fps > 0 ? 750 / Math.max(20, Math.min(240, fps)) : 0
     this.locked = (forced !== null && forced !== '') || this.capMs > 0
-    const saved = forced ?? localStorage.getItem(STORAGE_KEY)
+    const saved = forced ?? this.storage.getItem(STORAGE_KEY)
     const n = saved === 'ultra' ? ULTRA_LEVEL : Number(saved)
     this.level = Number.isFinite(n) ? Math.max(this.best, Math.min(MAX_QUALITY_LEVEL, Math.round(n))) : 0
     this.worstShown = this.level
-    this.settleUntil = performance.now() + 6000
+    this.settleUntil = env.now + 6000
   }
 
   start(): void {
@@ -157,12 +212,22 @@ export class AutoQuality {
     return true
   }
 
-  /** Call once per drawn frame while a match is being played. */
-  sample(now: number, frameMs: number): void {
+  /**
+   * Call once per drawn frame while a match is being played. `gpuMs`: the card's own time for the
+   * latest measured picture (NaN when unknown).
+   */
+  sample(now: number, frameMs: number, gpuMs = NaN): void {
     if (this.locked || now < this.settleUntil) return
+    if (gpuMs > 0) {
+      this.gpuSum += gpuMs
+      this.gpuCount++
+    }
     this.times[this.frames++] = Math.min(frameMs, 100)
     if (this.frames < WINDOW_FRAMES) return
     this.frames = 0
+    const gpu = this.gpuCount >= WINDOW_FRAMES * GPU_SAMPLES ? this.gpuSum / this.gpuCount : NaN
+    this.gpuSum = 0
+    this.gpuCount = 0
     // Average without the slowest frames (hitches), and the fastest tenth (the screen's rhythm).
     this.sorted.set(this.times)
     this.sorted.sort()
@@ -185,9 +250,21 @@ export class AutoQuality {
         console.info(`Quality back to level ${from}: level ${from - 1} was slower (${before.toFixed(0)} -> ${avg.toFixed(0)} ms)`)
         return
       }
-      localStorage.setItem(STORAGE_KEY, String(this.level))
+      this.storage.setItem(STORAGE_KEY, String(this.level))
       this.reason = `hogere stand even vlot (${before.toFixed(0)} -> ${avg.toFixed(0)} ms)`
       console.info(`Quality kept at level ${this.level}: as smooth as level ${from}`)
+    }
+    // One frame at the screen's rhythm (60 per second when not known yet).
+    const budget = this.screenMs < MAX_SCREEN_MS ? this.screenMs : 1000 / 60
+    // Ultra only while the card keeps room to spare, even when the frames still come on time:
+    // a card working at its limit stutters at the first busy moment.
+    if (this.level === ULTRA_LEVEL && !(gpu <= budget * ULTRA_KEEP)) {
+      this.failed(ULTRA_LEVEL, now)
+      this.fastWindows = 0
+      this.set(0, now)
+      this.reason = Number.isNaN(gpu) ? 'ultra: kaart niet meetbaar' : `ultra te zwaar voor de kaart (${gpu.toFixed(1)} van ${budget.toFixed(0)} ms)`
+      console.info(`Quality back to level 0: at ultra the graphics card took ${gpu.toFixed(1)} of ${budget.toFixed(1)} ms per frame`)
+      return
     }
     if (this.probe) {
       const { from, avg: before } = this.probe
@@ -210,7 +287,7 @@ export class AutoQuality {
         return
       }
       this.probe = null
-      localStorage.setItem(STORAGE_KEY, String(this.level))
+      this.storage.setItem(STORAGE_KEY, String(this.level))
       if (this.level > this.worstShown) {
         this.worstShown = this.level
         this.hooks.notify('Grafische details verlaagd voor een vlotter spel')
@@ -242,7 +319,12 @@ export class AutoQuality {
     if (this.fastWindows < FAST_WINDOWS || this.level <= this.best) return
     const better = this.level - 1
     // Ultra costs extra drawing for a nicer picture: only when frames come at the screen's full rate.
-    if (better === ULTRA_LEVEL && !fast) return
+    // Not measured against the device's limit: a browser holding frames to 30 a second (Energy
+    // Saver on battery) or a slow processor would otherwise count as smooth enough for ultra.
+    const fullRate = avg < Math.max(FAST_MS, screen * 1.08)
+    if (better === ULTRA_LEVEL && !fullRate) return
+    // ... and only when the card's time shows room for ultra's extra work (unknown: no room).
+    if (better === ULTRA_LEVEL && !(gpu * this.hooks.ultraCost() <= budget * ULTRA_ROOM)) return
     if (now < (this.blockedUntil.get(better) ?? 0)) return
     if ((this.fails.get(better) ?? 0) >= (better === ULTRA_LEVEL ? MAX_ULTRA_FAILS : MAX_FAILS)) return
     this.fastWindows = 0
@@ -266,13 +348,15 @@ export class AutoQuality {
     // Switching can cause a hitch (e.g. rebuilding the stadium): don't measure that.
     this.settleUntil = now + 3000
     this.frames = 0
-    if (remember) localStorage.setItem(STORAGE_KEY, String(level))
+    this.gpuSum = 0
+    this.gpuCount = 0
+    if (remember) this.storage.setItem(STORAGE_KEY, String(level))
     this.hooks.apply(level)
   }
 
   private setCeiling(ms: number): void {
     this.ceiling = ms
-    if (ms > 0) localStorage.setItem(CEILING_KEY, ms.toFixed(1))
-    else localStorage.removeItem(CEILING_KEY)
+    if (ms > 0) this.storage.setItem(CEILING_KEY, ms.toFixed(1))
+    else this.storage.removeItem(CEILING_KEY)
   }
 }

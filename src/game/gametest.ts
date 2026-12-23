@@ -17,6 +17,7 @@ import { pickAnnouncers } from '../render/announcer'
 import { FLUO_KITS, GLOW, glowing } from '../render/glow'
 import { Album, KEEPER_SAVES, MatchWatch, stickersForGoals, stickersForMatch, stickersForTraining, STICKERS, type AlbumStore, type MatchFacts } from './album'
 import { defaultSources, fixSources, LocalPlay } from './local-play'
+import { AutoQuality, ultraCost, ultraPixelRatio } from '../render/quality'
 
 /**
  * Checks for the additions around the match: tactics, statistics, weather, the shoot-out, the
@@ -40,6 +41,7 @@ export function runGameTests(): string[] {
     tipsAndLesson(failures)
     reportChecks(failures)
     periodTitles(failures)
+    qualityChecks(failures)
   } catch (err) {
     failures.push(`exception: ${err instanceof Error ? err.message : String(err)}`)
   } finally {
@@ -544,4 +546,114 @@ function periodTitles(failures: string[]): void {
   check('period panel: first half', periodTitle(r(1, 2)) === 'Einde 1e helft', failures, periodTitle(r(1, 2)))
   check('period panel: quarter', periodTitle(r(3, 4)) === 'Einde kwart 3', failures, periodTitle(r(3, 4)))
   check('period panel: last period', periodTitle(r(4, 4)) === 'Einde wedstrijd' && periodTitle(r(2, 2)) === 'Einde wedstrijd', failures)
+}
+
+/**
+ * The automatic quality on all kinds of computers (and tablets): run for a while of play with
+ * made-up frame and graphics-card times, each with its own storage (not the browser's own level).
+ */
+function qualityChecks(failures: string[]): void {
+  // Ultra's pixel ratio on common screens (level 0 draws at the screen's scale, at most 1.25).
+  const base = (dpr: number) => Math.min(dpr, 1.25)
+  const screens: [string, number, number, number][] = [
+    ['1080p at 100 %', 1, 1920, 1080],
+    ['1440p at 100 %', 1, 2560, 1440],
+    ['4K at 100 %', 1, 3840, 2160],
+    ['4K at 150 %', 1.5, 2560, 1440],
+    ['4K at 200 %', 2, 1920, 1080],
+    ['laptop 1080p at 125 %', 1.25, 1536, 864],
+    ['MacBook (Retina)', 2, 1440, 900],
+    ['ultrawide 5120x1440', 1, 5120, 1440],
+    ['small window', 1, 800, 600],
+  ]
+  for (const [name, dpr, w, h] of screens) {
+    const b = base(dpr)
+    const u = ultraPixelRatio(b, dpr, w, h)
+    const more = (u / b) ** 2
+    const pixels = (w * u) * (h * u)
+    check(`quality: ultra on ${name} draws at most 1.5x the pixels of level 0`, more <= 1.5 + 1e-9 && u >= b, failures, more.toFixed(2))
+    check(`quality: ultra on ${name} stays within a 4K picture (or level 0 itself)`, pixels <= 3840 * 2160 * 1.001 || u === b, failures, `${(pixels / 1e6).toFixed(1)} MP`)
+    check(`quality: ultra's cost on ${name} is between 1.3 and 1.8`, ultraCost(b, u) >= 1.3 - 1e-9 && ultraCost(b, u) <= 1.8 + 1e-9, failures, ultraCost(b, u).toFixed(2))
+  }
+
+  interface Case {
+    /** The card's time at level 0 (NaN: not measurable); ultra takes `cost` times that. */
+    gpu0: number
+    hz?: number
+    saved?: string
+    computer?: boolean
+    /** A browser that draws at most this often whatever the work (e.g. Energy Saver: 30). */
+    capHz?: number
+    /** Frames take this long whatever is drawn (a slow processor), ms. */
+    cpuMs?: number
+    /** At level 0 frames take this long (a slow card); each level lower 20 % less. */
+    slowMs?: number
+    seconds?: number
+  }
+  const cost = 1.8
+  const run = (c: Case) => {
+    const store = new Map<string, string>()
+    if (c.saved !== undefined) store.set('fieldhockey.quality', c.saved)
+    const storage = { getItem: (k: string) => store.get(k) ?? null, setItem: (k: string, v: string) => void store.set(k, v), removeItem: (k: string) => void store.delete(k) }
+    let now = 1000
+    const levels: number[] = []
+    const q = new AutoQuality({ apply: (l) => levels.push(l), notify: () => {}, ultraCost: () => cost }, c.computer ?? true, { storage, search: '', now })
+    const quiet = console.info
+    console.info = () => {}
+    try {
+      q.start()
+      const refresh = 1000 / (c.hz ?? 60)
+      const cap = c.capHz ? 1000 / c.capHz : 0
+      const end = now + (c.seconds ?? 150) * 1000
+      while (now < end) {
+        const gpu = Number.isNaN(c.gpu0) ? NaN : c.gpu0 * (q.level < 0 ? cost : 1)
+        const slow = c.slowMs ? c.slowMs * Math.pow(0.8, Math.max(0, q.level)) : 0
+        const work = Math.max(Number.isNaN(gpu) ? 0 : gpu, c.cpuMs ?? 0, slow)
+        // Frames come at the screen's rhythm: every refresh, or every 2nd, 3rd ... when late.
+        const ms = Math.max(Math.ceil(work / refresh - 1e-9) * refresh, refresh, cap)
+        now += ms
+        if (q.shouldDraw(now)) q.sample(now, ms, gpu)
+      }
+    } finally {
+      console.info = quiet
+    }
+    return { level: q.level, levels, reason: q.reason }
+  }
+  const show = (r: ReturnType<typeof run>) => `level ${r.level} via ${r.levels.join(',')} (${r.reason})`
+
+  // Strong cards go to ultra and stay there, on 60 Hz and on fast screens.
+  let r = run({ gpu0: 4 })
+  check('quality: a card with room (4 ms at 60 Hz) goes to ultra and stays', r.level === -1, failures, show(r))
+  r = run({ gpu0: 2.5, hz: 144 })
+  check('quality: a card with room on a 144 Hz screen goes to ultra', r.level === -1, failures, show(r))
+  r = run({ gpu0: 1.2, hz: 240 })
+  check('quality: a very fast card on a 240 Hz screen goes to ultra', r.level === -1, failures, show(r))
+  // Cards that would be (nearly) full at ultra never try it, even when level 0 runs smoothly.
+  r = run({ gpu0: 8 })
+  check('quality: a busy card (8 ms at 60 Hz, ultra ~14) never tries ultra', !r.levels.includes(-1) && r.level === 0, failures, show(r))
+  r = run({ gpu0: 3, hz: 144 })
+  check('quality: on 144 Hz a card without room for ultra stays at level 0', !r.levels.includes(-1) && r.level === 0, failures, show(r))
+  // Browsers that can't measure the card (Firefox, Safari, old drivers): no ultra, the rest as before.
+  r = run({ gpu0: NaN })
+  check('quality: a card that can\'t be measured stays at level 0', !r.levels.includes(-1) && r.level === 0, failures, show(r))
+  r = run({ gpu0: NaN, slowMs: 30 })
+  check('quality: without the card\'s time a slow computer still steps down', r.level >= 2, failures, show(r))
+  // Ultra saved from an earlier visit, but the card is nearly full there: back, and not again.
+  r = run({ gpu0: 9, saved: '-1' })
+  check('quality: a saved ultra the card can\'t hold goes back to level 0 and stays', r.level === 0 && r.levels.filter((l) => l === -1).length === 1, failures, show(r))
+  r = run({ gpu0: NaN, saved: '-1' })
+  check('quality: a saved ultra goes back when the card can no longer be measured', r.level === 0, failures, show(r))
+  // A browser holding the frames back (Energy Saver, 30 Hz screen): no ultra, no needless lowering.
+  r = run({ gpu0: 3, capHz: 30 })
+  check('quality: a browser capped at 30 per second gets no ultra and keeps level 0', !r.levels.includes(-1) && r.level === 0, failures, show(r))
+  // A slow processor with a strong card: the frames are late, so no ultra.
+  r = run({ gpu0: 3, cpuMs: 20 })
+  check('quality: a slow processor with a strong card gets no ultra', !r.levels.includes(-1), failures, show(r))
+  // Tablets and phones: never ultra, even with room, a saved ultra or no measurement at all.
+  r = run({ gpu0: 2, computer: false })
+  check('quality: a tablet with room still never gets ultra', !r.levels.includes(-1) && r.level === 0, failures, show(r))
+  r = run({ gpu0: NaN, computer: false, saved: '-1' })
+  check('quality: a tablet with a saved ultra starts at level 0', !r.levels.includes(-1) && r.level === 0, failures, show(r))
+  r = run({ gpu0: NaN, computer: false, slowMs: 30 })
+  check('quality: a slow tablet still steps down without the card\'s time', r.level >= 2, failures, show(r))
 }

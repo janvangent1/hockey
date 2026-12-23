@@ -3,6 +3,7 @@ import { GFX } from '../render/gfx'
 import { detectOs, gpuAdvice, rendererName, strongGpuVendor } from '../render/gpu'
 import { isTouchDevice } from '../input/touch'
 import type { Hud } from '../render/hud'
+import type { GpuTimer } from '../render/gputimer'
 import type { AutoQuality } from '../render/quality'
 
 /**
@@ -26,6 +27,7 @@ export class PerfMeter {
     app: HTMLElement,
     private readonly renderer: THREE.WebGLRenderer,
     private readonly quality: () => AutoQuality,
+    private readonly gpuTimer: () => GpuTimer,
     private readonly extra: () => string,
   ) {
     this.box = document.createElement('div')
@@ -55,7 +57,9 @@ export class PerfMeter {
     const info = this.renderer.info.render as typeof this.renderer.info.render & { drawCalls?: number }
     // WebGPU counts `calls` since the start; its draw calls of the last frame are `drawCalls`.
     const calls = GFX.webgpu ? (info.drawCalls ?? info.calls) : info.calls
-    const text = `${fps.toFixed(0)} fps · traagste frame ${this.worst.toFixed(0)} ms · logica ${(this.logic / this.frames).toFixed(1)} ms (waarvan spelers ${(this.players / this.frames).toFixed(1)} ms) · tekenen ${(this.draw / this.frames).toFixed(1)} ms · ${calls} tekenopdrachten · ${(info.triangles / 1000).toFixed(0)}k driehoeken`
+    const timer = this.gpuTimer()
+    const card = !timer.supported ? 'niet meetbaar' : Number.isNaN(timer.ms) ? '?' : `${timer.ms.toFixed(1)} ms`
+    const text = `${fps.toFixed(0)} fps · traagste frame ${this.worst.toFixed(0)} ms · logica ${(this.logic / this.frames).toFixed(1)} ms (waarvan spelers ${(this.players / this.frames).toFixed(1)} ms) · tekenen ${(this.draw / this.frames).toFixed(1)} ms · grafische kaart ${card} · ${calls} tekenopdrachten · ${(info.triangles / 1000).toFixed(0)}k driehoeken`
     const quality = this.quality()
     const hz = quality.screenHz
     const el = this.renderer.domElement

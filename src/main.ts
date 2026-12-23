@@ -9,7 +9,7 @@ import type { Bindings } from './input/keymap'
 import { Hud, keyLetter, type MenuTab } from './render/hud'
 import { Actors } from './render/actors'
 import { buildWorld, type World } from './render/world'
-import { AutoQuality } from './render/quality'
+import { AutoQuality, ultraCost, ultraPixelRatio } from './render/quality'
 import { Post } from './render/post'
 import { loadBodyTemplate, type BodyTemplate } from './render/body'
 import { Sound } from './render/audio'
@@ -158,7 +158,9 @@ canvas.insertAdjacentElement('afterend', vignette)
 // are driven through the same handful of calls, so the rest of the game sees one renderer.
 const renderer = (
   GFX.webgpu && GFX.gpu
-    ? new GFX.gpu.WebGPURenderer({ canvas, antialias: true, powerPreference: 'high-performance' })
+    ? // trackTimestamp: the card's own time per picture, for the ultra level (render/gputimer.ts);
+      // computers only, as tablets and phones never get ultra.
+      new GFX.gpu.WebGPURenderer({ canvas, antialias: true, powerPreference: 'high-performance', trackTimestamp: !isTouchDevice() })
     : new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: isTouchDevice() ? 'default' : 'high-performance' })
 ) as THREE.WebGLRenderer
 /** WebGPU starts up in the background; nothing is drawn before it is ready. */
@@ -837,8 +839,8 @@ function swallowButtons(actions: InputActions): InputActions {
 /** Automatic quality for slow computers and tablets: see render/quality.ts. */
 const basePixelRatio = renderer.getPixelRatio()
 const PIXEL_SCALE = [1, 1, 0.8, 0.8, 0.65, 0.5]
-/** Ultra (strong graphics cards): more pixels than the screen's own scale, for a smoother, sharper picture. */
-const ULTRA_PIXEL_RATIO = Math.min(2, window.devicePixelRatio * 1.25)
+/** Ultra (strong graphics cards): a sharper picture within limits, see render/quality.ts. */
+const ultraRatio = () => ultraPixelRatio(basePixelRatio, window.devicePixelRatio, window.innerWidth, window.innerHeight)
 let appliedLevel = -1
 const qualityToast = document.createElement('div')
 qualityToast.className = 'qtoast'
@@ -856,7 +858,7 @@ const quality = new AutoQuality(
           for (const mat of Array.isArray(m) ? m : m ? [m] : []) mat.needsUpdate = true
         })
       }
-      renderer.setPixelRatio(level < 0 ? ULTRA_PIXEL_RATIO : basePixelRatio * PIXEL_SCALE[level])
+      renderer.setPixelRatio(level < 0 ? ultraRatio() : basePixelRatio * PIXEL_SCALE[level])
       resize()
       actors.detailRange = level >= 3 ? 7 : 15
       vignette.style.display = level >= 3 ? 'none' : ''
@@ -870,12 +872,19 @@ const quality = new AutoQuality(
       void qualityToast.offsetWidth
       qualityToast.classList.add('show')
     },
+    ultraCost: () => ultraCost(basePixelRatio, ultraRatio()),
   },
   !isTouchDevice(),
 )
 quality.start()
+// Ultra's pixel count depends on the window's size: keep it within its limits when that changes.
+window.addEventListener('resize', () => {
+  if (appliedLevel >= 0) return
+  renderer.setPixelRatio(ultraRatio())
+  resize()
+})
 
-const perf = new PerfMeter(app, renderer, () => quality, () => online.networkLine() + inputLine() + announcer.statusLine())
+const perf = new PerfMeter(app, renderer, () => quality, () => post.gpu, () => online.networkLine() + inputLine() + announcer.statusLine())
 adviseGpu(hud, () => perf.gpuName())
 
 /** The input line under F: which device plays, and whether mouse movements arrive while running. */
@@ -1070,7 +1079,7 @@ function frame(now: number): void {
     const t1 = performance.now()
     if (!holdPicture()) post.render()
     perf.report(now, frameMs, t1 - t0, performance.now() - t1, 0)
-    if (g.menuMode === null) quality.sample(now, frameMs)
+    if (g.menuMode === null) quality.sample(now, frameMs, post.gpu.ms)
     requestAnimationFrame(frame)
     return
   }
@@ -1206,7 +1215,7 @@ function frame(now: number): void {
   shown.endRender()
   const t2 = performance.now()
   perf.report(now, frameMs, t1 - t0, t2 - t1, playersMs)
-  if (g.menuMode === null) quality.sample(now, frameMs)
+  if (g.menuMode === null) quality.sample(now, frameMs, post.gpu.ms)
   requestAnimationFrame(frame)
 }
 

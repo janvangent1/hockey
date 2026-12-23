@@ -27,7 +27,7 @@ export interface World {
   /**
    * Lighter drawing for slow computers and tablets (see the automatic quality in main.ts):
    * from level 3 the crowd is hidden, from level 4 the surfaces use a simpler (cheaper) lighting.
-   * At the extra "ultra" level (-1, strong graphics cards) shadows get twice the resolution.
+   * At the extra "ultra" level (-1, strong graphics cards) shadows get 1.5 times the resolution.
    */
   setDetail(level: number): void
 }
@@ -192,8 +192,9 @@ export function buildWorld(scene: THREE.Scene, opponent: OpponentTeam): World {
     courts: { tennis: [...COURT_SPOTS.tennis], padel: [...COURT_SPOTS.padel] },
     setDetail(level) {
       for (const p of parts) p.setDetail?.(level)
-      // Sharper shadows at ultra; the shadow map is made again at the new size.
-      const shadowSize = level < 0 ? 4096 : 2048
+      // Sharper shadows at ultra; the shadow map is made again at the new size. 3072 (2.25 times
+      // the texels) rather than 4096 (4 times): most of the gain for about half the extra work.
+      const shadowSize = level < 0 ? 3072 : 2048
       if (sun.shadow.mapSize.x !== shadowSize) {
         sun.shadow.mapSize.set(shadowSize, shadowSize)
         sun.shadow.map?.dispose()
