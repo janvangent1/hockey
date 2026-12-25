@@ -1,5 +1,5 @@
 import * as THREE from 'three'
-import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js'
+import { initEnvironment } from './envlight'
 import { GFX } from './gfx'
 import { GpuTimer } from './gputimer'
 import { glowing } from './glow'
@@ -136,8 +136,8 @@ export interface PostChain {
 
 /**
  * Draws each picture: straight to the screen when no pass is needed, otherwise through a chain
- * of passes. Also gives the scene its soft studio environment map (believable ambient light and
- * reflections at almost no cost).
+ * of passes. The scene's environment map (envlight.ts, chosen by the world for its venue and
+ * weather) gives materials believable ambient light and reflections at almost no cost.
  */
 export class Post {
   /** The quality level (render/quality.ts): the costly passes switch off first. */
@@ -160,19 +160,9 @@ export class Post {
     // Only computers measure the card: it decides on ultra, which tablets and phones never get.
     this.gpu = new GpuTimer(renderer, !isTouchDevice())
     this.grade = FORCE.grade ?? true
-    // (How strong: set by the world, see buildWorld: 0.2, almost none in the dark fluo hall.)
-    if (GFX.webgpu && GFX.gpu) {
-      const gpu = GFX.gpu
-      void ready.then(() => {
-        const pmrem = new gpu.PMREMGenerator(renderer as unknown as InstanceType<typeof gpu.WebGPURenderer>)
-        scene.environment = pmrem.fromScene(new RoomEnvironment(), 0.04).texture
-      })
-      return
-    }
-    if (this.grade) gradeWebglMaterials()
-    const pmrem = new THREE.PMREMGenerator(renderer)
-    scene.environment = pmrem.fromScene(new RoomEnvironment(), 0.04).texture
-    pmrem.dispose()
+    if (!GFX.webgpu && this.grade) gradeWebglMaterials()
+    // Which environment and how strong: chosen by the world for its venue and weather (buildWorld).
+    void ready.then(() => initEnvironment(renderer))
   }
 
   /** How long the graphics card works on each picture (for the automatic quality). */

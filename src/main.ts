@@ -17,6 +17,7 @@ import { Sound } from './render/audio'
 import { Replay } from './render/replay'
 import { Announcer } from './render/announcer'
 import { fallBackToWebgl, GFX } from './render/gfx'
+import { gpuKind, rendererName } from './render/gpu'
 import { Match } from './sim/match'
 import { INTRO } from './sim/ceremony'
 import { DIFFICULTIES, DIFFICULTY_ORDER, VERSUS, type DifficultyId } from './sim/difficulty'
@@ -170,7 +171,7 @@ const rendererReady: Promise<unknown> = GFX.webgpu ? (renderer as unknown as { i
 // Tablets have very sharp screens but modest graphics chips: draw at 1:1 there.
 renderer.setPixelRatio(isTouchDevice() ? 1 : Math.min(window.devicePixelRatio, 1.25))
 renderer.outputColorSpace = THREE.SRGBColorSpace
-renderer.toneMapping = THREE.ACESFilmicToneMapping
+renderer.toneMapping = THREE.NeutralToneMapping
 renderer.toneMappingExposure = 0.92
 renderer.shadowMap.enabled = true
 renderer.shadowMap.type = THREE.PCFShadowMap
@@ -458,6 +459,8 @@ if (import.meta.env.DEV) {
   Object.defineProperty(window, 'racket', { get: () => racket.current })
   ;(window as unknown as { sound?: Sound; replay?: Replay }).sound = sound
   ;(window as unknown as { replay?: Replay }).replay = replay
+  // For tuning the light and the tone mapping from the console.
+  Object.assign(window, { renderer, scene })
 }
 
 /** Development, with ?tests: the rule checks, once the menu is on screen. */
@@ -547,6 +550,8 @@ function selectCategory(id: CategoryId): void {
   // Formations are named after the team size (3-3-1 or 4-3-3).
   hud.selectTactic(settings.tactic)
   refreshSheets()
+  // The substitutes on the bench are of the category (girls or boys, children or adults).
+  if (!MODE.indoor) rebuildWorld(match.opponent)
 }
 
 function selectTactic(t: Tactic): void {
@@ -835,13 +840,35 @@ const PIXEL_SCALE = [1, 1, 1, 1, 0.8, 0.65, 0.5]
 /** Ultra (strong graphics cards): a sharper picture within limits, see render/quality.ts. */
 const ultraRatio = () => ultraPixelRatio(basePixelRatio, window.devicePixelRatio, window.innerWidth, window.innerHeight)
 let appliedLevel = -1
+/** The level the stadium was last built for, and whether a rebuild waits for a stoppage. */
+let worldLevel = 0
+let rebuildPending = false
+/** Play is running: heavy switches (rebuilding the stadium) wait for the next stoppage. */
+const inPlay = () => g.menuMode === null && match.phase === 'play'
+/** The stadium must be built again to show `level` (see apply below). */
+const needsRebuild = (level: number) =>
+  (worldLevel >= LAMBERT_LEVEL && level < LAMBERT_LEVEL) || worldLevel < LITE_LEVEL !== level < LITE_LEVEL
+/** Each frame: tell the quality whether play is stopped, and do a waiting rebuild at a stoppage. */
+function qualityTick(): void {
+  const calm = !inPlay()
+  quality.setCalm(calm)
+  if (rebuildPending && calm) rebuildForQuality()
+}
+function rebuildForQuality(): void {
+  rebuildPending = false
+  worldLevel = appliedLevel
+  rebuildWorld(match.opponent)
+}
 const qualityToast = document.createElement('div')
 qualityToast.className = 'qtoast'
 app.appendChild(qualityToast)
+// A first visit on the graphics chip built into the processor starts without shadows (level 2)
+// rather than at full detail, so the first minute of play is not spent stuttering down to it.
+const gpuName = GFX.webgpu ? GFX.adapter : rendererName(renderer.getContext())
+const onboardGpu = ['integrated', 'software'].includes(gpuKind(gpuName))
 const quality = new AutoQuality(
   {
     apply(level) {
-      const before = appliedLevel
       appliedLevel = level
       const shadows = level < NO_SHADOW_LEVEL
       if (renderer.shadowMap.enabled !== shadows) {
@@ -857,11 +884,14 @@ const quality = new AutoQuality(
       actors.setLevel(level)
       vignette.style.display = level >= LITE_LEVEL ? 'none' : ''
       // The cheaper stadium materials can't be switched back, and the crowd, trees and cars are
-      // built as the realistic or the older ones: build the stadium again when that changes.
-      const crossed = (at: number) => before < at !== level < at
+      // built as the realistic or the older ones: build the stadium again when that changes. That
+      // is a visible hitch, so in open play it waits for the next stoppage (ball out, goal, break),
+      // unless the cheaper stadium (Lambert) is needed now because the device really struggles.
       setPropsLevel(level)
-      if ((before >= LAMBERT_LEVEL && level < LAMBERT_LEVEL) || crossed(LITE_LEVEL)) rebuildWorld(match.opponent)
-      else world.setDetail(level)
+      world.setDetail(level)
+      if (!needsRebuild(level)) rebuildPending = false
+      else if (!inPlay() || (level >= LAMBERT_LEVEL && worldLevel < LAMBERT_LEVEL)) rebuildForQuality()
+      else rebuildPending = true
     },
     notify(text) {
       qualityToast.textContent = text
@@ -872,6 +902,7 @@ const quality = new AutoQuality(
     ultraCost: () => ultraCost(basePixelRatio, ultraRatio()),
   },
   !isTouchDevice(),
+  { storage: localStorage, search: location.search, now: performance.now(), firstLevel: onboardGpu ? NO_SHADOW_LEVEL : 0 },
 )
 quality.start()
 // Ultra's pixel count depends on the window's size: keep it within its limits when that changes.
@@ -1076,6 +1107,7 @@ function frame(now: number): void {
     const t1 = performance.now()
     if (!holdPicture()) post.render()
     perf.report(now, frameMs, t1 - t0, performance.now() - t1, 0)
+    qualityTick()
     if (g.menuMode === null) quality.sample(now, frameMs, post.gpu.ms)
     requestAnimationFrame(frame)
     return
@@ -1188,6 +1220,9 @@ function frame(now: number): void {
   else match.beginRender(g.menuMode !== null && !role ? 1 : acc / STEP)
   const ta = performance.now()
   actors.sync(shown, replay.playing ? dt * replay.speed : dt)
+  // The ball cracked against a goal's back-board.
+  for (const k of actors.knocks) sound.onEvent({ kind: 'board', player: -1, power: k })
+  actors.knocks.length = 0
   const playersMs = performance.now() - ta
   zoneView.update(match, dt, role === null && g.menuMode === null && !replay.playing && match.introAt < 0 && !match.celebrating)
   if (replay.playing) {
@@ -1212,6 +1247,7 @@ function frame(now: number): void {
   shown.endRender()
   const t2 = performance.now()
   perf.report(now, frameMs, t1 - t0, t2 - t1, playersMs)
+  qualityTick()
   if (g.menuMode === null) quality.sample(now, frameMs, post.gpu.ms)
   requestAnimationFrame(frame)
 }

@@ -3,26 +3,29 @@ import { MODE } from './pitch'
 /**
  * Weather and time of day for matches on the field (the hall is always dry and lit).
  *  - rain: a wet pitch. The ball skids on: it slows down less, as on a watered turf in the rain.
+ *  - late afternoon: a low, warm sun with long shadows and an orange sky. Only the picture changes.
  *  - evening: dark sky, the floodlights on. Only the picture changes.
  * Online the room's maker chooses, so everyone plays in the same weather.
  */
-export type WeatherId = 'sun' | 'rain' | 'night' | 'nightrain'
+export type WeatherId = 'sun' | 'dusk' | 'rain' | 'night' | 'nightrain'
 
-export const WEATHER_ORDER: WeatherId[] = ['sun', 'rain', 'night', 'nightrain']
+export const WEATHER_ORDER: WeatherId[] = ['sun', 'dusk', 'rain', 'night', 'nightrain']
 
 export const WEATHER_LABEL: Record<WeatherId, string> = {
   sun: 'Zonnig',
+  dusk: 'Late namiddag (lage zon)',
   rain: 'Regen',
   night: 'Avond (lichten aan)',
   nightrain: 'Avond met regen',
 }
 
-export const WEATHER = { id: 'sun' as WeatherId, rain: false, night: false }
+export const WEATHER = { id: 'sun' as WeatherId, rain: false, night: false, dusk: false }
 
 export function setWeather(id: WeatherId): void {
   WEATHER.id = id in WEATHER_LABEL ? id : 'sun'
   WEATHER.rain = WEATHER.id === 'rain' || WEATHER.id === 'nightrain'
   WEATHER.night = WEATHER.id === 'night' || WEATHER.id === 'nightrain'
+  WEATHER.dusk = WEATHER.id === 'dusk'
 }
 
 /** Is it raining on the pitch being played (never in the hall)? */

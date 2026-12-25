@@ -5,7 +5,8 @@ import { loadTrees, type TreeKit } from './trees'
 import { loadCars, type CarShape } from './cars'
 
 /*
- * The realistic scenery made in Blender: spectators (tools/blender/make_crowd.py), trees
+ * The realistic scenery made in Blender: spectators (tools/blender/make_crowd.py), the people
+ * along the side-line (tools/blender/make_sideline.py, see sideline.ts), trees
  * (tools/blender/make_trees.py, see trees.ts), cars (tools/blender/make_cars.py, see cars.ts),
  * and more to come in this file's loader. Each kind is drawn as instanced meshes, so hundreds of
  * them cost a few draw calls. They load after the players; until then, at quality levels from LITE_LEVEL on and
@@ -22,8 +23,16 @@ export interface CrowdFigure {
   pose: 'sit' | 'stand'
 }
 
+/** One person along the side-line (tools/blender/make_sideline.py): the same make as the spectators. */
+export interface SideFigure {
+  geometry: THREE.BufferGeometry
+  body: 'male' | 'female' | 'kid' | 'kidgirl'
+  pose: 'sit' | 'stand' | 'fold' | 'hips' | 'table' | 'kneel'
+}
+
 export interface Props {
   crowd: CrowdFigure[]
+  sideline: SideFigure[]
   trees: TreeKit
   cars: CarShape[]
 }
@@ -46,7 +55,12 @@ export async function loadProps(): Promise<void> {
   if (loaded) return
   const base = `${import.meta.env.BASE_URL}models/env/`
   const loader = new GLTFLoader()
-  const [crowd, trees, cars] = await Promise.all([loader.loadAsync(`${base}crowd.glb`), loadTrees(loader, base), loadCars(loader, `${base}cars.glb`)])
+  const [crowd, side, trees, cars] = await Promise.all([
+    loader.loadAsync(`${base}crowd.glb`),
+    loader.loadAsync(`${base}sideline.glb`),
+    loadTrees(loader, base),
+    loadCars(loader, `${base}cars.glb`),
+  ])
   const figures: CrowdFigure[] = []
   crowd.scene.traverse((o) => {
     const mesh = o as THREE.Mesh
@@ -58,7 +72,15 @@ export async function loadProps(): Promise<void> {
     figures.push({ geometry: crowdGeometry(mesh.geometry), kind, kid, pose: m[2] as 'sit' | 'stand' })
   })
   if (!figures.length) throw new Error('crowd.glb has no figures')
-  loaded = { crowd: figures, trees, cars }
+  const sideline: SideFigure[] = []
+  side.scene.traverse((o) => {
+    const mesh = o as THREE.Mesh
+    // side_<male|female|kid|kidgirl>[_long]_<pose>
+    const m = /^side_(male|female|kid|kidgirl)(?:_long)?_(sit|stand|fold|hips|table|kneel)/.exec(mesh.name)
+    if (!mesh.isMesh || !m) return
+    sideline.push({ geometry: crowdGeometry(mesh.geometry), body: m[1] as SideFigure['body'], pose: m[2] as SideFigure['pose'] })
+  })
+  loaded = { crowd: figures, sideline, trees, cars }
 }
 
 /**

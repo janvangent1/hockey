@@ -9,6 +9,7 @@ import { ModelBody, type BodyTemplate } from './body'
 import { FLUO, FLUO_GEAR, FLUO_KITS, fluoMat, glowing, STICKERS } from './glow'
 import { lookOf } from '../sim/looks'
 import { mergeParts } from './merge'
+import { glowStickGeometry, stickGeometry, stickMaterial } from './stick'
 import { footPhase, legPhase, newFeet, newStride, strideFor } from './gait'
 
 /*
@@ -70,7 +71,7 @@ BOXLIMB.translate(0, 0.5, 0)
 const JOINT = new THREE.SphereGeometry(1, 16, 12)
 const UP = new THREE.Vector3(0, 1, 0)
 
-function part(geo: THREE.BufferGeometry, m: THREE.Material, shadow = true): THREE.Mesh {
+function part(geo: THREE.BufferGeometry, m: THREE.Material | THREE.Material[], shadow = true): THREE.Mesh {
   const x = new THREE.Mesh(geo, m)
   x.castShadow = shadow
   return x
@@ -164,13 +165,27 @@ function copyInto(out: Pose, src: Pose): Pose {
 
 const DOWN = new THREE.Vector3(0, -1, 0)
 
-const READY = pose({})
-const RUN = pose({ hx: 0.55, hy: 0.25, hz: 0.42, gx: 0.05, gy: 0.95, gz: 0.32, lean: 0.3, crouch: 0.04, rightT: 0.02, oneHand: 1, roll: 0.3 })
+/*
+ * The ready stance, as real field players stand: knees bent, the back inclined forward 35-40°,
+ * both arms in front of the body. The left hand at the top of the grip in front of the belly, a
+ * little left of centre; the right hand some 30 cm lower, the right shoulder dropped and turned
+ * forward to reach it; the stick sloping forward and down at
+ * about 50° to a blade flat on the turf some 0.85 m in front of and right of the feet.
+ */
+const READY = pose({ hx: 0.88, hy: 0.04, hz: 0.24, gx: 0.48, gy: 0.8, gz: -0.12, lean: 0.78, crouch: 0.25, rightT: 0.37, yaw: 0.22, tilt: 0.12 })
+/** Far from play: the same grip, standing taller, the blade a little closer. */
+const RELAXED = pose({ hx: 0.74, hy: 0.04, hz: 0.24, gx: 0.34, gy: 0.98, gz: -0.04, lean: 0.36, crouch: 0.06, rightT: 0.24 })
+/**
+ * Sprinting without the ball: the stick in the right hand just below the top, the hand at the
+ * hip and a little in front, the shaft pointing forward and down (the blade at knee height); the
+ * left arm pumps.
+ */
+const RUN = pose({ hx: 0.84, hy: 0.36, hz: 0.36, gx: 0.0, gy: 1.06, gz: 0.27, lean: 0.42, crouch: 0.06, rightT: 0.02, oneHand: 1, roll: 0.3 })
 const GK_READY = pose({ hx: 0.62, hy: 0.05, hz: 0.42, gx: 0.3, gy: 0.75, gz: 0.4, lean: 0.5, crouch: 0.26, rightT: 0.1, oneHand: 1 })
-const ADDRESS = pose({ hx: 0.62, hy: 0.05, hz: 0.22, gx: 0.32, gy: 0.85, gz: 0.32, lean: 0.52, crouch: 0.16, rightT: 0.1, yaw: -0.1 })
-const BACK_TOP = pose({ hx: -0.45, hy: 1.6, hz: 0.62, gx: 0.06, gy: 1.12, gz: 0.4, lean: 0.42, yaw: -0.7, crouch: 0.2, rightT: 0.08, roll: 0.2 })
-const IMPACT = pose({ hx: 0.74, hy: 0.04, hz: 0.1, gx: 0.55, gy: 0.82, gz: 0.18, lean: 0.58, yaw: 0.05, crouch: 0.22, rightT: 0.08, shift: 0.12 })
-const FOLLOW = pose({ hx: 1.45, hy: 1.25, hz: -0.5, gx: 0.6, gy: 1.25, gz: -0.08, lean: 0.32, yaw: 0.65, crouch: 0.1, rightT: 0.08, shift: 0.18, roll: -0.3 })
+const ADDRESS = pose({ hx: 0.62, hy: 0.05, hz: 0.22, gx: 0.32, gy: 0.85, gz: 0.32, lean: 0.62, crouch: 0.2, rightT: 0.1, yaw: -0.1 })
+const BACK_TOP = pose({ hx: -0.45, hy: 1.6, hz: 0.62, gx: 0.06, gy: 1.12, gz: 0.4, lean: 0.5, yaw: -0.7, crouch: 0.22, rightT: 0.08, roll: 0.2 })
+const IMPACT = pose({ hx: 0.74, hy: 0.04, hz: 0.1, gx: 0.55, gy: 0.82, gz: 0.18, lean: 0.66, yaw: 0.05, crouch: 0.25, rightT: 0.08, shift: 0.12 })
+const FOLLOW = pose({ hx: 1.45, hy: 1.25, hz: -0.5, gx: 0.6, gy: 1.25, gz: -0.08, lean: 0.45, yaw: 0.65, crouch: 0.16, rightT: 0.08, shift: 0.18, roll: -0.3 })
 const PUSH_OUT = pose({ hx: 1.3, hy: 0.12, hz: 0.0, gx: 0.8, gy: 0.9, gz: 0.08, lean: 0.68, crouch: 0.26, rightT: 0.4, shift: 0.3, yaw: 0.2 })
 const LUNGE = pose({ hx: 1.65, hy: 0.04, hz: -0.25, gx: 0.9, gy: 0.55, gz: -0.05, roll: 1.4, lean: 0.85, crouch: 0.3, shift: 0.42, rightT: 0.36, yaw: 0.3 })
 const STUMBLE = pose({ hx: 0.35, hy: 0.7, hz: 0.45, gx: -0.05, gy: 1.15, gz: 0.3, lean: 0.02, crouch: 0.04, shift: -0.22, yaw: -0.35, tilt: 0.16 })
@@ -368,6 +383,16 @@ export class Rig {
   private mvx = 0
   private mvz = 0
   private lastX = NaN
+  /** Acceleration in the body's frame (smoothed): forward (+X) and sideways to the right (+Z). */
+  private accF = 0
+  private accR = 0
+  /** Per foot: where it was planted on the turf (world x, z) and how far the drawn foot is moved
+   * from its gait position to stay there (player-local x, z), so a turning or slowing body
+   * doesn't drag its standing foot over the ground. */
+  private readonly plant = [
+    { on: false, x: 0, z: 0, ox: 0, oz: 0 },
+    { on: false, x: 0, z: 0, ox: 0, oz: 0 },
+  ]
   /** The facing the body is drawn with (follows the sim's, see `update`). */
   private shownFacing = NaN
 
@@ -598,29 +623,20 @@ export class Rig {
     }
 
     // Stick: shaft along local -Y from the grip (origin) to the heel, hook at the bottom.
-    const shaftMat = mat(0x1b1b1b, 0.4)
-    const shaft = part(new THREE.CylinderGeometry(0.019, 0.017, STICK_LEN, 8), shaftMat)
-    shaft.position.y = -STICK_LEN / 2
-    this.stick.add(shaft)
-    // In fluo: fluo stickers on the stick (a colour of their own per player) and a glowing grip.
+    // A composite stick with the team's colour in its graphic (stick.ts); in fluo the older one,
+    // with fluo stickers (a colour of their own per player) and a glowing grip.
     const fluo = glowing()
-    const sticker = fluo ? fluoMat(STICKERS[p.number % STICKERS.length]) : null
-    const grip = part(new THREE.CylinderGeometry(0.024, 0.024, 0.26, 8), fluo ? fluoMat(FLUO.white, 0.6) : mat(0xe8e8e8, 0.85), false)
-    grip.position.y = -0.13
-    this.stick.add(grip)
-    const accent = part(new THREE.CylinderGeometry(0.021, 0.021, 0.18, 8), sticker ?? mat(kit.stick, 0.35), false)
-    accent.position.y = -STICK_LEN * 0.62
-    this.stick.add(accent)
-    // The hook: a short curve forward and up from the heel.
-    const hook = part(new THREE.TorusGeometry(0.055, 0.022, 6, 12, Math.PI * 0.9), sticker ?? mat(kit.stick === 0x1d1d1d ? 0x444444 : kit.stick, 0.35))
-    hook.position.set(0.055, -STICK_LEN + 0.01, 0)
-    hook.rotation.z = Math.PI
-    this.stick.add(hook)
-    const toe = part(new THREE.CapsuleGeometry(0.021, 0.05, 4, 6), sticker ?? mat(kit.stick, 0.35), false)
-    toe.position.set(0.11, -STICK_LEN + 0.05, 0)
-    this.stick.add(toe)
-    // One draw call for the whole stick.
-    mergeParts(this.stick, 0.4)
+    if (!fluo) {
+      // Too dark a stick colour (navy, black) wouldn't show on the black carbon: the shirt's then.
+      const c = new THREE.Color(kit.stick)
+      const accent = c.r * 0.3 + c.g * 0.59 + c.b * 0.11 < 0.25 ? kit.shirt : kit.stick
+      this.stick.add(part(stickGeometry(accent, STICK_LEN), stickMaterial()))
+    } else {
+      // The same stick, its grip and pinstripe glowing pale violet and the band and toe in the
+      // player's own fluo sticker colour; the carbon stays dark.
+      const sticker = STICKERS[p.number % STICKERS.length]
+      this.stick.add(part(glowStickGeometry(sticker, STICK_LEN), [stickMaterial(), fluoMat(FLUO.white, 0.6), fluoMat(sticker)]))
+    }
     this.root.add(this.stick)
 
     // Ground aim arrow.
@@ -797,7 +813,7 @@ export class Rig {
   }
 
   /** The pose the player holds when no action is playing. */
-  private basePose(p: Player, match: Match, speed: number, out: Pose): Pose {
+  private basePose(p: Player, match: Match, speed: number, ballLocal: THREE.Vector3, out: Pose): Pose {
     const isMe = p.index === match.controlled
     if (isMe && (match.charging || match.passCharging)) {
       // Backswing grows with the charge, whichever button is held.
@@ -826,24 +842,33 @@ export class Rig {
       // Indian dribble: the blade sweeps across the ball and flips between forehand and reverse.
       const s = Math.sin(this.dribble)
       // Written field by field: this runs every frame for every player, so no new objects.
+      // The top hand stays in front of the belly and turns the stick; the blade sweeps across in
+      // front and to the right of the feet, the body low over the ball.
       copyInto(out, READY)
-      out.hx = 0.66
+      out.hx = 0.74
       out.hy = 0.04
-      out.hz = s * 0.2
-      out.gx = 0.34
-      out.gy = 0.95
-      out.gz = 0.12 + s * 0.06
+      out.hz = 0.12 + s * 0.24
+      out.gx = 0.48
+      out.gy = 0.82
+      out.gz = -0.1 - s * 0.05
       out.roll = Math.tanh(Math.cos(this.dribble) * 3) * 1.25
-      out.lean = 0.5
-      out.crouch = 0.14
-      out.rightT = 0.3
+      out.lean = 0.76
+      out.crouch = 0.2
+      out.rightT = 0.37
       return out
     }
     if (this.gk) return copyInto(out, GK_READY)
     // Sprinting without the ball: stick in the right hand, left arm pumping.
+    // Close to the ball the stance is low and ready; far from play the player stands taller.
+    const near = Math.hypot(ballLocal.x, ballLocal.z)
+    const alert = Math.min(1, Math.max(0, 1 - (near - 8) / 18))
+    mix(RELAXED, READY, alert, out)
     const run = Math.min(1, Math.max(0, (speed - 4.5) / 2.5))
-    mix(READY, RUN, run, out)
+    mix(out, RUN, run, out)
     out.hz += Math.sin(this.gait) * 0.06 * (1 - run)
+    // The stick arm swings a little with the stride while sprinting.
+    out.hx += Math.sin(this.gait) * 0.1 * run
+    out.gx += Math.sin(this.gait) * 0.06 * run
     return out
   }
 
@@ -872,8 +897,18 @@ export class Rig {
         this.mvz = 0
       } else {
         const a = Math.min(1, dt * 14)
+        const ox = this.mvx
+        const oz = this.mvz
         this.mvx += (dx / dt - this.mvx) * a
         this.mvz += (dz / dt - this.mvz) * a
+        // Acceleration, turned into the body's frame: leaning into turns and into a sprint.
+        const ax = (this.mvx - ox) / dt
+        const az = (this.mvz - oz) / dt
+        const c = Math.cos(this.shownFacing)
+        const sn = Math.sin(this.shownFacing)
+        const b = Math.min(1, dt * 4)
+        this.accF += (ax * c + az * sn - this.accF) * b
+        this.accR += (-ax * sn + az * c - this.accR) * b
       }
       this.lastX = p.x
       this.lastZ = p.z
@@ -887,7 +922,7 @@ export class Rig {
     this.dribble += dt * (6 + speed * 0.9)
 
     // Choose the pose: an action timeline if one is playing, else the base pose.
-    const base = this.basePose(p, match, speed, this.baseBuf)
+    const base = this.basePose(p, match, speed, ballLocal, this.baseBuf)
     let target = base
     if (this.action) {
       const a = this.action
@@ -913,7 +948,13 @@ export class Rig {
     // Hips.
     // The hips dip while a foot carries the body and float up in between (in the air when running).
     const dip = Math.max(_feet[0].load, _feet[1].load) * (0.015 + speed * 0.006) * Math.min(1, speed / 1.2)
-    this.P.set(ps.shift * 0.6, this.hipH - ps.crouch - (this.gk ? 0.04 : 0) - dip - 0.012 * k, 0)
+    // Leaning into a turn: the body banks towards the inside (as far as the sideways pull asks,
+    // up to about 17°): the hips move in over the feet and the back tilts with them. Speeding up
+    // bends the body forward; braking straightens it.
+    const moving = Math.min(1, speed / 2) * (1 - this.kneel)
+    const bank = Math.max(-0.3, Math.min(0.3, Math.atan(this.accR / 9.81))) * moving
+    const drive = Math.max(-0.16, Math.min(0.22, this.accF * 0.03)) * moving
+    this.P.set(ps.shift * 0.6, this.hipH - ps.crouch - (this.gk ? 0.04 : 0) - dip - 0.012 * k, Math.sin(bank) * this.hipH * 0.7)
     // Celebrations: a jump lifts the whole body; a knee slide brings the hips down to the knees.
     const standingY = this.P.y
     this.P.y += this.hop
@@ -923,15 +964,15 @@ export class Rig {
     // in the air above a kneeling player.
     const bodyRise = this.P.y - standingY
     const bodyBack = -0.18 * this.kneel
-    this.shorts.position.set(this.P.x, this.P.y - 0.035, 0)
+    this.shorts.position.set(this.P.x, this.P.y - 0.035, this.P.z)
     this.shorts.rotation.set(0, ps.yaw * 0.3, -(ps.lean + k * 0.08) * 0.25)
 
     // Upper body.
     this.spine.position.copy(this.P)
-    const spineTilt = ps.tilt + Math.sin(this.gait) * 0.04 * k
+    const spineTilt = ps.tilt + Math.sin(this.gait) * 0.04 * k + bank * 0.4
     const spineYaw = ps.yaw + Math.sin(this.gait) * 0.08 * k * (1 - this.oneHand * 0.3)
     // On the knees the back leans backwards, arms in the air.
-    const spineLean = ps.lean + k * 0.08 + (-0.3 - ps.lean - k * 0.08) * this.kneel
+    const spineLean = ps.lean + k * 0.08 + drive + (-0.3 - ps.lean - k * 0.08) * this.kneel
     this.spine.rotation.set(spineTilt, spineYaw, -spineLean, 'YZX')
     this.spine.updateMatrix()
     // Head keeps an eye on the ball.
@@ -1014,7 +1055,7 @@ export class Rig {
     for (let i = 0; i < 2; i++) {
       const side = i === 0 ? -1 : 1
       const leg = this.legs[i]
-      this.hip.set(this.P.x, this.P.y - 0.06, side * (this.gk ? 0.13 : 0.1))
+      this.hip.set(this.P.x, this.P.y - 0.06, this.P.z + side * (this.gk ? 0.13 : 0.1))
       const foot = _feet[i]
       const along = foot.along
       const lift = foot.up
@@ -1025,6 +1066,38 @@ export class Rig {
       let fz = side * width + lvz * along * 0.6
       fz = side < 0 ? Math.min(fz, -0.06) : Math.max(fz, 0.06)
       let fy = 0.045 + lift + this.hop
+      // A foot on the ground stays where it was put down; once lifted it eases back to its stride.
+      const pl = this.plant[i]
+      if (foot.load > 0 && speed > 0.3 && !jumped && this.hop === 0 && this.kneel === 0 && dt > 0) {
+        const c = Math.cos(this.shownFacing)
+        const sn = Math.sin(this.shownFacing)
+        if (!pl.on) {
+          pl.on = true
+          pl.x = p.x + fx * c - fz * sn
+          pl.z = p.z + fx * sn + fz * c
+        }
+        const wx = pl.x - p.x
+        const wz = pl.z - p.z
+        const lx = wx * c + wz * sn
+        const lz = -wx * sn + wz * c
+        if (Math.hypot(lx - fx, lz - fz) > 0.3) {
+          // Too far from where the stride wants it (a sharp turn): a quick step to put it down again.
+          pl.x = p.x + fx * c - fz * sn
+          pl.z = p.z + fx * sn + fz * c
+          pl.ox = 0
+          pl.oz = 0
+        } else {
+          pl.ox = lx - fx
+          pl.oz = lz - fz
+        }
+      } else {
+        pl.on = false
+        const e = jumped ? 1 : Math.min(1, dt * 10)
+        pl.ox -= pl.ox * e
+        pl.oz -= pl.oz * e
+      }
+      fx += pl.ox
+      fz += pl.oz
       // Goalkeeper kick save: the leg on the ball side shoots out.
       if (this.action?.kind === 'save' && side === this.action.side) {
         const u = Math.sin(Math.min(1, this.action.t / 0.45) * Math.PI)

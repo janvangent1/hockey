@@ -608,15 +608,22 @@ function qualityChecks(failures: string[]): void {
     /** At level 0 frames take this long (a slow card); each level lower 20 % less. */
     slowMs?: number
     seconds?: number
+    /** Level for a first visit (onboard graphics). */
+    firstLevel?: number
+    /** Whether play is stopped at this time, s from the start (default: always). */
+    calm?: (s: number) => boolean
+    /** Storage shared between visits. */
+    store?: Map<string, string>
   }
   const cost = 1.8
   const run = (c: Case) => {
-    const store = new Map<string, string>()
+    const store = c.store ?? new Map<string, string>()
     if (c.saved !== undefined) store.set('fieldhockey.quality', c.saved)
     const storage = { getItem: (k: string) => store.get(k) ?? null, setItem: (k: string, v: string) => void store.set(k, v), removeItem: (k: string) => void store.delete(k) }
     let now = 1000
     const levels: number[] = []
-    const q = new AutoQuality({ apply: (l) => levels.push(l), notify: () => {}, ultraCost: () => cost }, c.computer ?? true, { storage, search: '', now })
+    const q = new AutoQuality({ apply: (l) => levels.push(l), notify: () => {}, ultraCost: () => cost }, c.computer ?? true, { storage, search: '', now, firstLevel: c.firstLevel })
+    const start = now
     const quiet = console.info
     console.info = () => {}
     try {
@@ -631,6 +638,7 @@ function qualityChecks(failures: string[]): void {
         // Frames come at the screen's rhythm: every refresh, or every 2nd, 3rd ... when late.
         const ms = Math.max(Math.ceil(work / refresh - 1e-9) * refresh, refresh, cap)
         now += ms
+        if (c.calm) q.setCalm(c.calm((now - start) / 1000))
         if (q.shouldDraw(now)) q.sample(now, ms, gpu)
       }
     } finally {
@@ -675,4 +683,21 @@ function qualityChecks(failures: string[]): void {
   check('quality: a tablet with a saved ultra starts at level 0', !r.levels.includes(-1) && r.level === 0, failures, show(r))
   r = run({ gpu0: NaN, computer: false, slowMs: 30 })
   check('quality: a slow tablet still steps down without the card\'s time', r.level >= 2, failures, show(r))
+  // Onboard graphics: level 0 too slow, level 1 just smooth. A first visit starts at level 2.
+  const onboard: Case = { gpu0: NaN, slowMs: 20, seconds: 600 }
+  r = run({ ...onboard, firstLevel: 2 })
+  check('quality: a first visit on onboard graphics starts at its first level', r.levels[0] === 2, failures, show(r))
+  // While the ball is in play quality never goes up (each step up is a hitch the player feels).
+  r = run({ ...onboard, firstLevel: 2, calm: () => false })
+  check('quality: no step up while the ball is in play', r.levels.every((l) => l >= 2), failures, show(r))
+  r = run({ ...onboard, firstLevel: 2, calm: (s) => s % 60 > 50 })
+  check('quality: steps up during stoppages', r.level <= 1, failures, show(r))
+  // A level that failed is tried again at most twice, not over and over.
+  const store = new Map<string, string>()
+  r = run({ ...onboard, store })
+  const tries = (x: ReturnType<typeof run>) => x.levels.slice(1).filter((l) => l === 0).length
+  check('quality: a too-heavy level is retried at most twice in ten minutes', tries(r) <= 2 && r.level === 1, failures, show(r))
+  // The next visit remembers it and tries it only once more.
+  r = run({ ...onboard, store, seconds: 300 })
+  check('quality: the next visit retries a remembered failure only once', tries(r) <= 1 && r.level === 1, failures, show(r))
 }

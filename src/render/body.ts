@@ -815,6 +815,8 @@ const _t2 = new THREE.Vector3()
 const _t3 = new THREE.Vector3()
 
 /** Most the shoulder (clavicle) swings towards a far hand target (radians). */
+/** Share of the forward lean taken by the pelvis (the rest bends the spine). */
+const HIP_HINGE = 0.55
 const MAX_SHOULDER_REACH = 0.3
 /** Most the forearm turns about its own axis (radians); beyond this the wrist would look broken. */
 const MAX_FOREARM_ROLL = 1.7
@@ -827,6 +829,43 @@ const CURL_GRIP = [1.15, 1.35, 0.9]
 const CURL_OPEN = [0.06, 0.1, 0.06]
 /** Thumb joints [base, middle, tip]: how far each swings in to wrap the shaft (radians). */
 const THUMB_WRAP = [0.75, 0.75, 0.6]
+/*
+ * The realistic hands close round a hockey shaft (about 3.5 x 2.5 cm) as a real grip does: the
+ * knuckles bend about 60°, the middle joints about 80° and the tips about 40°, so the fingers lie
+ * round the shaft instead of clenching into a fist beside it (angles on top of the rest pose).
+ */
+const REAL_CURL_GRIP = [0.75, 1.3, 0.65]
+/**
+ * Where the shaft runs through that closed hand, as fractions of the wrist-to-knuckle length:
+ * along the fingers (just short of the knuckles) and off the palm towards the fingers.
+ */
+const REAL_FIST_ALONG = 0.9
+/**
+ * The shaft runs diagonally across a real grip, from the heel of the hand to the base of the
+ * index finger (more so in the top hand): the fingers lean that far (radians) towards the blade.
+ * The wrist then follows the forearm instead of bending sharply.
+ */
+const REAL_GRIP_DIAGONAL = [0.8, 0.45]
+const REAL_FIST_OFF_PALM = 0.24
+/**
+ * The realistic thumb round the shaft, per hand [top, bottom] and joint: the direction each thumb
+ * bone points, in the hand's frame (x out of the palm, y along the fingers, z towards the thumb;
+ * the shaft runs along z tilted towards y by REAL_GRIP_DIAGONAL). The thumb comes up from the
+ * heel of the hand, wraps round the far side of the shaft and lies along it towards the blade,
+ * its tip against the index finger; in the bottom hand it wraps further round.
+ */
+const REAL_THUMB_DIRS: [number, number, number][][] = [
+  [
+    [0.45, 0.85, 0.27],
+    [0.73, 0.61, -0.32],
+    [0.15, 0.7, 0.7],
+  ],
+  [
+    [0.45, 0.85, 0.27],
+    [0.75, 0.55, -0.35],
+    [0.3, 0.45, 0.84],
+  ],
+]
 
 /** Recompute one object's world matrix from its (already fresh) parent. */
 function upd(o: THREE.Object3D): void {
@@ -910,9 +949,15 @@ export class ModelBody {
   /** Finger and thumb joints per hand [left, right] (with the local axis each bends about), and the curl they were last set to. */
   private readonly hands: {
     fingers: { bone: THREE.Bone; rest: THREE.Quaternion; joint: number; axis: THREE.Vector3 }[]
-    thumbs: { bone: THREE.Bone; rest: THREE.Quaternion; axis: THREE.Vector3 }[]
+    thumbs: { bone: THREE.Bone; rest: THREE.Quaternion; axis: THREE.Vector3; grip: THREE.Quaternion | null }[]
     curl: number
   }[] = []
+  /** Where the shaft runs through a closed hand: along the fingers from the wrist, and off the palm. */
+  private fistAlong = FIST_ALONG
+  private fistOffPalm = FIST_OFF_PALM
+  /** Finger curl angles of the closed hand, per joint. */
+  private curlGrip = CURL_GRIP
+  private gripDiagonal = [0, 0]
   /**
    * Per hand: the turn from the frame the hand code works in (Y along the fingers, Z to the thumb
    * side) to the hand bone's own axes, and back. Identity on the Quaternius skeleton, which has
@@ -1010,17 +1055,61 @@ export class ModelBody {
         const a = new THREE.Vector3().crossVectors(along(b), palm).normalize()
         return a.applyQuaternion(b.getWorldQuaternion(new THREE.Quaternion()).invert())
       }
+      // The model's fingers are spread at rest; in a grip they lie side by side round the shaft.
+      // Turn each finger at its knuckle (about the palm's normal) to run parallel to the middle
+      // finger, converging a little towards it.
+      const handQ = real ? bone(`hand_${side}`).getWorldQuaternion(new THREE.Quaternion()).multiply(this.handFixInv[i]) : null
+      const handQi = handQ ? handQ.clone().invert() : null
+      const middleZ = real ? wp(`middle_01_${side}`).sub(wp(`hand_${side}`)).applyQuaternion(handQi as THREE.Quaternion).z : 0
+      const closeSpread = (b: THREE.Bone) => {
+        const q = handQ as THREE.Quaternion
+        const d = along(b).applyQuaternion(handQi as THREE.Quaternion)
+        const knuckleZ = b.getWorldPosition(new THREE.Vector3()).sub(wp(`hand_${side}`)).applyQuaternion(handQi as THREE.Quaternion).z
+        const want = new THREE.Vector3(d.x, d.y, -(knuckleZ - middleZ) * 4).normalize()
+        const turn = new THREE.Quaternion().setFromUnitVectors(d.normalize().applyQuaternion(q), want.applyQuaternion(q))
+        rotWorld(b, turn)
+        b.updateMatrixWorld(true)
+      }
+      // Realistic fingers all bend about the same axis, square to the middle finger: curled round
+      // the shaft they keep converging, so they lie side by side instead of fanning out again.
+      const fingerBend = (b: THREE.Bone) => {
+        const y = new THREE.Vector3(0, 1, 0).applyQuaternion(handQ as THREE.Quaternion)
+        return y.cross(palm).normalize().applyQuaternion(b.getWorldQuaternion(new THREE.Quaternion()).invert())
+      }
       const fingers: { bone: THREE.Bone; rest: THREE.Quaternion; joint: number; axis: THREE.Vector3 }[] = []
       for (const f of FINGERS) {
         for (let j = 0; j < 3; j++) {
           const b = this.bones.get(`${f}_0${j + 1}_${side}`)
-          if (b) fingers.push({ bone: b, rest: b.quaternion.clone(), joint: j, axis: bend(b, new THREE.Vector3(1, 0, 0)) })
+          if (b && real && j === 0) closeSpread(b)
+          if (b) fingers.push({ bone: b, rest: b.quaternion.clone(), joint: j, axis: real ? fingerBend(b) : bend(b, new THREE.Vector3(1, 0, 0)) })
         }
       }
-      const thumbs: { bone: THREE.Bone; rest: THREE.Quaternion; axis: THREE.Vector3 }[] = []
+      const thumbs: { bone: THREE.Bone; rest: THREE.Quaternion; axis: THREE.Vector3; grip: THREE.Quaternion | null }[] = []
       for (let j = 1; j <= 3; j++) {
         const b = this.bones.get(`thumb_0${j}_${side}`)
-        if (b) thumbs.push({ bone: b, rest: b.quaternion.clone(), axis: bend(b, new THREE.Vector3(0, 0, 1)) })
+        if (b) thumbs.push({ bone: b, rest: b.quaternion.clone(), axis: bend(b, new THREE.Vector3(0, 0, 1)), grip: null })
+      }
+      if (real && thumbs.length === 3) {
+        // The thumb round the shaft: turn each joint (base first) so its bone points the way
+        // REAL_THUMB_DIRS gives in the hand's frame; keep the result as its grip rotation.
+        const mirror = side === 'l' ? 1 : -1
+        thumbs.forEach((t, j) => {
+          const [x, y, z] = REAL_THUMB_DIRS[i][j]
+          const want = new THREE.Vector3(x * mirror, y, z).applyQuaternion(handQ as THREE.Quaternion).normalize()
+          const turn = new THREE.Quaternion().setFromUnitVectors(along(t.bone), want)
+          rotWorld(t.bone, turn)
+          t.bone.updateMatrixWorld(true)
+        })
+        for (const t of thumbs) t.grip = t.bone.quaternion.clone()
+        for (const t of thumbs) t.bone.quaternion.copy(t.rest)
+        bone(`hand_${side}`).updateMatrixWorld(true)
+        if (i === 0) {
+          const palmLen = wp(`middle_01_${side}`).distanceTo(wp(`hand_${side}`))
+          this.fistAlong = REAL_FIST_ALONG * palmLen
+          this.fistOffPalm = REAL_FIST_OFF_PALM * palmLen
+          this.curlGrip = REAL_CURL_GRIP
+          this.gripDiagonal = REAL_GRIP_DIAGONAL
+        }
       }
       this.hands.push({ fingers, thumbs, curl: -1 })
     })
@@ -1125,7 +1214,9 @@ export class ModelBody {
     const parent = pelvis.parent as THREE.Object3D
     pelvis.position.copy(toWorld(this.tmp.copy(p.hip)).applyMatrix4(_m.copy(parent.matrixWorld).invert()))
     upd(pelvis)
-    local(0, p.yaw * 0.3, -p.lean * 0.3, _hip)
+    // Bending forward is mostly a hinge at the hips (the pelvis tips, the back stays fairly
+    // straight), as in a hockey player's low stance; the spine takes the rest.
+    local(0, p.yaw * 0.3, -p.lean * HIP_HINGE, _hip)
     rotWorld(pelvis, _hip)
     local(p.tilt, p.yaw, -p.lean, _tot)
     _tot.multiply(_hip.invert())
@@ -1245,7 +1336,7 @@ export class ModelBody {
       if (dir.lengthSq() < 1e-6) break
       dir.normalize()
       const palm = this.palmFor(left, s, _hp)
-      const wrist = _t2.copy(at).addScaledVector(dir, -FIST_ALONG).addScaledVector(palm, -FIST_OFF_PALM)
+      const wrist = _t2.copy(at).addScaledVector(dir, -this.fistAlong).addScaledVector(palm, -this.fistOffPalm)
       if (wrist.distanceTo(sh) <= arm) break
       const next = t + step
       if (next < tMin || (step > 0 ? next > toNearest : next < toNearest)) break
@@ -1258,21 +1349,27 @@ export class ModelBody {
     along.addScaledVector(s, -along.dot(s))
     if (along.lengthSq() < 1e-6) along.set(1, 0, 0)
     along.normalize()
-    reach(_wrist.copy(g).addScaledVector(along, -FIST_ALONG))
+    reach(_wrist.copy(g).addScaledVector(along, -this.fistAlong))
     // Then follow the forearm as it ended up, place the wrist so the shaft sits in the fist, and
     // settle the arm there.
     this.squareTo(s)
     const palm = this.palmFor(left, s, _hp)
-    reach(_wrist.copy(g).addScaledVector(this.handDir, -FIST_ALONG).addScaledVector(palm, -FIST_OFF_PALM))
+    const diag = this.gripDiagonal[i]
+    const cd = Math.cos(diag)
+    const sd = Math.sin(diag)
+    // The fingers' direction with the diagonal grip: leaning towards the blade.
+    const fingers = _t1.copy(this.handDir).multiplyScalar(cd).addScaledVector(s, sd)
+    reach(_wrist.copy(g).addScaledVector(fingers, -this.fistAlong).addScaledVector(palm, -this.fistOffPalm))
     // The fingers point from where the wrist really ended up to the shaft, so the fist lands on it.
-    const toShaft = _t2.copy(g).addScaledVector(palm, -FIST_OFF_PALM).sub(this.end)
+    const toShaft = _t2.copy(g).addScaledVector(palm, -this.fistOffPalm).sub(this.end)
     toShaft.addScaledVector(s, -toShaft.dot(s))
     if (toShaft.lengthSq() > 1e-6) this.handDir.copy(toShaft.normalize())
     this.palmFor(left, s, palm)
     this.forearmAxis(lower, hand)
-    // The hand's wanted orientation: bone Y along the fingers, Z (thumb side) down the shaft.
-    _hz.copy(s)
-    _hy.copy(this.handDir)
+    // The hand's wanted orientation: bone Y along the fingers, Z (thumb side) down the shaft,
+    // both turned about the palm's normal by the diagonal of the grip.
+    _hz.copy(s).multiplyScalar(cd).addScaledVector(this.handDir, -sd)
+    _hy.copy(this.handDir).multiplyScalar(cd).addScaledVector(s, sd)
     _hx.crossVectors(_hy, _hz)
     _hm.makeBasis(_hx, _hy, _hz)
     const want = this.wantQ.setFromRotationMatrix(_hm).premultiply(_rq)
@@ -1314,7 +1411,7 @@ export class ModelBody {
     if (Math.abs(h.curl - a) < 0.02) return
     h.curl = a
     for (const f of h.fingers) {
-      const angle = CURL_OPEN[f.joint] + (CURL_GRIP[f.joint] - CURL_OPEN[f.joint]) * a
+      const angle = CURL_OPEN[f.joint] + (this.curlGrip[f.joint] - CURL_OPEN[f.joint]) * a
       // Local X bends a finger joint towards the palm.
       f.bone.quaternion.copy(f.rest).multiply(_q.setFromAxisAngle(f.axis, angle))
     }
@@ -1322,6 +1419,10 @@ export class ModelBody {
     h.thumbs.forEach((t, j) => {
       t.bone.quaternion.copy(t.rest)
       if (a <= 0) return
+      if (t.grip) {
+        t.bone.quaternion.slerp(t.grip, a)
+        return
+      }
       // The thumb's local Z lines up with the fingers' bend axis: same sense as their curl.
       t.bone.quaternion.multiply(_q.setFromAxisAngle(t.axis, THUMB_WRAP[j] * a))
     })
