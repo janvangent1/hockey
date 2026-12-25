@@ -21,6 +21,7 @@ import { addSideBoards, buildHall } from './hall'
 import { FLUO, fluoMat, glowing } from './glow'
 import { useEnvironment } from './envlight'
 import { Floodlit, floodPools } from './floodlit'
+import { wetPlayers } from './wetness'
 
 /** How much of the venue's hemisphere light stays while the environment lights the scene. */
 const HEMI_WITH_ENV = 0.1
@@ -58,11 +59,14 @@ function weatherVenue(v: Venue): Venue {
     return {
       ...v,
       ...wet,
-      // Not black: a deep blue sky, paler towards the horizon where the town's light glows.
-      skyTop: WEATHER.rain ? 0x151c2c : 0x0f1d3d,
-      skyHorizon: WEATHER.rain ? 0x333a4a : 0x2e3a58,
-      // Beyond the floodlit pitch the night takes over (the fog darkens the trees and buildings).
-      fog: WEATHER.rain ? 0x232a3a : 0x161f36,
+      // Not black: a deep blue sky, paler towards the horizon where the town's light glows. (The
+      // sky shader shows these darker than written, as if they were linear: they show as about
+      // #0c1630 and #26304a; low rain clouds catch more of the light.)
+      skyTop: WEATHER.rain ? 0x5d6678 : 0x3d5378,
+      skyHorizon: WEATHER.rain ? 0x7c8393 : 0x6c7893,
+      // Beyond the floodlit pitch the night takes over (the fog darkens the trees and buildings),
+      // in the colour the sky shows at the horizon.
+      fog: WEATHER.rain ? 0x30374a : 0x232d48,
       sun: 0xf2f5ff,
       sunIntensity: WEATHER.rain ? 2.1 : 2.4,
       // The floodlights stand along both sides; together they light from high above.
@@ -78,9 +82,11 @@ function weatherVenue(v: Venue): Venue {
   return {
     ...v,
     ...wet,
-    skyTop: 0x5d6875,
-    skyHorizon: 0xaab3bc,
-    fog: 0xa3acb5,
+    // A bright, even grey (shown as about #8a929c overhead and #b4bac0 at the horizon, see above),
+    // fading into the mist where the far side of the ground disappears.
+    skyTop: 0xc2c7cd,
+    skyHorizon: 0xdbdee1,
+    fog: 0xaeb4bb,
     sun: 0xe6ecf2,
     sunIntensity: 0.6,
     sunPos: [-6, 80, -14],
@@ -206,7 +212,7 @@ export function buildWorld(scene: THREE.Scene, opponent: OpponentTeam): World {
     }),
   )
   // At night the turf mirrors the dark sky; the lamps' own glints are drawn by Floodlit.
-  if (floodlit) (pitch.material as THREE.MeshStandardMaterial).envMapIntensity = WEATHER.rain ? 0.8 : 0.4
+  if (floodlit) (pitch.material as THREE.MeshStandardMaterial).envMapIntensity = WEATHER.rain ? 0.6 : 0.4
   if (glow) {
     // The fluo tape of the lines lights up (and the dark floor a very little).
     const m = pitch.material as THREE.MeshStandardMaterial
@@ -246,9 +252,10 @@ export function buildWorld(scene: THREE.Scene, opponent: OpponentTeam): World {
     root.add(rain.object)
     parts.push(rain)
   }
-  if (floodlit) {
-    // Glare round the lamp heads, their glints in the turf, the players' several shadows.
-    const lights = new Floodlit(WEATHER.rain, 32)
+  if (floodlit || (!MODE.indoor && WEATHER.rain)) {
+    // Glare round the lamp heads, their glints in the turf, the players' several shadows. On a
+    // dark, rainy day the floodlights are on too (their glints show in the wet turf).
+    const lights = new Floodlit(WEATHER.rain, WEATHER.night, 32)
     root.add(lights.object)
     parts.push({ update: (_dt, match, camera) => lights.update(match, camera), setDetail: (level) => lights.setDetail(level) })
   }
@@ -283,6 +290,9 @@ export function buildWorld(scene: THREE.Scene, opponent: OpponentTeam): World {
   if (import.meta.env.DEV) Object.assign(window, { bakeExport: () => exportBakeGroups(root), baked, worldRoot: root, lights: { sun, hemi, fill } })
 
   let simple = false
+  // Players are wet in the rain (wetness.ts); checked now and then, as players come and go.
+  const wet = !MODE.indoor && WEATHER.rain
+  let wetCheck = 0
   return {
     root,
     courts: { tennis: [...COURT_SPOTS.tennis], padel: [...COURT_SPOTS.padel] },
@@ -342,6 +352,11 @@ export function buildWorld(scene: THREE.Scene, opponent: OpponentTeam): World {
     },
     update(dt, match, camera) {
       for (const p of parts) p.update(dt, match, camera)
+      wetCheck -= dt
+      if (wetCheck <= 0) {
+        wetCheck = 1.5
+        wetPlayers(scene, wet)
+      }
       fitShadow(camera)
       // Hide whatever stands between a camera behind the goal and the pitch.
       for (const g of ends) g.visible = camera.position.x * g.userData.occluder < PITCH.halfL + 3

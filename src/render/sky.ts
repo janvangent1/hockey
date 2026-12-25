@@ -35,8 +35,8 @@ export interface SkyLook {
  * the clouds are dim, lit from below by the town and the floodlights (a dull grey-violet).
  */
 export function skyLook(rain: boolean, night = false): SkyLook {
-  if (night) return rain ? { cover: 0.9, lit: 0x3a3f4e, shade: 0x1d2230, glow: 0 } : { cover: 0.45, lit: 0x343a52, shade: 0x161c30, glow: 0 }
-  return rain ? { cover: 0.82, lit: 0xb9c1ca, shade: 0x6d7782 } : { cover: 0.36, lit: 0xffffff, shade: 0xa9b4c2 }
+  if (night) return rain ? { cover: 0.9, lit: 0x9397a2, shade: 0x6c7281, glow: 0 } : { cover: 0.45, lit: 0x83889a, shade: 0x535d78, glow: 0 }
+  return rain ? { cover: 0.85, lit: 0xd5d8dd, shade: 0xa9afb7 } : { cover: 0.36, lit: 0xffffff, shade: 0xa9b4c2 }
 }
 
 /**

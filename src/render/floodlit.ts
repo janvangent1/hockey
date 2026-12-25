@@ -83,7 +83,10 @@ function glintTexture(): THREE.CanvasTexture {
     for (let x = 0; x < w; x++) {
       const u = ((x + 0.5) / w - 0.5) * 2
       const v = ((y + 0.5) / h - 0.5) * 2
-      const a = Math.exp(-3.2 * u * u) * Math.exp(-2.6 * v * v) * (1 - Math.abs(v))
+      // Narrower and fainter at the camera's end (v < 0 after the turn), which perspective widens.
+      const t = (v + 1) / 2
+      const halfWidth = 0.35 + 0.65 * t
+      const a = Math.exp(-3.2 * Math.pow(u / halfWidth, 2)) * Math.exp(-2.6 * v * v) * (1 - Math.abs(v)) * (0.4 + 0.6 * t)
       const i = (y * w + x) * 4
       img.data[i] = img.data[i + 1] = img.data[i + 2] = 255
       img.data[i + 3] = Math.round(Math.min(1, a * 1.15) * 255)
@@ -138,12 +141,16 @@ export class Floodlit {
   private readonly up = new THREE.Vector3(0, 1, 0)
   private detail = 0
 
-  /** `wet`: rain; the turf mirrors more and the drops scatter the glare. */
-  constructor(private readonly wet: boolean, players: number) {
+  /**
+   * `wet`: rain; the turf mirrors more and the drops scatter the glare. `night` false: a dark,
+   * rainy day with the floodlights on; their glare is weaker against the grey sky and the soft
+   * daylight leaves no shadows of its own.
+   */
+  constructor(private readonly wet: boolean, private readonly night: boolean, players: number) {
     this.object.userData.dynamic = true
     const glare = new THREE.SpriteMaterial({
       map: glareTexture(),
-      color: LAMP.clone().multiplyScalar(wet ? 1.1 : 1.4),
+      color: LAMP.clone().multiplyScalar(!night ? 0.7 : wet ? 1.1 : 1.4),
       blending: THREE.AdditiveBlending,
       transparent: true,
       depthWrite: false,
@@ -152,7 +159,7 @@ export class Floodlit {
     })
     const glint = new THREE.MeshBasicMaterial({
       map: glintTexture(),
-      color: LAMP.clone().multiplyScalar(wet ? 0.75 : 0.22),
+      color: LAMP.clone().multiplyScalar(!night ? 0.22 : wet ? 0.36 : 0.22),
       blending: THREE.AdditiveBlending,
       transparent: true,
       depthWrite: false,
@@ -182,6 +189,7 @@ export class Floodlit {
       const mesh = new THREE.InstancedMesh(shadowGeo, mat, Math.max(1, players))
       mesh.frustumCulled = false
       mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage)
+      mesh.visible = night
       this.shadows.push(mesh)
       this.object.add(mesh)
     }
@@ -191,7 +199,7 @@ export class Floodlit {
     this.detail = level
     const on = level < OFF_LEVEL
     for (const m of this.glints) m.visible = on
-    for (const m of this.shadows) m.visible = on
+    for (const m of this.shadows) m.visible = on && this.night
   }
 
   update(match: Match, camera: THREE.Camera): void {
@@ -207,7 +215,7 @@ export class Floodlit {
       if (!s.visible) return
       s.position.copy(h.pos).addScaledVector(this.toCam, 2)
       // Grows a little less than with distance, so far lamps still read as bright points.
-      const size = (this.wet ? 15 : 11) * Math.pow(dist / 60, 0.35)
+      const size = (this.wet ? 15 : 11) * (this.night ? 1 : 0.6) * Math.pow(dist / 60, 0.35)
       s.scale.set(size, size, 1)
       ;(s.material as THREE.SpriteMaterial).opacity = facing
     })
@@ -233,13 +241,16 @@ export class Floodlit {
       const strength = inside * lit * (0.35 + 0.65 * graze * graze)
       g.visible = strength > 0.02 && ground > 1
       if (!g.visible) return
-      g.position.set(px, 0.03, pz)
-      g.rotation.y = Math.atan2(dx, dz)
-      // Long towards the camera: a rough, wet surface smears the mirror image along the view.
+      // Long along the view: a rough, wet surface smears the mirror image from the mirror point
+      // out towards the foot of the mast (as street lights in a wet road), little towards the camera.
       const len = (this.wet ? 20 : 13) * (0.6 + 0.4 * graze)
+      const ahead = len * 0.35
+      g.position.set(px + (dx / ground) * ahead, 0.03, pz + (dz / ground) * ahead)
+      g.rotation.y = Math.atan2(dx, dz)
       g.scale.set(this.wet ? 2 : 2.6, 1, len)
       ;(g.material as THREE.MeshBasicMaterial).opacity = strength
     })
+    if (!this.night) return
     // Shadows: away from the nearest masts, longer the farther the mast.
     const players = match.players
     const weights: [number, number, number][] = []
