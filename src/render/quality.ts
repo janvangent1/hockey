@@ -30,9 +30,14 @@
  * time (the screen's refresh, or a cap the browser sets, e.g. 44 per second), and a device that
  * keeps up with that rhythm counts as smooth even when it is slower than 60 per second.
  *
- * A better level that turned out too slow is tried again after a while (20 s, then 1 min). If it
- * is fine then, it stays; when both retries fail it is not tried again during this visit, so the
- * game doesn't keep stuttering on a level the device can't hold. Ultra gets two tries in all.
+ * Stepping up is never done in open play: a switch can cost a hitch (new shaders, a rebuilt
+ * stadium), so a better level is only tried at a stoppage (ball out of play, a goal, a break; see
+ * `setCalm`), and only after about 16 s without a slow window. Stepping down happens when needed.
+ *
+ * A better level that turned out too slow is tried once more after a minute. If it is fine then,
+ * it stays; when the retry fails too it is not tried again during this visit, so the game doesn't
+ * keep stuttering on a level the device can't hold. A failed level is also remembered on the
+ * device for a day: the next visit gives it one retry, after three minutes. Ultra likewise.
  *
  * Every step down is checked. The screen shows frames in fixed steps (60, 30, 20 per second), so
  * one step down does not always help visibly; then the next level is tried, and the next. If even
@@ -40,7 +45,8 @@
  * the frame rate back itself (Energy Saver on battery, a 30 Hz screen, another busy program). The
  * level goes back to where it was and that frame time is remembered as the device's limit, so
  * the game no longer lowers quality for a limit it cannot change.
- * The current level is remembered on the device, so the next visit starts where it ended.
+ * The current level is remembered on the device, so the next visit starts where it ended. A first
+ * visit starts at `firstLevel` (main.ts: a safer level on onboard graphics) and climbs from there.
  */
 export const MAX_QUALITY_LEVEL = 6
 /** From this level, players far from the camera are drawn as the older, lighter model. */
@@ -56,6 +62,12 @@ export const ULTRA_LEVEL = -1
 
 const STORAGE_KEY = 'fieldhockey.quality'
 const CEILING_KEY = 'fieldhockey.qualityCeiling'
+/** Levels that turned out too slow on this device, with when: { level: time in ms since 1970 }. */
+const FAILS_KEY = 'fieldhockey.qualityFails'
+/** How long a failed level is remembered across visits. */
+const FAILS_KEEP_MS = 24 * 3600_000
+/** A level remembered as failed is retried this long into the next visit. */
+const REMEMBERED_RETRY_MS = 180_000
 const WINDOW_FRAMES = 120
 /** Average frame time above this is too slow (ms). At level 5 frames are 33 ms apart on purpose. */
 const SLOW_MS = 24
@@ -63,21 +75,21 @@ const SLOW_MS_HALF_RATE = 45
 /** Average frame time below this counts as smooth (a 60 Hz screen keeping up). */
 const FAST_MS = 17.6
 const FAST_MS_HALF_RATE = 34.5
-/** Smooth windows in a row before trying one level better (about 6 seconds). */
-const FAST_WINDOWS = 3
+/** Windows in a row without a slow one before trying one level better (about 16 seconds). */
+const FAST_WINDOWS = 8
 /** Frames of each window left out as hitches (the slowest 5%). */
 const HITCHES = Math.round(WINDOW_FRAMES * 0.05)
 /** Frame times at or above this can't be told apart from a slow device: no screen limit is assumed. */
 const MAX_SCREEN_MS = 23.5
 /** A step down must make frames at least this much faster (12%) to count as helping. */
 const MUST_IMPROVE = 0.88
-const FIRST_RETRY_MS = 20_000
+const FIRST_RETRY_MS = 60_000
 const RETRY_GROWTH = 3
 /**
  * A level that turned out too slow this often is not tried again during this visit: the first time
- * it was too slow, then the retries after 20 s and after 1 min.
+ * it was too slow, then the retry after a minute.
  */
-const MAX_FAILS = 3
+const MAX_FAILS = 2
 /** Ultra is not needed to play: after two tries that were too slow it is left alone. */
 const MAX_ULTRA_FAILS = 2
 /** A better level tried below the screen's full rate is kept unless frames get this much slower (10%). */
@@ -130,6 +142,8 @@ export interface QualityEnv {
   search: string
   /** The clock's time at the start (performance.now()). */
   now: number
+  /** Level for a first visit (nothing saved yet); 0 when not given. */
+  firstLevel?: number
 }
 
 export class AutoQuality {
@@ -162,6 +176,8 @@ export class AutoQuality {
   private readonly capMs: number
   /** Why the level last changed, for the diagnostics line. */
   reason = 'start'
+  /** Play is stopped (or not running): a better level may be tried now (see `setCalm`). */
+  private calm = true
 
   /** The screen's refresh rate as measured (0 = not known yet). */
   get screenHz(): number {
@@ -200,11 +216,43 @@ export class AutoQuality {
     const fps = Number(params.get('fps'))
     this.capMs = fps > 0 ? 750 / Math.max(20, Math.min(240, fps)) : 0
     this.locked = (forced !== null && forced !== '') || this.capMs > 0
-    const saved = forced ?? this.storage.getItem(STORAGE_KEY)
+    const saved = forced ?? this.storage.getItem(STORAGE_KEY) ?? (env.firstLevel ? String(env.firstLevel) : null)
     const n = saved === 'ultra' ? ULTRA_LEVEL : Number(saved)
     this.level = Number.isFinite(n) ? Math.max(this.best, Math.min(MAX_QUALITY_LEVEL, Math.round(n))) : 0
     this.worstShown = this.level
     this.settleUntil = env.now + 6000
+    // Levels that were too slow on an earlier visit (within a day): one retry, not too soon.
+    for (const [lv, t] of Object.entries(this.savedFails())) {
+      if (Date.now() - t > FAILS_KEEP_MS) continue
+      const level = Number(lv)
+      this.fails.set(level, (level === ULTRA_LEVEL ? MAX_ULTRA_FAILS : MAX_FAILS) - 1)
+      this.blockedUntil.set(level, env.now + REMEMBERED_RETRY_MS)
+    }
+  }
+
+  /**
+   * Whether play is stopped right now (ball out of play, a goal, a break, a menu). Better levels
+   * are only tried then, so a switch's hitch doesn't land in the middle of an attack.
+   */
+  setCalm(calm: boolean): void {
+    this.calm = calm
+  }
+
+  private savedFails(): Record<string, number> {
+    try {
+      const v = JSON.parse(this.storage.getItem(FAILS_KEY) ?? '{}') as unknown
+      return v && typeof v === 'object' ? (v as Record<string, number>) : {}
+    } catch {
+      return {}
+    }
+  }
+
+  private rememberFail(level: number, failed: boolean): void {
+    const all = this.savedFails()
+    if (failed) all[level] = Date.now()
+    else delete all[level]
+    if (Object.keys(all).length) this.storage.setItem(FAILS_KEY, JSON.stringify(all))
+    else this.storage.removeItem(FAILS_KEY)
   }
 
   start(): void {
@@ -264,6 +312,7 @@ export class AutoQuality {
         return
       }
       this.storage.setItem(STORAGE_KEY, String(this.level))
+      this.rememberFail(this.level, false)
       this.reason = `hogere stand even vlot (${before.toFixed(0)} -> ${avg.toFixed(0)} ms)`
       console.info(`Quality kept at level ${this.level}: as smooth as level ${from}`)
     }
@@ -330,6 +379,8 @@ export class AutoQuality {
     const fast = avg < fastMs
     this.fastWindows++
     if (this.fastWindows < FAST_WINDOWS || this.level <= this.best) return
+    // Only at a stoppage: the switch may cost a hitch. Smooth windows keep counting meanwhile.
+    if (!this.calm) return
     const better = this.level - 1
     // Ultra costs extra drawing for a nicer picture: only when frames come at the screen's full rate.
     // Not measured against the device's limit: a browser holding frames to 30 a second (Energy
@@ -347,8 +398,9 @@ export class AutoQuality {
     console.info(`Quality ${fast ? 'raised' : 'trying'} level ${this.level}`)
   }
 
-  /** Level `level` turned out too slow: retry it after 20 s, then after 1 min, then not again. */
+  /** Level `level` turned out too slow: retry it after a minute, then not again this visit. */
   private failed(level: number, now: number): void {
+    this.rememberFail(level, true)
     const wait = this.retryWait.get(level) ?? FIRST_RETRY_MS
     this.blockedUntil.set(level, now + wait)
     this.retryWait.set(level, wait * RETRY_GROWTH)
