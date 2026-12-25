@@ -1,11 +1,15 @@
 import * as THREE from 'three'
+import { applyBake, exportBakeGroups } from './baked'
+import { followSurface } from './surfaces'
+import { GFX } from './gfx'
+import { isTouchDevice } from '../input/touch'
 import type { Match } from '../sim/match'
 import { MODE, PITCH } from '../sim/pitch'
 import type { OpponentTeam } from '../sim/teams'
 import { WEATHER } from '../sim/weather'
 import { Rain } from './rain'
 import { COURT_SPOTS, endGroup, mergeStatic, NORTH, OPP, std, VENUES, type CourtSpot, type Fan, type Updatable, type Venue } from './world-common'
-import { pitchTexture, turfNormalMap, skyDome } from './turf'
+import { pitchTexture, turfNormalMap, turfSheenMap, skyDome } from './turf'
 import { addBoards, addCrowd } from './stands'
 import { buildGantoise, waterX } from './club'
 import { addSideBoards, buildHall } from './hall'
@@ -131,12 +135,15 @@ export function buildWorld(scene: THREE.Scene, opponent: OpponentTeam): World {
   runoff.receiveShadow = true
   root.add(runoff)
 
+  const sheen = MODE.indoor || isTouchDevice() ? null : turfSheenMap()
   const pitch = new THREE.Mesh(
     new THREE.PlaneGeometry(PITCH.length, PITCH.width),
     new THREE.MeshStandardMaterial({
       map: pitchTexture(v),
       // Water-based hockey turf has a soft sheen where the sun catches it; in the rain it shines.
-      roughness: MODE.indoor ? 0.6 : WEATHER.rain ? 0.3 : 0.66,
+      // Outdoors on computers the sheen comes in patches (turfSheenMap: 0.7 to 1, 0.85 on average).
+      roughness: (MODE.indoor ? 0.6 : WEATHER.rain ? 0.3 : 0.66) / (sheen ? 0.85 : 1),
+      roughnessMap: sheen,
       normalMap: turfNormalMap(),
       normalScale: new THREE.Vector2(0.45, 0.45),
     }),
@@ -185,6 +192,15 @@ export function buildWorld(scene: THREE.Scene, opponent: OpponentTeam): World {
   root.traverse((o) => {
     if (o.userData.separate) mergeStatic(o as THREE.Group)
   })
+  // Baked shading for the club buildings, when it has arrived and still fits (baked.ts).
+  // A closed-in corner loses the sky light and part of the sun's (baked.ts): less at night.
+  const shadeStrength = 0.9 * v.hemiIntensity + 0.25 * v.sunIntensity
+  const baked: Record<string, boolean> = {}
+  root.traverse((o) => {
+    const id = o.userData.bake
+    if (typeof id === 'string') void applyBake(o as THREE.Group, id, shadeStrength).then((ok) => (baked[id] = ok))
+  })
+  if (import.meta.env.DEV) Object.assign(window, { bakeExport: () => exportBakeGroups(root), baked, worldRoot: root })
 
   let simple = false
   return {
@@ -221,10 +237,18 @@ export function buildWorld(scene: THREE.Scene, opponent: OpponentTeam): World {
             vertexColors: std.vertexColors,
             emissive: std.emissive,
             emissiveMap: std.emissiveMap,
+            aoMap: std.aoMap,
+            aoMapIntensity: std.aoMapIntensity,
+            // The baked shading (a light map of negative strength, baked.ts) on WebGL only: the
+            // WebGPU version of this material takes away several times more and turns it black.
+            lightMap: GFX.webgpu ? null : std.lightMap,
+            lightMapIntensity: std.lightMapIntensity,
             alphaTest: std.alphaTest,
             depthWrite: std.depthWrite,
           })
           lam.name = std.name
+          // A photo texture still on its way reaches the cheap version too.
+          followSurface(std, lam)
           std.dispose()
           return lam
         }

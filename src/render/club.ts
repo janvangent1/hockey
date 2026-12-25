@@ -2,6 +2,7 @@ import * as THREE from 'three'
 import { PITCH } from '../sim/pitch'
 import { WEATHER } from '../sim/weather'
 import { endGroup, mulberry32, std, canvas2d, COURT_SPOTS, type Updatable, type Fan, house, chainLinkTexture } from './world-common'
+import { surface } from './surfaces'
 
 /*
  * The Gantoise ground as on the aerial photos: the clubhouse and stand, the padel and tennis courts,
@@ -257,7 +258,7 @@ function addFarBank(root: THREE.Group, rand: () => number, bank: number, k: FarB
     spots.push({ d: c.d, s: c.s, r: Math.hypot(long, deep) / 2 + 3 })
   }
   // Car park in front of Sport Vlaanderen.
-  const lot = k.ground(0x55585e, 0.9)
+  const lot = k.asphalt
   const front = farSpot(330, 175)
   k.flat(at(25), at(front.d - 1), -185, -40, lot)
   for (let z = -180; z <= -45; z += 2.8) {
@@ -327,7 +328,14 @@ function addSurroundings(
     mat.polygonOffsetUnits = -2
     return mat
   }
-  const asphalt = ground(0x4b4e54, 0.9)
+  /** A photo surface (surfaces.ts) laid on the ground plane like `ground`. */
+  const paved = (mat: THREE.MeshStandardMaterial) => {
+    mat.polygonOffset = true
+    mat.polygonOffsetFactor = -2
+    mat.polygonOffsetUnits = -2
+    return mat
+  }
+  const asphalt = paved(surface('asphalt', { color: 0x6a6d72, tile: 3, roughness: 0.92 }))
   const cycle = ground(0x9c4a3f, 0.9)
   const verge = ground(0x6f9a4a)
   const paint = ground(0xf2f2ee, 0.6)
@@ -519,7 +527,8 @@ function addSurroundings(
 
   // --- Behind the sports halls: the car park, two long rows.
   const pz = at.hallBack - 6
-  flat(at.houseLeft, PITCH.halfL + 4, pz - 22, pz + 4, asphalt)
+  // Light grey paving, as on the aerial photo (the road is darker asphalt).
+  flat(at.houseLeft, PITCH.halfL + 4, pz - 22, pz + 4, paved(surface('concrete', { color: 0xa9aaa7, tile: 3 })))
   for (const row of [0, 1]) {
     for (let x = at.houseLeft + 3; x < PITCH.halfL + 2; x += 2.7) {
       if (rand() < 0.2) continue
@@ -549,19 +558,18 @@ function addSurroundings(
 
 export function buildGantoise(root: THREE.Group, fans: Fan[]): Updatable[] {
   const rand = mulberry32(21)
-  const concrete = std(0xd8d5cf, 0.9)
-  const concreteDark = std(0xbdb9b2, 0.9)
+  // Cast concrete, timber cladding and precast walls as photo surfaces (surfaces.ts).
+  const concrete = surface('concrete', { color: 0xd8d5cf, tile: 2.5 })
+  const concreteDark = surface('concrete', { color: 0xbdb9b2, tile: 2.5 })
+  concreteDark.name = 'concreteDark'
   const black = std(0x1b1d21, 0.5, 0.4)
   // Glass that picks up the sky, as on the photos.
   const glass = new THREE.MeshStandardMaterial({ color: 0x6f8ea6, roughness: 0.05, metalness: 0.35, envMapIntensity: 2.5 })
   const balustrade = new THREE.MeshStandardMaterial({ color: 0xbfd8e6, roughness: 0.05, metalness: 0.1, transparent: true, opacity: 0.32 })
-  const wood = woodTexture()
-  const woodMat = (w: number, h: number) => {
-    const t = wood.clone()
-    t.repeat.set(w / 2, h / 2)
-    t.needsUpdate = true
-    return new THREE.MeshStandardMaterial({ map: t, roughness: 0.85 })
-  }
+  // Light grey-brown vertical boards.
+  // The boards themselves stay drawn (clear vertical slats from afar); the photo adds the grain.
+  const cladding = surface('cladding', { map: woodTexture(), tile: 2, roughness: 0.85, normalScale: 0.6 })
+  const woodMat = (_w: number, _h: number): THREE.Material => cladding
   /** Where `box` puts things unless told otherwise. */
   let into: THREE.Object3D = root
   const box = (w: number, h: number, d: number, x: number, y: number, z: number, m: THREE.Material, parent: THREE.Object3D = into) => {
@@ -580,6 +588,9 @@ export function buildGantoise(root: THREE.Group, fans: Fan[]): Updatable[] {
   const TC = 11.5
   const main = new THREE.Group()
   main.position.x = MAIN_X
+  // Merged on its own, so its baked shading (baked.ts) can take its place.
+  main.userData.separate = true
+  main.userData.bake = 'clubhouse'
   root.add(main)
   into = main
   const rows = 8
@@ -736,6 +747,10 @@ export function buildGantoise(root: THREE.Group, fans: Fan[]): Updatable[] {
   const padelFront = -(PITCH.halfW + 8)
   // Centre of the first court: the three run from just right of the terraces to the corner.
   const PADEL_X = MAIN_X + TC + len / 2 + 6
+  const padel = new THREE.Group()
+  padel.userData.separate = true
+  padel.userData.bake = 'padel'
+  root.add(padel)
   for (let i = 0; i < 3; i++) {
     const g = new THREE.Group()
     // Built along x (20 m) and turned a quarter so the length points away from the pitch.
@@ -755,7 +770,7 @@ export function buildGantoise(root: THREE.Group, fans: Fan[]): Updatable[] {
     g.position.set(PADEL_X + i * 10.2, 0, padelFront - 10)
     // Length along z; the near side (court frame z < 0) faces the pitch, at world +z.
     COURT_SPOTS.padel.push({ x: PADEL_X + i * 10.2, z: padelFront - 10, rotY: Math.PI })
-    root.add(g)
+    padel.add(g)
   }
 
   // --- Two closed sports halls side by side behind the clubhouse and the padel courts: light
@@ -769,13 +784,18 @@ export function buildGantoise(root: THREE.Group, fans: Fan[]): Updatable[] {
     tex.needsUpdate = true
     return new THREE.MeshStandardMaterial({ map: tex, roughness: 0.35, metalness: 0.3 })
   }
-  const hallWall = std(0xb7bbbf, 0.9)
+  const hallWall = surface('wall', { color: 0xb7bbbf, tile: 4, normalScale: 0.5 })
   const skylight = std(0xe8edf0, 0.4)
   const halls: [number, number, number][] = [
     // [left x, right x, height]: behind the clubhouse, and behind the padel courts.
     [MAIN_X - 10, PADEL_X - 6, 10.5],
     [PADEL_X - 5.5, PADEL_X + 26, 9.5],
   ]
+  const hallGroup = new THREE.Group()
+  hallGroup.userData.separate = true
+  hallGroup.userData.bake = 'halls'
+  root.add(hallGroup)
+  into = hallGroup
   for (const [x0, x1, h] of halls) {
     const w = x1 - x0
     const x = (x0 + x1) / 2
@@ -796,7 +816,7 @@ export function buildGantoise(root: THREE.Group, fans: Fan[]): Updatable[] {
     gableGeo.rotateY(Math.PI / 2)
     gableGeo.translate(x0, h, z)
     const attic = new THREE.Mesh(gableGeo, hallWall)
-    root.add(attic)
+    hallGroup.add(attic)
     const slope = Math.atan2(rise, half)
     const slopeLen = Math.hypot(rise, half) + 0.4
     for (const side of [1, -1]) {
@@ -808,6 +828,8 @@ export function buildGantoise(root: THREE.Group, fans: Fan[]): Updatable[] {
       }
     }
   }
+
+  into = root
 
   // --- Slim floodlight masts along both sides.
   const lampMat = new THREE.MeshBasicMaterial({ color: new THREE.Color(0xfff6dc).multiplyScalar(3), toneMapped: false })

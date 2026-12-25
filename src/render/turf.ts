@@ -40,11 +40,14 @@ export function pitchTexture(v: Venue): THREE.CanvasTexture {
   ctx.fillRect(0, 0, width, height)
   ctx.globalAlpha = 1
   ctx.globalCompositeOperation = 'source-over'
+  if (!MODE.indoor) wear(ctx, width, height)
 
   const xOf = (x: number) => ((x + PITCH.halfL) / PITCH.length) * width
   const yOf = (z: number) => ((PITCH.halfW - z) / PITCH.width) * height
   const ppm = width / PITCH.length
-  ctx.strokeStyle = v.lines ?? 'rgba(255,255,255,0.96)'
+  // Outdoors the paint has worn a little: a speckled white rather than a perfect one.
+  const paint = MODE.indoor ? (v.lines ?? 'rgba(255,255,255,0.96)') : wornPaint(ctx)
+  ctx.strokeStyle = paint
   ctx.lineWidth = Math.max(4, 0.075 * ppm)
   ctx.lineCap = 'butt'
 
@@ -91,7 +94,7 @@ export function pitchTexture(v: Venue): THREE.CanvasTexture {
     if (!MODE.indoor) circle(goalPositive, PITCH.circleR + 5, true)
   }
 
-  ctx.fillStyle = 'rgba(255,255,255,0.96)'
+  ctx.fillStyle = MODE.indoor ? 'rgba(255,255,255,0.96)' : paint
   const dot = (x: number, z: number, r: number) => {
     ctx.beginPath()
     ctx.arc(xOf(x), yOf(z), r * ppm, 0, Math.PI * 2)
@@ -118,27 +121,95 @@ export function pitchTexture(v: Venue): THREE.CanvasTexture {
   return texture
 }
 
-/** A tileable normal map of fine grass/turf bumps, generated from noise. */
-export function turfNormalMap(): THREE.CanvasTexture {
-  const n = 256
-  const rand = mulberry32(11)
-  const h = new Float32Array(n * n)
-  for (let i = 0; i < h.length; i++) h[i] = rand()
-  // Blur once so the bumps are a few pixels wide rather than single-pixel noise.
-  const b = new Float32Array(n * n)
-  for (let y = 0; y < n; y++) {
-    for (let x = 0; x < n; x++) {
-      let sum = 0
-      for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) sum += h[((y + dy + n) % n) * n + ((x + dx + n) % n)]
-      b[y * n + x] = sum / 9
+/**
+ * Where a turf is played on most it is a shade lighter (the pile lies flatter), and the watering
+ * leaves faint darker patches: large soft blotches of a few per cent, densest in the circles.
+ */
+function wear(ctx: CanvasRenderingContext2D, width: number, height: number): void {
+  const rand = mulberry32(23)
+  const ppm = width / PITCH.length
+  const blotch = (x: number, y: number, r: number, light: boolean, alpha: number) => {
+    const g = ctx.createRadialGradient(x, y, 0, x, y, r)
+    const c = light ? '255,255,255' : '0,10,40'
+    g.addColorStop(0, `rgba(${c},${alpha})`)
+    g.addColorStop(1, `rgba(${c},0)`)
+    ctx.fillStyle = g
+    ctx.fillRect(x - r, y - r, r * 2, r * 2)
+  }
+  ctx.globalCompositeOperation = 'soft-light'
+  for (let i = 0; i < 160; i++) blotch(rand() * width, rand() * height, (2 + rand() * 7) * ppm, rand() < 0.5, 0.05 + rand() * 0.05)
+  // The circles and the centre see the most play.
+  for (const gx of [0, width]) {
+    for (let i = 0; i < 40; i++) {
+      const a = (rand() - 0.5) * Math.PI
+      const d = rand() * PITCH.circleR * ppm
+      const x = gx === 0 ? Math.cos(a) * d : width - Math.cos(a) * d
+      blotch(x, height / 2 + Math.sin(a) * d, (1.5 + rand() * 3) * ppm, true, 0.06 + rand() * 0.05)
     }
   }
+  for (let i = 0; i < 12; i++) blotch(width / 2 + (rand() - 0.5) * 8 * ppm, height / 2 + (rand() - 0.5) * 8 * ppm, (1.5 + rand() * 2.5) * ppm, true, 0.06)
+  ctx.globalCompositeOperation = 'source-over'
+}
+
+/** White paint with the wear of a season: most of it solid, some grains thinner, a few gone. */
+function wornPaint(ctx: CanvasRenderingContext2D): CanvasPattern {
+  const n = 256
   const [c, g] = canvas2d(n, n)
   const img = g.createImageData(n, n)
+  const rand = mulberry32(5)
+  for (let i = 0; i < img.data.length; i += 4) {
+    const r = rand()
+    img.data[i] = img.data[i + 1] = img.data[i + 2] = 250
+    img.data[i + 3] = r < 0.04 ? 60 : r < 0.2 ? 200 : 245
+  }
+  g.putImageData(img, 0, 0)
+  const pattern = ctx.createPattern(c, 'repeat')
+  if (!pattern) throw new Error('pattern')
+  return pattern
+}
+
+/**
+ * A tileable normal map of the turf's fibres: thousands of short strands, most of them lying the
+ * same way as on a real pile, drawn as a height field and turned into normals. 512 px over 2 m.
+ */
+export function turfNormalMap(): THREE.CanvasTexture {
+  const n = 512
+  const rand = mulberry32(11)
+  const [, hg] = canvas2d(n, n)
+  hg.fillStyle = '#808080'
+  hg.fillRect(0, 0, n, n)
+  hg.lineCap = 'round'
+  for (let i = 0; i < 9000; i++) {
+    const x = rand() * n
+    const y = rand() * n
+    const a = 0.6 + (rand() - 0.5) * 1.4
+    const len = 3 + rand() * 6
+    const v = Math.floor(70 + rand() * 120)
+    hg.strokeStyle = `rgb(${v},${v},${v})`
+    hg.lineWidth = 1 + rand() * 1.2
+    // Drawn nine times over the edges, so the tile repeats without a seam.
+    for (const ox of [-n, 0, n]) {
+      for (const oy of [-n, 0, n]) {
+        const sx = x + ox
+        const sy = y + oy
+        if (sx < -12 || sx > n + 12 || sy < -12 || sy > n + 12) continue
+        hg.beginPath()
+        hg.moveTo(sx, sy)
+        hg.lineTo(sx + Math.cos(a) * len, sy + Math.sin(a) * len)
+        hg.stroke()
+      }
+    }
+  }
+  const src = hg.getImageData(0, 0, n, n).data
+  const h = new Float32Array(n * n)
+  for (let i = 0; i < h.length; i++) h[i] = src[i * 4] / 255
+  const [c, g] = canvas2d(n, n)
+  const img = g.createImageData(n, n)
+  const at = (x: number, y: number) => h[((y + n) % n) * n + ((x + n) % n)]
   for (let y = 0; y < n; y++) {
     for (let x = 0; x < n; x++) {
-      const dx = (b[y * n + ((x + 1) % n)] - b[y * n + ((x - 1 + n) % n)]) * 6
-      const dy = (b[((y + 1) % n) * n + x] - b[((y - 1 + n) % n) * n + x]) * 6
+      const dx = (at(x + 1, y) - at(x - 1, y)) * 2.5
+      const dy = (at(x, y + 1) - at(x, y - 1)) * 2.5
       const len = Math.hypot(dx, dy, 1)
       const i = (y * n + x) * 4
       img.data[i] = ((-dx / len) * 0.5 + 0.5) * 255
@@ -151,8 +222,49 @@ export function turfNormalMap(): THREE.CanvasTexture {
   const tex = new THREE.CanvasTexture(c)
   tex.wrapS = THREE.RepeatWrapping
   tex.wrapT = THREE.RepeatWrapping
-  tex.repeat.set(PITCH.length / 1.5, PITCH.width / 1.5)
+  tex.repeat.set(PITCH.length / 2, PITCH.width / 2)
   tex.anisotropy = 8
+  return tex
+}
+
+/**
+ * Where the turf is still wet from the sprinklers it shines more: a roughness map of soft patches
+ * some 10 m across (green channel, 0.7 to 1, multiplied with the material's roughness).
+ */
+export function turfSheenMap(): THREE.CanvasTexture {
+  const n = 128
+  const cells = 8
+  const rand = mulberry32(31)
+  const grid = Array.from({ length: cells * cells }, () => rand())
+  const value = (x: number, y: number) => {
+    const fx = (x / n) * cells
+    const fy = (y / n) * cells
+    const x0 = Math.floor(fx)
+    const y0 = Math.floor(fy)
+    const tx = fx - x0
+    const ty = fy - y0
+    const sx = tx * tx * (3 - 2 * tx)
+    const sy = ty * ty * (3 - 2 * ty)
+    const at = (i: number, j: number) => grid[(((j % cells) + cells) % cells) * cells + (((i % cells) + cells) % cells)]
+    const top = at(x0, y0) * (1 - sx) + at(x0 + 1, y0) * sx
+    const bottom = at(x0, y0 + 1) * (1 - sx) + at(x0 + 1, y0 + 1) * sx
+    return top * (1 - sy) + bottom * sy
+  }
+  const [c, g] = canvas2d(n, n)
+  const img = g.createImageData(n, n)
+  for (let y = 0; y < n; y++) {
+    for (let x = 0; x < n; x++) {
+      const r = Math.round((0.7 + 0.3 * value(x, y)) * 255)
+      const i = (y * n + x) * 4
+      img.data[i] = img.data[i + 1] = img.data[i + 2] = r
+      img.data[i + 3] = 255
+    }
+  }
+  g.putImageData(img, 0, 0)
+  const tex = new THREE.CanvasTexture(c)
+  tex.wrapS = THREE.RepeatWrapping
+  tex.wrapT = THREE.RepeatWrapping
+  tex.repeat.set(PITCH.length / 64, PITCH.width / 64)
   return tex
 }
 
