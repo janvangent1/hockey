@@ -135,23 +135,34 @@ export function floodlightMast(facing: number, lampMat: THREE.Material, metal: T
 }
 
 /**
- * A street light as along Ghent's roads: a grey, tapering pole 8 m high with a short arm leaning
- * out over the road (local -x) and a flat LED head with its light face underneath.
+ * A street light as along the Noorderlaan (photos of the Watersportbaan): a grey, tapering pole
+ * 9 m high whose top bends out in a long curve over the road (local -x), and a flat LED head with
+ * its light face underneath.
  */
 export function streetLight(pole: THREE.Material, face: THREE.Material): THREE.Group {
   const g = new THREE.Group()
-  const p = new THREE.Mesh(new THREE.CylinderGeometry(0.06, 0.1, 8, 8), pole)
-  p.position.y = 4
-  const arm = new THREE.Mesh(new THREE.CylinderGeometry(0.04, 0.05, 1.3, 6), pole)
-  arm.position.set(-0.55, 8.05, 0)
-  arm.rotation.z = Math.PI / 2 - 0.2
-  const head = new THREE.Mesh(new THREE.BoxGeometry(0.7, 0.1, 0.32), pole)
-  head.position.set(-1.25, 8.2, 0)
-  head.rotation.z = -0.1
-  const light = new THREE.Mesh(new THREE.BoxGeometry(0.5, 0.02, 0.22), face)
-  light.position.set(-1.25, 8.14, 0)
-  light.rotation.z = -0.1
-  g.add(p, arm, head, light)
+  const H = 9
+  const p = new THREE.Mesh(new THREE.CylinderGeometry(0.065, 0.11, H, 8), pole)
+  p.position.y = H / 2
+  g.add(p)
+  // The bend: a quarter circle of radius 1.6 m from the top of the pole, in short pieces.
+  const R = 1.6
+  let last = new THREE.Vector3(0, H, 0)
+  for (let k = 1; k <= 5; k++) {
+    const a = (k / 5) * (Math.PI / 2) * 0.85
+    const next = new THREE.Vector3(-(R - R * Math.cos(a)), H + R * Math.sin(a) * 0.55, 0)
+    const len = last.distanceTo(next)
+    const seg = new THREE.Mesh(new THREE.CylinderGeometry(0.05, 0.055, len + 0.03, 6), pole)
+    seg.position.copy(last).add(next).multiplyScalar(0.5)
+    seg.rotation.z = Math.atan2(-(next.x - last.x), next.y - last.y)
+    g.add(seg)
+    last = next
+  }
+  const head = new THREE.Mesh(new THREE.BoxGeometry(0.75, 0.1, 0.3), pole)
+  head.position.set(last.x - 0.3, last.y - 0.02, 0)
+  const light = new THREE.Mesh(new THREE.BoxGeometry(0.55, 0.02, 0.22), face)
+  light.position.set(last.x - 0.3, last.y - 0.08, 0)
+  g.add(head, light)
   return g
 }
 
@@ -284,15 +295,42 @@ export function wireMeshMaterial(): THREE.MeshStandardMaterial {
  * coordinates in metres so the diamonds keep their size. From afar it becomes a light, dark haze
  * through which the courts still show, as real fencing does.
  */
-export function wirePanel(x0: number, z0: number, x1: number, z1: number, h: number, mat: THREE.Material): THREE.Mesh {
+export function wirePanel(x0: number, z0: number, x1: number, z1: number, h: number, mat: THREE.Material, tile: [number, number] = [WIRE_TILE, WIRE_TILE], y0 = 0): THREE.Mesh {
   const len = Math.hypot(x1 - x0, z1 - z0)
   const geo = new THREE.PlaneGeometry(len, h)
   const uv = geo.attributes.uv as THREE.BufferAttribute
-  for (let i = 0; i < uv.count; i++) uv.setXY(i, (uv.getX(i) * len) / WIRE_TILE, (uv.getY(i) * h) / WIRE_TILE)
+  for (let i = 0; i < uv.count; i++) uv.setXY(i, (uv.getX(i) * len) / tile[0], (uv.getY(i) * h) / tile[1])
   const m = new THREE.Mesh(geo, mat)
-  m.position.set((x0 + x1) / 2, h / 2, (z0 + z1) / 2)
+  m.position.set((x0 + x1) / 2, y0 + h / 2, (z0 + z1) / 2)
   m.rotation.y = -Math.atan2(z1 - z0, x1 - x0)
   return m
+}
+
+let weldedTexture: THREE.CanvasTexture | null = null
+
+/** Metres per repeat of the welded mesh picture: two 5 cm meshes across, one 20 cm mesh up. */
+export const WELDED_TILE: [number, number] = [0.1, 0.2]
+
+/**
+ * Black welded mesh, as the panel fences round the Gantoise pitch (photo from the terrace):
+ * thin vertical wires every 5 cm, horizontal ones every 20 cm.
+ */
+export function weldedMeshMaterial(): THREE.MeshStandardMaterial {
+  if (!weldedTexture) {
+    const S = 64
+    const [c, g] = canvas2d(S, S)
+    g.clearRect(0, 0, S, S)
+    g.fillStyle = 'rgba(22,24,27,1)'
+    g.fillRect(0, 0, 4, S)
+    g.fillRect(S / 2, 0, 4, S)
+    g.fillRect(0, 0, S, 3)
+    weldedTexture = new THREE.CanvasTexture(c)
+    weldedTexture.colorSpace = THREE.SRGBColorSpace
+    weldedTexture.wrapS = THREE.RepeatWrapping
+    weldedTexture.wrapT = THREE.RepeatWrapping
+    weldedTexture.anisotropy = 8
+  }
+  return new THREE.MeshStandardMaterial({ map: weldedTexture, transparent: true, side: THREE.DoubleSide, depthWrite: false, roughness: 0.6, metalness: 0.3 })
 }
 
 // ------------------------------------------------------------------ facades
@@ -351,14 +389,15 @@ function facadePicture(kind: FacadeKind, wall: number): THREE.CanvasTexture {
       g.fillRect(x - 3, 92, 50, 4)
     }
   } else if (kind === 'hall') {
-    // A closed sports hall: sheet cladding with ribs, a strip of high windows at the top.
-    for (let x = 0; x < W; x += 8) {
-      g.fillStyle = 'rgba(0,0,0,0.06)'
-      g.fillRect(x, 0, 2, H)
+    // A closed sports hall as Sport Vlaanderen's (photo): blank panels of washed concrete with
+    // a fine gravel speckle, a joint at each panel's edge, a dark band at the roof edge.
+    for (let i = 0; i < 900; i++) {
+      g.fillStyle = rand() < 0.5 ? 'rgba(0,0,0,0.07)' : 'rgba(255,255,255,0.08)'
+      g.fillRect(rand() * W, rand() * H, 1.5, 1.5)
     }
-    glass(0, 6, W, 18)
-    g.fillStyle = '#2b2e33'
-    for (let x = 0; x < W; x += 32) g.fillRect(x, 6, 3, 18)
+    g.fillStyle = 'rgba(0,0,0,0.22)'
+    g.fillRect(0, 0, 2, H)
+    g.fillRect(0, 0, W, 4)
   } else {
     // School: tall windows with white frames, a cross bar.
     for (const x of [16, 80]) {
@@ -370,8 +409,10 @@ function facadePicture(kind: FacadeKind, wall: number): THREE.CanvasTexture {
     }
   }
   // Each picture is one storey: the floor edge as a light band at the bottom.
-  g.fillStyle = 'rgba(255,255,255,0.18)'
-  g.fillRect(0, H - 6, W, 6)
+  if (kind !== 'hall') {
+    g.fillStyle = 'rgba(255,255,255,0.18)'
+    g.fillRect(0, H - 6, W, 6)
+  }
   const tex = new THREE.CanvasTexture(c)
   tex.colorSpace = THREE.SRGBColorSpace
   tex.wrapS = THREE.RepeatWrapping
@@ -555,7 +596,7 @@ export function realHouse(w: number, d: number, h: number, s: HouseStyle, rand: 
   metreUV(bodyGeo, 2)
   g.add(new THREE.Mesh(bodyGeo, wallMat))
   // Gable ends: triangles in the wall material.
-  const rise = Math.min(w * 0.42, 4.2)
+  const rise = Math.min(w * 0.5, 4.8)
   const gable = new THREE.Shape()
   gable.moveTo(-w / 2, 0)
   gable.lineTo(w / 2, 0)

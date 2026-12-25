@@ -3,7 +3,7 @@ import { PITCH } from '../sim/pitch'
 import { endGroup, mulberry32, std, canvas2d, COURT_SPOTS, type Updatable, type Fan, house, chainLinkTexture } from './world-common'
 import { surface } from './surfaces'
 import { realProps } from './props'
-import { canalWater, dugout, facadeBox, facadeMaterial, floodlightMast, realHouse, STOREY, streetLight, wireMeshMaterial, wirePanel, type FacadeKind } from './scenery'
+import { canalWater, dugout, facadeBox, facadeMaterial, floodlightMast, realHouse, STOREY, streetLight, weldedMeshMaterial, WELDED_TILE, wireMeshMaterial, wirePanel, type FacadeKind } from './scenery'
 
 /*
  * The Gantoise ground as on the aerial photos: the clubhouse and stand, the padel and tennis courts,
@@ -366,6 +366,16 @@ function addSurroundings(
     mat.polygonOffsetUnits = -2
     return mat
   }
+  /** A strip along z sloping from height y0 at x0 to y1 at x1 (the canal's banks). */
+  const slope = (x0: number, x1: number, y0: number, y1: number, mat: THREE.Material) => {
+    const geo = new THREE.BufferGeometry()
+    const [a, b] = x0 < x1 ? [[x0, y0], [x1, y1]] : [[x1, y1], [x0, y0]]
+    geo.setAttribute('position', new THREE.Float32BufferAttribute([a[0], a[1], z1, b[0], b[1], z1, b[0], b[1], z0, a[0], a[1], z1, b[0], b[1], z0, a[0], a[1], z0], 3))
+    geo.computeVertexNormals()
+    const mesh = new THREE.Mesh(geo, mat)
+    mesh.receiveShadow = true
+    return mesh
+  }
   const asphalt = paved(surface('asphalt', { color: 0x6a6d72, tile: 3, roughness: 0.92 }))
   const cycle = ground(0x9c4a3f, 0.9)
   const verge = ground(0x6f9a4a)
@@ -398,14 +408,17 @@ function addSurroundings(
   // Quay edges, and the Watersportbaan between them: a long, straight rowing canal.
   const bank = wx + WATER_WIDTH
   if (realProps() !== null) {
-    // Realistic (scenery.ts): concrete quay walls with a coping, the water half a metre below
-    // the bank, mirroring the sky and the far bank, with drifting ripples.
+    // Realistic (scenery.ts), as on photos of the Watersportbaan: grass banks sloping down into
+    // the water, a strip of grey stone along the waterline, the water mirroring the sky and the
+    // far bank, with drifting ripples.
+    const lawn = surface('lawn', { color: 0x5b8a4a, tile: 5, roughness: 1, normalScale: 0.6 })
+    const stone = surface('concrete', { color: 0x8f8d86, tile: 2.5 })
     for (const [x, dir] of [[wx, 1], [bank, -1]] as const) {
-      box(0.5, 1.2, z1 - z0, x + dir * 0.25, -0.5, 0, concreteDark)
-      box(0.7, 0.14, z1 - z0, x + dir * 0.3, 0.05, 0, concrete)
+      root.add(slope(x, x + dir * 4.4, -0.05, -1.0, lawn))
+      root.add(slope(x + dir * 3.2, x + dir * 4.6, -0.6 + 0.02, -1.05 + 0.02, stone))
     }
     const water = canalWater(WATER_WIDTH, 700, waterSky)
-    water.position.set(wx + WATER_WIDTH / 2, -0.55, 0)
+    water.position.set(wx + WATER_WIDTH / 2, -0.8, 0)
     root.add(water)
   } else {
     box(0.8, 0.5, z1 - z0, wx, 0.05, 0, concrete)
@@ -802,6 +815,8 @@ export function buildGantoise(root: THREE.Group, fans: Fan[], sky: THREE.Texture
   // --- Opposite side (z > 0): black fence, dugouts, trees and houses.
   const far = PITCH.halfW + 5.2
   rail(-PITCH.halfL - 4, PITCH.halfL + 4, far, 0)
+  // Realistic: black welded mesh in the railing, as round the real pitch.
+  if (real) root.add(wirePanel(-PITCH.halfL - 4, far, PITCH.halfL + 4, far, 0.95, weldedMeshMaterial(), WELDED_TILE, 0.08))
   const shell = new THREE.MeshStandardMaterial({ color: 0xdcebf2, roughness: 0.08, metalness: 0.1, transparent: true, opacity: 0.3, side: THREE.DoubleSide, depthWrite: false })
   for (const dx of [-9, 9]) {
     if (real) {
@@ -837,7 +852,7 @@ export function buildGantoise(root: THREE.Group, fans: Fan[], sky: THREE.Texture
   const styles = [
     { wall: 0xe9e3d6, roof: 0x34383e, brick: false, whiteTrim: false },
     { wall: 0xa85a40, roof: 0x5a3a30, brick: true, whiteTrim: true },
-    { wall: 0xd9d4c8, roof: 0x8a4a35, brick: false, whiteTrim: true },
+    { wall: 0xeeece6, roof: 0x9a4430, brick: false, whiteTrim: true },
   ]
   for (let i = 0; i < 4; i++) {
     const hh = 6 + rand() * 2
@@ -849,9 +864,20 @@ export function buildGantoise(root: THREE.Group, fans: Fan[], sky: THREE.Texture
 
   // --- Behind the goals: tall black ball-stop nets (hidden when the camera is behind them).
   const linkTex = chainLinkTexture()
+  const welded = weldedMeshMaterial()
   for (const sx of [1, -1]) {
     const end = endGroup(root, sx)
     const w = PITCH.width + 10
+    const x = sx * (PITCH.halfL + 5.6)
+    if (real) {
+      // Realistic, as on the photo from the terrace: black welded-mesh panels between posts
+      // every 2.5 m, with rails where the panels meet.
+      end.add(wirePanel(x, -w / 2, x, w / 2, 6, welded, WELDED_TILE))
+      const n = Math.round(w / 2.5)
+      for (let i = 0; i <= n; i++) box(0.08, 6.1, 0.08, x, 3.05, -w / 2 + (i * w) / n, black, end)
+      for (const y of [2, 4, 6]) box(0.05, 0.05, w, x, y, 0, black, end)
+      continue
+    }
     const tex = linkTex.clone()
     tex.repeat.set(w / 0.5, 6 / 0.5)
     tex.needsUpdate = true
@@ -859,10 +885,10 @@ export function buildGantoise(root: THREE.Group, fans: Fan[], sky: THREE.Texture
       new THREE.PlaneGeometry(w, 6),
       new THREE.MeshStandardMaterial({ map: tex, transparent: true, alphaTest: 0.3, side: THREE.DoubleSide }),
     )
-    net.position.set(sx * (PITCH.halfL + 5.6), 3, 0)
+    net.position.set(x, 3, 0)
     net.rotation.y = Math.PI / 2
     end.add(net)
-    for (let i = 0; i <= 10; i++) box(0.1, 6.2, 0.1, sx * (PITCH.halfL + 5.6), 3.1, -w / 2 + (i * w) / 10, black, end)
+    for (let i = 0; i <= 10; i++) box(0.1, 6.2, 0.1, x, 3.1, -w / 2 + (i * w) / 10, black, end)
   }
 
   // --- Three padel courts beside the clubhouse, side by side along the side-line. Each runs
