@@ -182,10 +182,10 @@ const RELAXED = pose({ hx: 0.74, hy: 0.04, hz: 0.24, gx: 0.34, gy: 0.98, gz: -0.
  */
 const RUN = pose({ hx: 0.84, hy: 0.36, hz: 0.36, gx: 0.0, gy: 1.06, gz: 0.27, lean: 0.42, crouch: 0.06, rightT: 0.02, oneHand: 1, roll: 0.3 })
 const GK_READY = pose({ hx: 0.62, hy: 0.05, hz: 0.42, gx: 0.3, gy: 0.75, gz: 0.4, lean: 0.5, crouch: 0.26, rightT: 0.1, oneHand: 1 })
-const ADDRESS = pose({ hx: 0.62, hy: 0.05, hz: 0.22, gx: 0.32, gy: 0.85, gz: 0.32, lean: 0.52, crouch: 0.16, rightT: 0.1, yaw: -0.1 })
-const BACK_TOP = pose({ hx: -0.45, hy: 1.6, hz: 0.62, gx: 0.06, gy: 1.12, gz: 0.4, lean: 0.42, yaw: -0.7, crouch: 0.2, rightT: 0.08, roll: 0.2 })
-const IMPACT = pose({ hx: 0.74, hy: 0.04, hz: 0.1, gx: 0.55, gy: 0.82, gz: 0.18, lean: 0.58, yaw: 0.05, crouch: 0.22, rightT: 0.08, shift: 0.12 })
-const FOLLOW = pose({ hx: 1.45, hy: 1.25, hz: -0.5, gx: 0.6, gy: 1.25, gz: -0.08, lean: 0.32, yaw: 0.65, crouch: 0.1, rightT: 0.08, shift: 0.18, roll: -0.3 })
+const ADDRESS = pose({ hx: 0.62, hy: 0.05, hz: 0.22, gx: 0.32, gy: 0.85, gz: 0.32, lean: 0.62, crouch: 0.2, rightT: 0.1, yaw: -0.1 })
+const BACK_TOP = pose({ hx: -0.45, hy: 1.6, hz: 0.62, gx: 0.06, gy: 1.12, gz: 0.4, lean: 0.5, yaw: -0.7, crouch: 0.22, rightT: 0.08, roll: 0.2 })
+const IMPACT = pose({ hx: 0.74, hy: 0.04, hz: 0.1, gx: 0.55, gy: 0.82, gz: 0.18, lean: 0.66, yaw: 0.05, crouch: 0.25, rightT: 0.08, shift: 0.12 })
+const FOLLOW = pose({ hx: 1.45, hy: 1.25, hz: -0.5, gx: 0.6, gy: 1.25, gz: -0.08, lean: 0.45, yaw: 0.65, crouch: 0.16, rightT: 0.08, shift: 0.18, roll: -0.3 })
 const PUSH_OUT = pose({ hx: 1.3, hy: 0.12, hz: 0.0, gx: 0.8, gy: 0.9, gz: 0.08, lean: 0.68, crouch: 0.26, rightT: 0.4, shift: 0.3, yaw: 0.2 })
 const LUNGE = pose({ hx: 1.65, hy: 0.04, hz: -0.25, gx: 0.9, gy: 0.55, gz: -0.05, roll: 1.4, lean: 0.85, crouch: 0.3, shift: 0.42, rightT: 0.36, yaw: 0.3 })
 const STUMBLE = pose({ hx: 0.35, hy: 0.7, hz: 0.45, gx: -0.05, gy: 1.15, gz: 0.3, lean: 0.02, crouch: 0.04, shift: -0.22, yaw: -0.35, tilt: 0.16 })
@@ -906,7 +906,7 @@ export class Rig {
         const az = (this.mvz - oz) / dt
         const c = Math.cos(this.shownFacing)
         const sn = Math.sin(this.shownFacing)
-        const b = Math.min(1, dt * 6)
+        const b = Math.min(1, dt * 4)
         this.accF += (ax * c + az * sn - this.accF) * b
         this.accR += (-ax * sn + az * c - this.accR) * b
       }
