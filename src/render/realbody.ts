@@ -37,6 +37,8 @@ export interface RealLook {
   brows?: number
   /** The colour of the irises (default: the model's own red-brown map). */
   eyes?: EyeColor
+  /** The colour of the left-hand glove, if the player wears one. */
+  glove?: number
   keeper: boolean
   /** Keeper only: the colour of the pads (leg guards, kickers, gloves, blocker). */
   gear?: number
@@ -55,8 +57,8 @@ const SKIN_GLOW: [number, number, number] = [0.07, 0.035, 0.025]
 
 /** Which hair mesh shows each style, per body; knots are added on top for buns. */
 const HAIR_MESH: Record<'male' | 'female', Record<HairStyle, string>> = {
-  male: { buzzed: 'hair_buzzed', parted: 'hair_parted', long: 'hair_long', ponytail: 'hair_long', bun: 'hair_parted', buns: 'hair_parted' },
-  female: { ponytail: 'hair_ponytail', long: 'hair_long', bun: 'hair_bun', buns: 'hair_bun', buzzed: 'hair_bun', parted: 'hair_ponytail' },
+  male: { buzzed: 'hair_buzzed', parted: 'hair_parted', long: 'hair_long', curly: 'hair_curly', ponytail: 'hair_long', bun: 'hair_parted', buns: 'hair_parted' },
+  female: { ponytail: 'hair_ponytail', long: 'hair_long', bun: 'hair_bun', buns: 'hair_bun', buzzed: 'hair_bun', parted: 'hair_ponytail', curly: 'hair_ponytail' },
 }
 const KNOTS: Partial<Record<HairStyle, string>> = { bun: 'hair_bun_knot', buns: 'hair_buns_knots' }
 
@@ -209,15 +211,7 @@ export function dressReal(t: RealTemplate, kind: 'male' | 'female', look: RealLo
   const hairColor = new THREE.Color(look.hairColor)
   const mat = mesh.material as THREE.MeshStandardMaterial
   if (n === bodyName) {
-    const m = mat.clone()
-    m.color.setRGB(...tone)
-    // Light scattered under the skin: shadowed parts (eye sockets, under the chin) stay warm
-    // instead of taking the blue of the sky and the turf. Not in the dark hall.
-    if (!look.glow) {
-      m.emissiveMap = m.map
-      m.emissive.setRGB(tone[0] * SKIN_GLOW[0], tone[1] * SKIN_GLOW[1], tone[2] * SKIN_GLOW[2])
-    }
-    mesh.material = m
+    mesh.material = skinMaterial(mat, tone, look, mesh.geometry.hasAttribute('_hair'))
     mesh.castShadow = true
     return 'body'
   }
@@ -261,6 +255,13 @@ export function dressReal(t: RealTemplate, kind: 'male' | 'female', look: RealLo
     mesh.castShadow = true
     return 'kit'
   }
+  if (n.startsWith('glove_')) {
+    // The field player's glove (tools/blender/glove.py): foam under a moulded shell, a little shine.
+    if (look.keeper || look.glove === undefined) return 'drop'
+    mesh.material = new THREE.MeshStandardMaterial({ color: look.glove, roughness: 0.72, emissive: look.glow ? new THREE.Color(look.glove).multiplyScalar(0.6) : 0x000000 })
+    mesh.castShadow = true
+    return 'kit'
+  }
   if (n.startsWith('hair_')) {
     // Keepers wear a helmet.
     if (look.keeper) return 'drop'
@@ -273,19 +274,8 @@ export function dressReal(t: RealTemplate, kind: 'male' | 'female', look: RealLo
     mesh.castShadow = true
     return 'kit'
   }
-  if (n.startsWith('beard_')) {
-    const wanted = (n === 'beard_full' && (look.beard === 'beard' || look.beard === 'stubble')) || (n === 'beard_moustache' && look.beard === 'mustache')
-    if (!wanted) return 'drop'
-    mesh.material = new THREE.MeshStandardMaterial({
-      color: hairColor,
-      roughness: 0.9,
-      vertexColors: true,
-      transparent: true,
-      opacity: look.beard === 'stubble' ? 0.38 : 0.92,
-      depthWrite: false,
-    })
-    return 'detail'
-  }
+  // (Older models had beard meshes; beards are drawn on the skin now, see `skinMaterial`.)
+  if (n.startsWith('beard_')) return 'drop'
   if (/eyebrow/.test(n)) {
     const m = mat.clone()
     m.color.set(look.brows ?? look.hairColor).multiplyScalar(1 / HAIR_GREY)
@@ -293,6 +283,62 @@ export function dressReal(t: RealTemplate, kind: 'male' | 'female', look: RealLo
   }
   if (/low-poly|high-poly/.test(n) && look.eyes) mesh.material = eyeMaterial(mat, EYE_COLORS[look.eyes])
   return 'detail'
+}
+
+/**
+ * How much the hair colour covers the skin where hair grows (the model's `_hair` attribute:
+ * scalp, beard, moustache; tools/blender/faces.py hair_masks): the scalp under the hair's edge,
+ * then each beard style.
+ */
+const SCALP = 0.92
+const BEARDS: Record<NonNullable<RealLook['beard']> | 'none', [number, number]> = { none: [0, 0], stubble: [0.36, 0], beard: [0.88, 0], mustache: [0.12, 0.9] }
+
+/**
+ * The skin: the map tinted to the player's tone, a little light from under the skin, and where hair
+ * grows the hair colour: a soft hairline under the hair and the player's stubble or beard.
+ */
+function skinMaterial(src: THREE.MeshStandardMaterial, tone: [number, number, number], look: RealLook, masks: boolean): THREE.Material {
+  const [beard, must] = BEARDS[look.beard ?? 'none']
+  const amount = new THREE.Vector3(SCALP, beard, must)
+  const hair = new THREE.Color(look.hairColor)
+  // Light scattered under the skin: shadowed parts (eye sockets, under the chin) stay warm
+  // instead of taking the blue of the sky and the turf. Not in the dark hall.
+  const glow = look.glow ? [0, 0, 0] : [tone[0] * SKIN_GLOW[0], tone[1] * SKIN_GLOW[1], tone[2] * SKIN_GLOW[2]]
+  if (GFX.webgpu && GFX.gpu && GFX.tsl && masks) {
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    const T = GFX.tsl as any
+    const m = new GFX.gpu.MeshStandardNodeMaterial({ roughness: src.roughness, metalness: 0 })
+    const tex = T.texture(src.map, T.uv()).rgb
+    const h = T.clamp(T.dot(T.attribute('_hair', 'vec3'), T.vec3(amount.x, amount.y, amount.z)), 0, 1)
+    m.colorNode = T.mix(tex.mul(T.vec3(...tone)), T.vec3(hair.r, hair.g, hair.b), h)
+    m.emissiveNode = tex.mul(T.vec3(...glow)).mul(h.oneMinus())
+    return m
+  }
+  const m = src.clone()
+  m.color.setRGB(...tone)
+  if (!look.glow) {
+    m.emissiveMap = m.map
+    m.emissive.setRGB(glow[0], glow[1], glow[2])
+  }
+  if (!masks) return m
+  m.onBeforeCompile = (shader) => {
+    shader.uniforms.uHairColor = { value: hair }
+    shader.uniforms.uHairAmount = { value: amount }
+    shader.vertexShader = shader.vertexShader
+      .replace('#include <common>', '#include <common>\nattribute vec3 _hair;\nvarying vec3 vHair;')
+      .replace('#include <begin_vertex>', '#include <begin_vertex>\nvHair = _hair;')
+    shader.fragmentShader = shader.fragmentShader
+      .replace('#include <common>', '#include <common>\nuniform vec3 uHairColor;\nuniform vec3 uHairAmount;\nvarying vec3 vHair;')
+      .replace(
+        '#include <map_fragment>',
+        `#include <map_fragment>
+        float hairMix = clamp(dot(vHair, uHairAmount), 0.0, 1.0);
+        diffuseColor.rgb = mix(diffuseColor.rgb, uHairColor, hairMix);`,
+      )
+      .replace('#include <emissivemap_fragment>', '#include <emissivemap_fragment>\ntotalEmissiveRadiance *= 1.0 - hairMix;')
+  }
+  m.customProgramCacheKey = () => 'real-skin-v1'
+  return m
 }
 
 /**

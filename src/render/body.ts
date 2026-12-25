@@ -291,6 +291,7 @@ export interface BodyLook {
   face?: Face
   brows?: number
   eyes?: EyeColor
+  glove?: number
   keeper: boolean
   /** Keeper only: leg guards, kickers and hand protectors (see `keeperGear`). */
   gear?: number

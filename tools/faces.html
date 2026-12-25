@@ -97,7 +97,7 @@ function shoot(member, face) {
   scene.add(body.object)
   body.object.updateMatrixWorld(true)
   const head = body.object.getObjectByName('Head').getWorldPosition(new THREE.Vector3())
-  const at = head.clone().add(new THREE.Vector3(0.03, 0.055, 0))
+  const at = head.clone().add(new THREE.Vector3(0.03, men ? 0.075 : 0.055, 0))
   // The model looks along +X.
   const dir = side ? new THREE.Vector3(0.85, 0.05, 0.55).normalize() : new THREE.Vector3(1, 0.03, 0).normalize()
   camera.position.copy(at).addScaledVector(dir, Number(q.get('dist') ?? 0.75))

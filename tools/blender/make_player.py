@@ -33,6 +33,7 @@ from bl_ext.user_default.mpfb.services.targetservice import TargetService  # noq
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import faces  # noqa: E402  (per-player face shapes, see faces.py)
+import glove  # noqa: E402  (the field player's left-hand glove, see glove.py)
 
 KINDS = {
     "male": {
@@ -40,7 +41,7 @@ KINDS = {
         "proxy": "proxymeshes/male_muscle_13290/male_muscle_13290.proxy",
         "skin": "skins/young_caucasian_male/young_caucasian_male.mhmat",
         # One mesh per hairstyle of src/sim/looks.ts; the game shows the player's own.
-        "hair": {"buzzed": "short01", "parted": "short02", "long": "short03"},
+        "hair": {"buzzed": "short01", "parted": "short02", "long": "short03", "curly": "afro01"},
         "eyebrows": "eyebrows/eyebrow001/eyebrow001.mhclo",
         "leg": 0.7,  # shorts to just above the knee
     },
@@ -49,7 +50,8 @@ KINDS = {
         "proxy": "proxymeshes/female_muscle_13442/female_muscle_13442.proxy",
         "skin": "skins/young_caucasian_female/young_caucasian_female.mhmat",
         # Buns are the slicked-back cap with a knot (see `add_knots`).
-        "hair": {"ponytail": "ponytail01", "long": "long01", "bun": "short04"},
+        # Loose hair: the shoulder-length bob (long01 hung straight down the back like a sheet).
+        "hair": {"ponytail": "ponytail01", "long": "bob01", "bun": "short04"},
         "eyebrows": "eyebrows/eyebrow008/eyebrow008.mhclo",  # full and arched (the thin 010 vanished)
         "leg": 0.3,  # under the skirt (src/render/body.ts) the shorts stop high on the thigh
     },
@@ -1247,6 +1249,7 @@ def export(rig, out):
         export_jpeg_quality=88,
         export_extras=True,
         export_vertex_color="ACTIVE",
+        export_attributes=True,  # `_hair` on the skin (faces.hair_masks)
     )
     print(f"  wrote {out} ({os.path.getsize(out) / 1e6:.2f} MB)")
 
@@ -1303,11 +1306,13 @@ def main():
     skin_base(rig, body)
     # Colour in the cheeks; the skin base from the face alone (faces.py).
     faces.warm_skin(rig, body, colour_images, pixels, replace_image)
+    faces.hair_masks(rig, body)
     add_knots(rig)
-    if a.kind == "male":
-        add_beards(rig, body)
-    elif not KEEPER:
+    # (Beards are drawn on the skin in the game now, from faces.hair_masks: no beard meshes.)
+    if a.kind == "female" and not KEEPER:
         add_skirt(rig, body)
+    if not KEEPER:
+        glove.add_glove(rig, body)
     if KEEPER:
         # The kickers go over the shoes: those are never seen.
         for o in [o for o in rig.children if o.type == "MESH" and "shoes" in o.name]:

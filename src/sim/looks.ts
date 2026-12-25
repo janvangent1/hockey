@@ -8,7 +8,7 @@ import { category } from './category'
  * skirt (see `female`).
  */
 
-export type HairStyle = 'buzzed' | 'parted' | 'long' | 'ponytail' | 'bun' | 'buns'
+export type HairStyle = 'buzzed' | 'parted' | 'long' | 'curly' | 'ponytail' | 'bun' | 'buns'
 export type Beard = 'stubble' | 'mustache' | 'beard'
 
 /**
@@ -39,14 +39,19 @@ export interface Look {
   brows?: number
   /** Iris colour (realistic model; default brown). */
   eyes?: EyeColor
+  /** A padded glove on the left (top) hand, in this colour (realistic model, field players). */
+  glove?: number
 }
+
+/** Field hockey gloves: mostly black, some white. */
+export const GLOVE_COLORS = [0x1a1a1c, 0xeeeeee, 0x1a1a1c, 0x24324a]
 
 /** Skin tones for players without their own look: light, light-medium, medium, dark, fair. */
 export const SKIN_TONES = [0xe8b894, 0xcf9a70, 0xa8754c, 0x7a4b2e, 0xf0c8a8]
 /** Hair colours for players without their own look: dark brown, brown, black, blond, chestnut, auburn. */
 export const HAIR_COLORS = [0x2b211c, 0x5a3a22, 0x1a1a1a, 0xb08850, 0x3b2a20, 0x7a4a2a]
 
-const BOY_STYLES: HairStyle[] = ['buzzed', 'parted', 'parted', 'buzzed', 'long']
+const BOY_STYLES: HairStyle[] = ['buzzed', 'parted', 'curly', 'buzzed', 'long', 'parted']
 const GIRL_STYLES: HairStyle[] = ['ponytail', 'bun', 'long', 'ponytail', 'buns']
 
 /** The look of a player without one of their own: from the shirt number, team and skin. */
@@ -59,6 +64,8 @@ export function defaultLook(p: Pick<Player, 'number' | 'team' | 'skin'>, female:
     face: defaultFace(p.number * 7 + p.team * 131 + p.skin * 17),
     // Dark skin: brown eyes.
     eyes: SKIN_TONES[p.skin % SKIN_TONES.length] === 0x7a4b2e ? 'brown' : EYE_MIX[(p.number * 5 + p.team * 3) % EYE_MIX.length],
+    // About half the players wear a glove.
+    glove: (p.number * 7 + p.team) % 2 === 0 ? GLOVE_COLORS[(p.number + p.team) % GLOVE_COLORS.length] : undefined,
   }
 }
 
@@ -80,6 +87,6 @@ function defaultFace(seed: number): Face {
 export function lookOf(p: Pick<Player, 'number' | 'team' | 'skin' | 'name'>): Look & { female: boolean } {
   const c = category()
   const member = p.team === 0 ? c.members.find((m) => m.name === p.name) : undefined
-  const own = member?.look ? { ...member.look, face: member.face ?? member.look.face, eyes: member.eyes ?? member.look.eyes } : undefined
+  const own = member?.look ? { ...member.look, face: member.face ?? member.look.face, eyes: member.eyes ?? member.look.eyes, glove: member.glove ? GLOVE_COLORS[0] : undefined } : undefined
   return { ...(own ?? defaultLook(p, c.girls)), female: c.girls }
 }

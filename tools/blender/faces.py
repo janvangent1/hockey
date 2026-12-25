@@ -234,3 +234,56 @@ def warm_skin(rig, body, colour_images, pixels, replace_image):
     mean = face_sum / max(face_n, 1)
     rig["skin_base"] = "#" + "".join(f"{round(float(c) * 255):02x}" for c in mean)
     print(f"  warm skin: {face_n} cheek texels, skin base (cheeks) {rig['skin_base']}")
+
+
+# Where the hair grows on the scalp: the hairline's height above the eyes (m) at angles round the
+# head from the front (degrees): high on the forehead, down at the temples, over the ears, low at
+# the nape.
+HAIRLINE = [(0, 0.050), (30, 0.047), (55, 0.034), (75, 0.022), (88, 0.013), (102, 0.013), (118, -0.02), (140, -0.058), (180, -0.075)]
+
+
+def _interp(table, x):
+    for (x0, y0), (x1, y1) in zip(table, table[1:]):
+        if x <= x1:
+            t = (x - x0) / (x1 - x0)
+            return y0 + (y1 - y0) * t
+    return table[-1][1]
+
+
+def _smooth(e0, e1, x):
+    t = min(1.0, max(0.0, (x - e0) / (e1 - e0)))
+    return t * t * (3 - 2 * t)
+
+
+def hair_masks(rig, body):
+    """Per skin vertex, where hair grows: (scalp, beard, moustache), each 0..1 with soft edges,
+    stored as the attribute `_hair` (exported to glTF as `_HAIR`). The game colours the skin there
+    in the player's hair colour: the scalp under the hair's edge gives a soft hairline instead of
+    the hair cap's hard rim, and stubble, beards and moustaches are drawn on the skin itself."""
+    import math
+
+    marks = rig["face"]
+    eyes = [Vector(marks["eye_l"]), Vector(marks["eye_r"])]
+    eye_z = eyes[0].z
+    eye_y = eyes[0].y
+    yc = marks["head"][1]
+    mw = body.matrix_world
+    co = [mw @ v.co for v in body.data.vertices]
+    chin_z = min((p.z for p in co if abs(p.x) < 0.012 and p.y < eye_y - 0.005 and eye_z - 0.17 < p.z < eye_z - 0.06), default=eye_z - 0.115)
+    mouth_z = eye_z - (eye_z - chin_z) * 0.58
+    print(f"  hair masks: eyes {eye_z:.3f}, mouth {mouth_z:.3f}, chin {chin_z:.3f} m")
+    out = []
+    for p in co:
+        phi = abs(math.degrees(math.atan2(p.x, -(p.y - yc))))
+        front = p.y < yc
+        h = eye_z + _interp(HAIRLINE, phi)
+        scalp = _smooth(h - 0.004, h + 0.008, p.z) if p.z > eye_z - 0.1 else 0.0
+        # Beard: below the cheek line (rising into the sideburns), down under the chin.
+        top = eye_z + _interp([(0, mouth_z + 0.024 - eye_z), (22, mouth_z + 0.024 - eye_z), (40, -0.042), (66, -0.03), (80, 0.0), (88, 0.016)], phi)
+        beard = _smooth(top + 0.006, top - 0.006, p.z) * _smooth(chin_z - 0.035, chin_z - 0.015, p.z) * _smooth(94, 86, phi)
+        lips = _smooth(0.03, 0.022, abs(p.x)) * _smooth(0.012, 0.007, abs(p.z - mouth_z)) * (1.0 if front else 0.0)
+        beard *= 1 - lips
+        must = _smooth(0.034, 0.026, abs(p.x)) * _smooth(mouth_z + 0.004, mouth_z + 0.008, p.z) * _smooth(mouth_z + 0.024, mouth_z + 0.018, p.z) * _smooth(40, 30, phi)
+        out.append((scalp, beard, must))
+    attr = body.data.attributes.new("_hair", "FLOAT_VECTOR", "POINT")
+    attr.data.foreach_set("vector", [c for t in out for c in t])
