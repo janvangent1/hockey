@@ -8,7 +8,7 @@ import { RACKET_LEVELS, RacketGame, type RacketEvent, type RacketSnapshot, type 
 import { RacketView } from '../racket/view'
 import { RacketHud } from '../racket/hud'
 import { RacketSound } from '../racket/sound'
-import { reportEvent, type RoomView } from '../net/net'
+import { againstComputer, reportEvent, type RoomView } from '../net/net'
 import { teamName } from '../net/lobby'
 import type { Game } from './context'
 import type { Online } from './online'
@@ -115,11 +115,13 @@ export class RacketMode {
         players.set(m.id, sport === 'tennis' ? team : team * 2 + Math.min(k, 1))
       })
     }
-    // Together against the computer: its level; otherwise the computer partners play at 'normal'.
-    const level: DifficultyId = room.mode === 'coop' ? room.difficulty : 'normal'
+    // Together against the computer (also a teams room where everyone picked Gantoise): its level;
+    // otherwise the computer partners play at 'normal'.
+    const computer = againstComputer(room)
+    const level: DifficultyId = computer ? room.difficulty : 'normal'
     this.start(sport, { role, players, level, games: 4 })
     if (this.current) {
-      const names = (team: 0 | 1) => (room.mode === 'coop' && team === 1 ? OPPONENTS[room.opponent].name : teamName(room.members, team))
+      const names = (team: 0 | 1) => (computer && team === 1 ? (OPPONENTS[room.opponent]?.name ?? 'Computer') : teamName(room.members, team))
       this.hud.setNames(names(0), names(1))
     }
   }

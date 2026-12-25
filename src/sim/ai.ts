@@ -813,6 +813,38 @@ export function chooseStrike(p: Player, view: AiSnapshot, mustRelease = false): 
   return wobble({ dirX: dx / n, dirZ: dz / n, power: AI_PASS_POWER, shot: false }, level.passError)
 }
 
+/**
+ * A restart that is built up calmly (the centre pass, the 15 m hit from in front of the own goal):
+ * to the team-mate with the most room and a clear lane, sideways or backwards if need be, as real
+ * teams do. With the opponents marking at a restart, the usual forward-looking choice too often
+ * went straight to a marker. Null when nobody is properly free (then the usual choice decides).
+ */
+export function buildUpPass(p: Player, view: AiSnapshot): StrikeChoice | null {
+  const level = levelOf(p, view.difficulty)
+  const fwd = attacksPositive(p.team, view.team0AttacksPositive) ? 1 : -1
+  let best: Player | null = null
+  let bestScore = -Infinity
+  for (const mate of view.players) {
+    if (mate.team !== p.team || mate.index === p.index || mate.role === 'GK' || view.parked.has(mate.index)) continue
+    const d = dist(mate.x, mate.z, p.x, p.z)
+    if (d < 5 || d > 30) continue
+    const room = Math.min(8, spaceAt(view, p.team, mate.x, mate.z))
+    const lane = laneMargin(view, p, mate.x, mate.z, p.team)
+    // Well clear: the markers close in while the pass is on its way.
+    if (room < 4 || lane < 2.5) continue
+    // Never across the front of the own goal.
+    if (inCircle(mate.x, mate.z, fwd < 0)) continue
+    // Backwards is safest (at a centre pass the other team may not yet cross the centre line).
+    const back = (mate.x - p.x) * fwd < -2
+    const score = room * 0.5 + Math.min(5, lane) * 0.6 + (back ? 1 : 0) - d * 0.02
+    if (score > bestScore) {
+      bestScore = score
+      best = mate
+    }
+  }
+  return best ? passTo(p, best, level) : null
+}
+
 /** Rotate a pass by a random angle up to maxError radians. */
 function wobble(choice: StrikeChoice, maxError: number): StrikeChoice {
   if (maxError <= 0) return choice

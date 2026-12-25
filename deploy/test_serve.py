@@ -132,6 +132,7 @@ class QueuedSendTest(unittest.TestCase):
             self.hub.handle(host, {"t": "create", "mode": "versus", "game": "outdoor"})
             room = next(iter(self.hub.rooms.values()))
             self.hub.handle(stuck, {"t": "join", "room": room["id"]})
+            self.hub.handle(stuck, {"t": "ready"})
             self.hub.handle(host, {"t": "start"})
             self.assertTrue(stuck.handler.writing.wait(2))
             picture = {"p": [1.23] * 4000}  # some 20 KB, more than a real match picture
@@ -226,6 +227,7 @@ class ResumeTest(unittest.TestCase):
         self.hub.handle(self.host, {"t": "create", "mode": "versus", "game": "outdoor", "weather": "rain", "category": "senior"})
         room = next(iter(self.hub.rooms.values()))
         self.hub.handle(self.guest, {"t": "join", "room": room["id"]})
+        self.hub.handle(self.guest, {"t": "ready"})
         self.hub.handle(self.host, {"t": "start"})
         self.room = room
 
@@ -299,6 +301,69 @@ class ResumeTest(unittest.TestCase):
         self.assertNotIn(b.id, room["members"])
 
 
+class TeamsRoomTest(unittest.TestCase):
+    """Teams rooms: on opposite teams, or everyone with Gantoise against the computer; every guest
+    presses Klaar first, and the host may move a guest to the other team."""
+
+    def setUp(self):
+        self.hub = serve.Hub()
+        self.host = connect(self.hub, "Host")
+        self.guest = connect(self.hub, "Gast")
+        self.hub.handle(self.host, {"t": "create", "mode": "duo", "game": "outdoor"})
+        self.room = next(iter(self.hub.rooms.values()))
+        self.hub.handle(self.guest, {"t": "join", "room": self.room["id"]})
+
+    def test_opposite_teams_can_start(self):
+        self.assertEqual(self.room["teams"][self.guest.id], 1)
+        self.hub.handle(self.guest, {"t": "ready"})
+        self.hub.handle(self.host, {"t": "start"})
+        self.assertTrue(self.room["started"])
+
+    def test_both_with_gantoise_can_start(self):
+        self.hub.handle(self.guest, {"t": "team"})
+        self.assertEqual(self.room["teams"][self.guest.id], 0)
+        self.hub.handle(self.guest, {"t": "ready"})
+        self.hub.handle(self.host, {"t": "start"})
+        self.assertTrue(self.room["started"])
+        self.assertTrue(self.guest.handler.of("started"))
+
+    def test_guest_not_ready_cannot_start(self):
+        self.hub.handle(self.host, {"t": "start"})
+        self.assertFalse(self.room["started"])
+        view = self.guest.handler.of("room")[-1]["room"]
+        self.assertEqual([m["ready"] for m in view["members"]], [True, False])
+        # Ready, then not after all.
+        self.hub.handle(self.guest, {"t": "ready"})
+        self.hub.handle(self.guest, {"t": "ready", "on": False})
+        self.hub.handle(self.host, {"t": "start"})
+        self.assertFalse(self.room["started"])
+
+    def test_changing_team_undoes_ready(self):
+        self.hub.handle(self.guest, {"t": "ready"})
+        self.hub.handle(self.guest, {"t": "team"})
+        self.hub.handle(self.host, {"t": "start"})
+        self.assertFalse(self.room["started"])
+
+    def test_host_moves_a_guest(self):
+        self.hub.handle(self.guest, {"t": "ready"})
+        self.hub.handle(self.host, {"t": "team", "id": self.guest.id})
+        self.assertEqual(self.room["teams"][self.guest.id], 0)
+        self.assertNotIn(self.guest.id, self.room["ready"])
+        # The host stays with Gantoise; a guest cannot move someone else.
+        self.hub.handle(self.host, {"t": "team", "id": self.host.id})
+        self.assertEqual(self.room["teams"][self.host.id], 0)
+        self.hub.handle(self.guest, {"t": "team", "id": self.host.id})
+        self.assertEqual(self.room["teams"][self.host.id], 0)
+
+    def test_alone_cannot_start(self):
+        hub = serve.Hub()
+        a = connect(hub, "A")
+        hub.handle(a, {"t": "create", "mode": "duo", "game": "outdoor"})
+        room = next(iter(hub.rooms.values()))
+        hub.handle(a, {"t": "start"})
+        self.assertFalse(room["started"])
+
+
 class AvailableTest(unittest.TestCase):
     """The notice "someone is waiting online" on every page."""
 
@@ -313,6 +378,7 @@ class AvailableTest(unittest.TestCase):
         # Once the room is full and playing, nobody is waiting any more.
         mo = connect(hub, "Mo")
         hub.handle(mo, {"t": "join", "room": lou.room})
+        hub.handle(mo, {"t": "ready"})
         hub.handle(lou, {"t": "start"})
         self.assertEqual(hub.available(), {"count": 0, "names": [], "rooms": 0})
 

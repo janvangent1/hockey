@@ -15,7 +15,8 @@ import { DAMES_1, HEREN_1, type SquadMember } from './gantoise'
  * Senioren (FIH): 11 against 11 outdoors in 4 quarters; a penalty corner has 4 defenders + keeper
  * and the other defenders wait beyond the centre line; a raised ball is allowed unless it is
  * dangerous at an opponent; the keeper is not limited to 5 m outside the circle. Indoors it stays
- * 6 against 6 without hitting, and a deliberate foul in the circle is a penalty stroke.
+ * 6 against 6 without hitting, the ball may only be raised for a shot at goal (every age), and a
+ * deliberate foul in the circle is a penalty stroke.
  *
  * Every age has a boys' (men's) and a girls' (women's) category with the same rules. The seniors
  * are the real first teams of Gantoise, Heren 1 and Dames 1 (see gantoise.ts).
@@ -51,6 +52,13 @@ export interface VenueRules {
   highOnlyAtGoal: boolean
   /** Where the defenders who are not on the goal line wait at a penalty corner. */
   cornerRest: 'circle' | 'halfway'
+  /**
+   * Where the defenders behind the back line stand at a penalty corner: in the goal beside the
+   * keeper (KBHB youth outdoor: "3 verdedigers + keeper in de goal"), anywhere behind the back
+   * line as teams line up with runners outside the posts (FIH outdoor 13.3g), or beside the goal
+   * on the side away from the injector (FIH indoor 13.3f).
+   */
+  cornerLine: 'goal' | 'runners' | 'farside'
 }
 
 export interface Category {
@@ -81,6 +89,7 @@ const U10_OUTDOOR: VenueRules = {
   periodSeconds: 240,
   highOnlyAtGoal: true,
   cornerRest: 'circle',
+  cornerLine: 'goal',
 }
 
 const U10_INDOOR: VenueRules = {
@@ -98,6 +107,7 @@ const U10_INDOOR: VenueRules = {
   periodSeconds: 120,
   highOnlyAtGoal: true,
   cornerRest: 'circle',
+  cornerLine: 'farside',
 }
 
 /** A youth squad: shirt numbers follow the order of the names. */
@@ -118,6 +128,7 @@ const SENIOR_OUTDOOR: VenueRules = {
   periodSeconds: 120,
   highOnlyAtGoal: false,
   cornerRest: 'halfway',
+  cornerLine: 'runners',
 }
 
 const SENIOR_INDOOR: VenueRules = {
@@ -125,7 +136,8 @@ const SENIOR_INDOOR: VenueRules = {
   // A deliberate foul that stops a goal is a penalty stroke, indoors too.
   penaltyStroke: true,
   keeperBeyondCircle: 10,
-  highOnlyAtGoal: false,
+  // FIH indoor 9.9: the ball may only be raised for a shot at goal (as for the youth).
+  highOnlyAtGoal: true,
 }
 
 function make(id: CategoryId, label: string, age: AgeId, girls: boolean, members: SquadMember[], outdoor: VenueRules, indoor: VenueRules): Category {

@@ -8,7 +8,7 @@ import type { RemoteInput } from '../sim/control'
 import type { SimEvent } from '../sim/events'
 import type { NetSnapshot } from '../sim/net-snapshot'
 import type { RacketSnapshot } from '../racket/sim'
-import { lineup, Net, reportEvent, type NetMessage, type RoomView } from '../net/net'
+import { againstComputer, lineup, Net, reportEvent, type NetMessage, type RoomView } from '../net/net'
 import { Voice } from '../net/voice'
 import { GameLinks } from '../net/link'
 import { Lobby, teamName, teamShort } from '../net/lobby'
@@ -169,7 +169,8 @@ export class Online {
         this.leaveRoom()
       },
       onStart: () => net.send({ t: 'start' }),
-      onTeam: () => net.send({ t: 'team' }),
+      onTeam: (id) => net.send(id ? { t: 'team', id } : { t: 'team' }),
+      onReady: (on) => net.send({ t: 'ready', on }),
       onChat: (text) => net.send({ t: 'chat', text }),
       onMic: () => void this.toggleMic(),
       onTab: (tab) => {
@@ -635,8 +636,9 @@ export class Online {
       if (role === 'host') reportEvent({ type: 'mp_start', multiplayer: room.mode })
       return
     }
-    const people = room.mode !== 'coop'
+    const people = !againstComputer(room)
     // Against each other (1 against 1 or 2 against 2): no computer opponent and no difficulty.
+    // (A teams room where everyone picked Gantoise plays together against the computer.)
     // Each team is named after its players, and the computer team-mates play at 'normal'.
     this.hooks.useSettings(room.game, people ? null : room.difficulty, people ? 'leeuwen' : room.opponent, room.category in CATEGORIES ? room.category : 'senior', room.game === 'outdoor' ? (room.weather ?? 'sun') : 'sun')
     if (people) {

@@ -1540,6 +1540,34 @@ body.training .status {
   color: var(--accent);
 }
 
+.lready {
+  font-size: 13px;
+  color: #7ee08a;
+}
+
+.lnotready {
+  font-size: 13px;
+  font-style: italic;
+  color: rgba(255, 255, 255, 0.55);
+}
+
+#lobby .lplayer .lmove {
+  margin-left: 4px;
+  padding: 2px 8px;
+  border: 1px solid rgba(255, 255, 255, 0.25);
+  border-radius: 6px;
+  background: none;
+  color: rgba(255, 255, 255, 0.8);
+  font-size: 13px;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+#lobby .lplayer .lmove:hover {
+  color: var(--accent);
+  border-color: var(--accent);
+}
+
 .lroom .actions {
   display: flex;
   gap: 10px;

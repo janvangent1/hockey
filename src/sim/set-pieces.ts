@@ -114,14 +114,26 @@ export function setupCorner(m: Match, r: Restart): void {
 
   const def = otherTeam(att)
   const keeper = m.players.find((p) => p.team === def && p.role === 'GK')
-  // The keeper and the defenders stand in one row on the goal line, between the posts.
-  if (keeper) hold(keeper, goalX + into * 0.05, 0, r.x, r.z)
   const defenders = m.players
     .filter((p) => p.team === def && p.role !== 'GK' && active(p))
     .sort((a, b) => Math.abs(a.x - goalX) - Math.abs(b.x - goalX))
-  // On the goal line beside the keeper, with a face mask on: U10 three, U11/U12 four. Two by
-  // the posts, the others either side of the keeper (feet just behind the line, as the rule asks).
-  const lineZ = [-0.86 * PITCH.post, 0.86 * PITCH.post, side * 0.43 * PITCH.post, -side * 0.43 * PITCH.post]
+  // Behind the back line with a face mask on: U10 three, U11/U12 and seniors four (category.ts).
+  //  - 'goal' (KBHB youth outdoor): in the goal beside the keeper, two by the posts and the others
+  //    either side of the keeper.
+  //  - 'runners' (FIH outdoor 13.3g: anywhere behind the back line) as teams line up: the first
+  //    runner just outside the post on the injector's side, a defender inside the goal by the far
+  //    post, a second runner beside the first, and one inside the goal by the near post.
+  //  - 'farside' (FIH indoor 13.3f): beside the goal on the side away from the injector.
+  const P = PITCH.post
+  const layout = rules().cornerLine
+  const lineZ =
+    layout === 'farside'
+      ? [0, 1, 2, 3].map((k) => -side * (P + 0.8 + k * 0.9))
+      : layout === 'runners'
+        ? [side * (P + 1), -side * (P - 0.45), side * (P + 2.2), side * (P - 0.45)]
+        : [-0.86 * P, 0.86 * P, side * 0.43 * P, -side * 0.43 * P]
+  // The keeper in the goal: in the middle between the defenders there, else a little towards the injector's side.
+  if (keeper) hold(keeper, goalX + into * 0.05, layout === 'goal' ? 0 : side * 0.3, r.x, r.z)
   m.maskGoalX = goalX
   const onLine = Math.min(rules().cornerDefenders, lineZ.length)
   // The rest of the defenders: youth and indoor wait in the other circle (indoor: within 9 m of

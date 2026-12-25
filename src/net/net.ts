@@ -21,6 +21,8 @@ export interface RoomMember {
   team: 0 | 1
   /** Lost the connection; the place is kept for a moment (see Net.resume). */
   away?: boolean
+  /** Pressed "Klaar" (the host always is). Older servers don't send it: ready. */
+  ready?: boolean
 }
 
 export interface RoomView {
@@ -49,18 +51,36 @@ export interface OnlinePlayer {
   state: '' | 'room' | 'playing'
 }
 
-/** Can the host start? 1 against 1: both there. Teams: someone on each team. Together: at least two. */
+/**
+ * Can the host start? 1 against 1: both there. Teams and together: at least two. Every guest has
+ * pressed "Klaar". In a teams room the players may all pick Gantoise: then they play together
+ * against the computer.
+ */
 export function canStart(room: RoomView): boolean {
-  if (room.mode === 'duo') return room.members.some((m) => m.team === 0) && room.members.some((m) => m.team === 1)
-  if (room.mode === 'coop') return room.members.length >= 2
+  if (!allReady(room)) return false
+  if (room.mode === 'duo' || room.mode === 'coop') return room.members.length >= 2
   return room.members.length === room.size
 }
 
-/** The line-up as it stands, e.g. "2 tegen 1" (teams) or "met 3" (together). */
+/**
+ * Everyone plays with Gantoise against a computer team: "together", or a teams room where nobody
+ * took the other team. The room's level and opponent count then.
+ */
+/** Every guest has pressed "Klaar". */
+export function allReady(room: Pick<RoomView, 'members'>): boolean {
+  return room.members.every((m) => m.ready !== false)
+}
+
+export function againstComputer(room: Pick<RoomView, 'mode' | 'members'>): boolean {
+  return room.mode === 'coop' || (room.mode === 'duo' && !room.members.some((m) => m.team === 1))
+}
+
+/** The line-up as it stands, e.g. "2 tegen 1" (teams), "2 tegen de computer" or "met 3" (together). */
 export function lineup(room: RoomView): string {
   const n0 = room.members.filter((m) => m.team === 0).length
   const n1 = room.members.filter((m) => m.team === 1).length
-  return room.mode === 'coop' ? `met ${room.members.length}` : `${n0} tegen ${n1}`
+  if (room.mode === 'coop') return `met ${room.members.length}`
+  return n1 === 0 ? `${n0} tegen de computer` : `${n0} tegen ${n1}`
 }
 
 export class Net {

@@ -2,7 +2,7 @@ import { DIFFICULTIES, DIFFICULTY_ORDER, type DifficultyId } from '../sim/diffic
 import { OPPONENTS, OPPONENT_ORDER, type OpponentId } from '../sim/teams'
 import type { GameMode } from '../sim/pitch'
 import { CATEGORIES, CATEGORY_ORDER } from '../sim/category'
-import { canStart, lineup, type OnlinePlayer, type RoomMember, type RoomMode, type RoomView } from './net'
+import { againstComputer, allReady, canStart, lineup, type OnlinePlayer, type RoomMember, type RoomMode, type RoomView } from './net'
 import type { CategoryId } from '../sim/category'
 import { WEATHER_LABEL, WEATHER_ORDER, type WeatherId } from '../sim/weather'
 
@@ -12,8 +12,10 @@ export interface LobbyHandlers {
   onJoin(room: string): void
   onLeave(): void
   onStart(): void
-  /** 2 against 2: move to the other team. */
-  onTeam(): void
+  /** A teams room: move to the other team (a guest), or move guest `id` there (the host). */
+  onTeam(id?: string): void
+  /** A guest: ready to play, or not after all. */
+  onReady(on: boolean): void
   onChat(text: string): void
   onMic(): void
   onClose(): void
@@ -39,7 +41,7 @@ const MODE_LABEL: Record<RoomMode, string> = { versus: 'Tegen elkaar', coop: 'Sa
 const MODE_SHORT: Record<RoomMode, string> = { versus: '1 tegen 1', duo: '2 tegen 1 of 2 tegen 2', coop: '2 tot en met 4 tegen de computer' }
 const MODE_HELP: Record<RoomMode, string> = {
   versus: '1 tegen 1: jij speelt met Gantoise, de tweede speler met de andere ploeg.',
-  duo: 'Met drie (2 tegen 1) of vier (2 tegen 2); iedereen kiest een ploeg in de kamer. De computer vult de rest.',
+  duo: 'Met drie (2 tegen 1) of vier (2 tegen 2); iedereen kiest een ploeg in de kamer. De computer vult de rest. Kiezen jullie allemaal Gantoise, dan spelen jullie samen tegen de computer (niveau en tegenstander hieronder).',
   coop: 'Met 2 tot en met 4 bij Gantoise, samen tegen de computer.',
 }
 const MODE_ORDER: RoomMode[] = ['versus', 'duo', 'coop']
@@ -63,7 +65,7 @@ const RACKET_GAMES: RoomGame[] = ['tennis', 'padel']
 /** Padel's own explanation of the three ways to play (tennis is always one against one). */
 const PADEL_HELP: Record<RoomMode, string> = {
   versus: '1 tegen 1 op het padelveld: elk met een computerpartner.',
-  duo: 'Met drie (2 tegen 1) of vier (2 tegen 2); iedereen kiest een ploeg in de kamer. De computer vult aan.',
+  duo: 'Met drie (2 tegen 1) of vier (2 tegen 2); iedereen kiest een ploeg in de kamer. De computer vult aan. Kiezen jullie allebei Gantoise, dan spelen jullie samen tegen de computer.',
   coop: "Met z'n tweeën samen bij Gantoise, tegen twee computerspelers.",
 }
 
@@ -88,6 +90,8 @@ export class Lobby {
   private readonly el: HTMLElement
   private readonly q: (s: string) => HTMLElement
   private youAre: 'host' | 'guest' | null = null
+  /** This guest has pressed Klaar. */
+  private meReady = false
   private settings: RoomSettings = { mode: 'versus', game: 'outdoor', difficulty: 'normal', opponent: 'leeuwen', category: 'senior', weather: 'sun' }
   /** This browser's id on the server, to mark "jij" in the list of who is online. */
   me = ''
@@ -138,6 +142,7 @@ export class Lobby {
               <div class="lroominfo" data-lroominfo></div>
               <div class="actions">
                 <button class="primary" data-lstart>Start wedstrijd</button>
+                <button class="primary" data-lready>Klaar</button>
                 <button class="secondary" data-lteam>Wissel van ploeg</button>
                 <button class="secondary" data-lleave>Kamer verlaten</button>
               </div>
@@ -184,6 +189,12 @@ export class Lobby {
     pick('[data-lweather]', 'weather')
     this.q('[data-lstart]').addEventListener('click', () => h.onStart())
     this.q('[data-lteam]').addEventListener('click', () => h.onTeam())
+    this.q('[data-lready]').addEventListener('click', () => h.onReady(!this.meReady))
+    // The host moves a guest to the other team (the buttons are made with the room view).
+    this.q('[data-lroominfo]').addEventListener('click', (e) => {
+      const btn = (e.target as HTMLElement).closest('[data-lmove]') as HTMLElement | null
+      if (btn?.dataset.lmove) h.onTeam(btn.dataset.lmove)
+    })
     this.q('[data-lleave]').addEventListener('click', () => h.onLeave())
     this.q('[data-lclose]').addEventListener('click', () => h.onClose())
     for (const btn of Array.from(el.querySelectorAll('[data-ltab]')) as HTMLElement[]) {
@@ -257,9 +268,10 @@ export class Lobby {
     this.q('[data-lcat]').style.display = racket ? 'none' : ''
     // Weather only plays outside on the field.
     this.q('[data-lweather]').style.display = s.game === 'outdoor' ? '' : 'none'
-    // Level and opponent only matter when playing together against the computer.
-    this.q('[data-ldiff]').style.display = s.mode === 'coop' ? '' : 'none'
-    this.q('[data-lopp]').style.display = s.mode === 'coop' ? '' : 'none'
+    // Level and opponent only matter when playing together against the computer: always so, or
+    // in a teams room when everyone picks Gantoise.
+    this.q('[data-ldiff]').style.display = s.mode !== 'versus' ? '' : 'none'
+    this.q('[data-lopp]').style.display = s.mode !== 'versus' ? '' : 'none'
     this.q('[data-lnewhelp]').textContent = s.game === 'tennis' ? '1 tegen 1 op het gravel: jij met Gantoise, de tweede speler aan de overkant.' : s.game === 'padel' ? PADEL_HELP[s.mode] : MODE_HELP[s.mode]
   }
 
@@ -307,15 +319,24 @@ export class Lobby {
   /** In a room (or not, with null). */
   setRoom(room: RoomView | null, you: 'host' | 'guest' | null): void {
     this.youAre = you
+    this.meReady = room?.members.find((m) => m.id === this.me)?.ready !== false
     this.q('[data-lroomsbox]').style.display = room ? 'none' : 'block'
     this.q('[data-lroom]').style.display = room ? 'block' : 'none'
     const together = (room?.members.length ?? 0) >= 2
     this.q('[data-lchattitle]').textContent = !together ? 'Chat met iedereen in de lobby' : room && room.members.length > 2 ? 'Chat met je medespelers' : 'Chat met je medespeler'
     ;(this.q('[data-lteam]') as HTMLButtonElement).style.display = 'none'
+    ;(this.q('[data-lready]') as HTMLButtonElement).style.display = 'none'
     if (!room) return
     this.setStatus('')
     const host = room.host?.name ?? '?'
-    const member = (m: RoomMember) => `<b>${esc(m.name)}</b>${m.id === room.host?.id ? ' (maker)' : ''}`
+    // A guest who has not pressed Klaar yet is marked; the host moves guests in a teams room.
+    const mover = you === 'host' && room.mode === 'duo' && !room.started
+    const member = (m: RoomMember) => {
+      const isHost = m.id === room.host?.id
+      const mark = isHost ? ' (maker)' : room.started ? '' : m.ready === false ? ' <span class="lnotready">nog niet klaar</span>' : ' <span class="lready">✓ klaar</span>'
+      const move = mover && !isHost ? ` <button type="button" class="lmove" data-lmove="${esc(m.id)}" title="Naar de andere ploeg">⇄ andere ploeg</button>` : ''
+      return `<b>${esc(m.name)}</b>${mark}${move}`
+    }
     let players: string
     if (room.mode === 'duo') {
       // Two teams of up to two: Gantoise colours against the other team's.
@@ -325,8 +346,12 @@ export class Lobby {
         return `<div class="lplayer"><i>${esc(teamName(room.members, team))}</i>${team === 0 ? ' (Gantoise-kleuren)' : ''}: ${[...list.map(member), ...Array.from({ length: open }, () => '<span class="lwait">vrij</span>')].join(', ')}</div>`
       }
       players = side(0) + side(1)
-      players += canStart(room) ? `<div class="lsummary">Nu: ${esc(lineup(room))}</div>` : ''
-      if (room.members.length < room.size) players += `<div class="lwait">Er kan nog iemand bij (${room.members.length}/${room.size}). Starten kan zodra elke ploeg iemand heeft; een lege plek speelt de computer.</div>`
+      if (canStart(room)) {
+        players += againstComputer(room)
+          ? `<div class="lsummary">Nu: samen tegen ${esc(OPPONENTS[room.opponent]?.name ?? 'de computer')} (computer, ${esc(DIFFICULTIES[room.difficulty]?.label.toLowerCase() ?? room.difficulty)})</div>`
+          : `<div class="lsummary">Nu: ${esc(lineup(room))}</div>`
+      }
+      if (room.members.length < room.size) players += `<div class="lwait">Er kan nog iemand bij (${room.members.length}/${room.size}). Starten kan vanaf twee spelers; een lege plek speelt de computer. Staat iedereen bij Gantoise, dan spelen jullie samen tegen de computer.</div>`
     } else if (room.mode === 'coop') {
       players = `<div class="lplayer">${room.members.map(member).join(', ')} spelen met <i>Gantoise</i></div>
       <div class="lplayer">Samen tegen <i>${esc(OPPONENTS[room.opponent]?.name ?? '')}</i> (computer)</div>`
@@ -342,9 +367,19 @@ export class Lobby {
     const start = this.q('[data-lstart]') as HTMLButtonElement
     start.style.display = you === 'host' ? 'inline-block' : 'none'
     start.disabled = !canStart(room)
-    // 2 against 2: a guest picks their team before the start (the maker stays with Gantoise).
+    // A teams room: a guest picks their team before the start (the maker stays with Gantoise,
+    // and can move a guest).
     ;(this.q('[data-lteam]') as HTMLButtonElement).style.display = room.mode === 'duo' && you === 'guest' && !room.started ? 'inline-block' : 'none'
-    if (you === 'guest') this.q('[data-lroominfo]').insertAdjacentHTML('beforeend', `<div class="lwait">${esc(host)} start de wedstrijd.</div>`)
+    const ready = this.q('[data-lready]') as HTMLButtonElement
+    ready.style.display = you === 'guest' && !room.started ? 'inline-block' : 'none'
+    ready.textContent = this.meReady ? 'Niet klaar' : 'Klaar'
+    ready.className = this.meReady ? 'secondary' : 'primary'
+    const info = this.q('[data-lroominfo]')
+    if (you === 'guest') {
+      info.insertAdjacentHTML('beforeend', `<div class="lwait">${this.meReady ? `Je bent klaar. ${esc(host)} start de wedstrijd.` : 'Kies je ploeg en druk op <b>Klaar</b>.'}</div>`)
+    } else if (room.members.length >= 2 && !allReady(room)) {
+      info.insertAdjacentHTML('beforeend', '<div class="lwait">Wachten tot iedereen op Klaar drukt…</div>')
+    }
   }
 
   get role(): 'host' | 'guest' | null {

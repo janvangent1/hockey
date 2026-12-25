@@ -18,6 +18,24 @@ import { FLUO_KITS, GLOW, glowing } from '../render/glow'
 import { Album, KEEPER_SAVES, MatchWatch, stickersForGoals, stickersForMatch, stickersForTraining, STICKERS, type AlbumStore, type MatchFacts } from './album'
 import { defaultSources, fixSources, LocalPlay } from './local-play'
 import { AutoQuality, ultraCost, ultraPixelRatio } from '../render/quality'
+import { againstComputer, canStart, lineup, type RoomView } from '../net/net'
+
+/** Online rooms: when the maker can start, and who plays against whom. */
+function roomChecks(failures: string[]): void {
+  const room = (mode: RoomView['mode'], teams: (0 | 1)[]): RoomView => ({
+    id: 'r', mode, game: 'outdoor', difficulty: 'normal', opponent: 'leeuwen', category: 'senior', started: false,
+    size: mode === 'versus' ? 2 : 4, host: null, members: teams.map((team, i) => ({ id: `p${i}`, name: `P${i}`, team })),
+  })
+  check('rooms: teams, both with Gantoise, can start against the computer', canStart(room('duo', [0, 0])) && againstComputer(room('duo', [0, 0])), failures)
+  check('rooms: teams on opposite sides play each other', canStart(room('duo', [0, 1])) && !againstComputer(room('duo', [0, 1])), failures)
+  check('rooms: two with Gantoise and one opposite is 2 against 1', !againstComputer(room('duo', [0, 0, 1])) && lineup(room('duo', [0, 0, 1])) === '2 tegen 1', failures)
+  check('rooms: alone in a teams room cannot start', !canStart(room('duo', [0])), failures)
+  const waiting = room('duo', [0, 1])
+  waiting.members[1].ready = false
+  check('rooms: the maker waits until every guest pressed Klaar', !canStart(waiting) && canStart({ ...waiting, members: [waiting.members[0], { ...waiting.members[1], ready: true }] }), failures)
+  check('rooms: the line-up says "against the computer"', lineup(room('duo', [0, 0])) === '2 tegen de computer', failures, lineup(room('duo', [0, 0])))
+  check('rooms: together is always against the computer, 1 against 1 never', againstComputer(room('coop', [0, 0])) && !againstComputer(room('versus', [0, 1])), failures)
+}
 
 /**
  * Checks for the additions around the match: tactics, statistics, weather, the shoot-out, the
@@ -42,6 +60,7 @@ export function runGameTests(): string[] {
     reportChecks(failures)
     periodTitles(failures)
     qualityChecks(failures)
+    roomChecks(failures)
   } catch (err) {
     failures.push(`exception: ${err instanceof Error ? err.message : String(err)}`)
   } finally {

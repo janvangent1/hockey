@@ -14,15 +14,12 @@ const SOURCES: InputSource[] = ['keys', 'keys-left', 'keys-right', 'pad1', 'pad2
 const ROLES: readonly Role[] = ['GK', 'LB', 'LCB', 'RCB', 'RB', 'LM', 'CM', 'RM', 'LW', 'ST', 'RW']
 
 /**
- * The player's own choices in the menu, kept on this device (localStorage): level, opponent, field
- * or hall, age, tennis length, tactic, weather, shoot-out on a draw, training, keys and nickname.
+ * The player's own choices in the menu, kept on this device (localStorage): level, opponent, age, tennis length, tactic, weather, shoot-out on a draw, training, keys and nickname.
  * Online the room's settings are used for the match; these come back afterwards.
  */
 const KEY = {
   difficulty: 'fieldhockey.difficulty',
   opponent: 'fieldhockey.opponent',
-  mode: 'fieldhockey.mode',
-  glow: 'fieldhockey.glow',
   category: 'fieldhockey.category',
   racketGames: 'fieldhockey.racketGames',
   tactic: 'fieldhockey.tactic',
@@ -55,6 +52,7 @@ function write(key: string, value: string): void {
 export class Settings {
   difficulty: DifficultyId
   opponent: OpponentId
+  /** Field or hall: not remembered, every visit opens on the field. */
   mode: GameMode
   /** The hall in fluo (glow-in-the-dark), when the admin has the edition switched on. */
   glow: boolean
@@ -77,8 +75,8 @@ export class Settings {
     this.difficulty = d && d in DIFFICULTIES ? (d as DifficultyId) : 'normal'
     const o = read(KEY.opponent)
     this.opponent = o && o in OPPONENTS ? (o as OpponentId) : 'leeuwen'
-    this.mode = read(KEY.mode) === 'indoor' ? 'indoor' : 'outdoor'
-    this.glow = read(KEY.glow) === '1'
+    this.mode = 'outdoor'
+    this.glow = false
     // Every visit starts with the seniors (Heren 1 or Dames 1); only men or women is remembered.
     const c = read(KEY.category)
     this.category = c && c in CATEGORIES && CATEGORIES[c as CategoryId].girls ? 'women' : 'senior'
@@ -117,8 +115,6 @@ export class Settings {
   save(): void {
     write(KEY.difficulty, this.difficulty)
     write(KEY.opponent, this.opponent)
-    write(KEY.mode, this.mode)
-    write(KEY.glow, this.glow ? '1' : '0')
     write(KEY.category, this.category)
     write(KEY.racketGames, String(this.racketGames))
     write(KEY.racketRun, this.racketAuto ? 'auto' : 'self')

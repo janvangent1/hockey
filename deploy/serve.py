@@ -547,7 +547,9 @@ class Hub:
     """Lobby, rooms of two to four players, chat, and message relay between room members.
 
     A room's members are in join order; the first is the host, who runs the match. Each member
-    has a team (0 = Gantoise, 1 = the other team). The host is always on team 0.
+    has a team (0 = Gantoise, 1 = the other team). The host is always on team 0; in a teams room
+    the host may move a guest to either team. Every guest presses "Klaar" (ready) before the host
+    can start; a guest who changes team, or is moved, has to press it again.
     """
 
     def __init__(self):
@@ -561,7 +563,10 @@ class Hub:
         for cid in room["members"]:
             m = self.clients.get(cid)
             if m:
-                members.append({"id": m.id, "name": m.name, "team": room["teams"].get(cid, 0), "away": m.away_until > 0})
+                members.append({
+                    "id": m.id, "name": m.name, "team": room["teams"].get(cid, 0), "away": m.away_until > 0,
+                    "ready": cid == room["host"] or cid in room["ready"],
+                })
         return {
             "id": room["id"],
             "mode": room["mode"],
@@ -634,6 +639,7 @@ class Hub:
             if c.id in room["members"]:
                 room["members"].remove(c.id)
             room["teams"].pop(c.id, None)
+            room["ready"].discard(c.id)
             # Alone in the room: the match is over. With three or four the others play on, and the
             # computer takes over the player who left.
             if len(room["members"]) < 2:
@@ -645,10 +651,14 @@ class Hub:
             self._send_room(room)
 
     def _can_start(self, room: dict) -> bool:
-        """1 against 1: both there. Teams: someone on each team. Together: at least two."""
-        if room["mode"] == "duo":
-            return self._team_count(room, 0) >= 1 and self._team_count(room, 1) >= 1
-        if room["mode"] == "coop":
+        """1 against 1: both there. Teams and together: at least two. Every guest has pressed Klaar.
+
+        In a teams room the players may all pick Gantoise: they then play together against the
+        computer (the game decides that from the teams).
+        """
+        if not all(cid == room["host"] or cid in room["ready"] for cid in room["members"]):
+            return False
+        if room["mode"] in ("duo", "coop"):
             return len(room["members"]) >= 2
         return len(room["members"]) == room["size"]
 
@@ -800,7 +810,7 @@ class Hub:
                 category = msg.get("category") if msg.get("category") in CATEGORIES else "senior"
                 weather = msg.get("weather") if msg.get("weather") in WEATHERS else "sun"
                 self.rooms[rid] = {
-                    "id": rid, "host": c.id, "members": [c.id], "teams": {c.id: 0}, "size": size,
+                    "id": rid, "host": c.id, "members": [c.id], "teams": {c.id: 0}, "ready": set(), "size": size,
                     "mode": mode, "game": game, "difficulty": difficulty, "opponent": opponent, "category": category, "weather": weather,
                     "started": False,
                 }
@@ -826,17 +836,36 @@ class Hub:
                 self._send_room(room)
                 self._broadcast_lobby()
             elif t == "team":
-                # 2 against 2, before the start: a guest moves to the other team if it has room.
+                # A teams room, before the start: a guest moves to the other team if it has room,
+                # or the host moves a guest (`id`) there. Either way that guest is no longer ready.
                 room = self.rooms.get(c.room or "")
-                if not room or room["mode"] != "duo" or room["started"] or room["host"] == c.id:
+                if not room or room["mode"] != "duo" or room["started"]:
                     return
-                other = 1 - room["teams"].get(c.id, 0)
+                who = c.id
+                if room["host"] == c.id:
+                    who = msg.get("id")
+                    if not isinstance(who, str) or who == c.id or who not in room["members"]:
+                        return
+                elif "id" in msg:
+                    return
+                other = 1 - room["teams"].get(who, 0)
                 if self._team_count(room, other) >= 2:
                     c.send({"t": "error", "text": "Die ploeg is al vol."})
                     return
-                room["teams"][c.id] = other
+                room["teams"][who] = other
+                room["ready"].discard(who)
                 self._send_room(room)
                 self._broadcast_lobby()
+            elif t == "ready":
+                # A guest, before the start: ready to play (or not after all).
+                room = self.rooms.get(c.room or "")
+                if not room or room["started"] or room["host"] == c.id or c.id not in room["members"]:
+                    return
+                if msg.get("on") is False:
+                    room["ready"].discard(c.id)
+                else:
+                    room["ready"].add(c.id)
+                self._send_room(room)
             elif t == "leave":
                 self._leave(c)
                 c.send(self._lobby())

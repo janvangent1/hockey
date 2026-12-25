@@ -1,4 +1,4 @@
-import { aiSpeed, chooseStrike, desireFor, openMate, pickFlank, pressersOf, type AiSnapshot, type StrikeChoice } from './ai'
+import { aiSpeed, buildUpPass, chooseStrike, desireFor, openMate, pickFlank, pressersOf, type AiSnapshot, type StrikeChoice } from './ai'
 import { Ball } from './ball'
 import { OPPONENTS, type OpponentTeam } from './teams'
 import { FULL_STRENGTH, levelOf, type Difficulty } from './difficulty'
@@ -63,12 +63,16 @@ import { SUB_INTERVAL } from './squad'
 export const PASS_MIN_SPEED = 10
 export const PASS_MAX_SPEED = 24
 
+/**
+ * An attacking free hit near the circle (FIH 13.2f, indoor 13.2e): the ball may not be played into
+ * the circle until it has travelled 5 m (indoor 3 m), not necessarily in one direction, or a
+ * defender has touched it. The taker may play it again (a self-pass) and team-mates may pass it
+ * around, but that does not lift the restriction: only the distance or a defender's touch does.
+ */
 interface Restrict {
   traveled: number
   attackPositive: boolean
   team: TeamId
-  /** The player who took the free hit (-1 until someone plays it). A touch by anyone else lifts the restriction. */
-  by: number
 }
 
 interface Windup {
@@ -928,7 +932,9 @@ export class Match {
           return
         }
       }
-      const choice = chooseStrike(taker, this.snapshot(), true)
+      // The centre pass and the 15 m hit are built up calmly, to a free team-mate.
+      const calm = this.restart?.kind === 'center' || this.restart?.kind === 'back15' ? buildUpPass(taker, this.snapshot()) : null
+      const choice = calm ?? chooseStrike(taker, this.snapshot(), true)
       if (choice) this.strike(taker, choice.dirX, choice.dirZ, choice.power, choice.shot)
       return
     }
@@ -947,7 +953,7 @@ export class Match {
       if (pending.left > 0) return
       this.windups.delete(carrier.index)
       const c = pending.choice
-      this.strike(carrier, c.dirX, c.dirZ, c.power, c.shot)
+      this.strike(carrier, c.dirX, c.dirZ, c.power, c.shot, this.aiShotLift(carrier, c))
       carrier.think = level.decisionDelay
       return
     }
@@ -971,8 +977,19 @@ export class Match {
       this.windups.set(carrier.index, { choice, left: level.shotWindup, total: level.shotWindup })
       return
     }
-    this.strike(carrier, choice.dirX, choice.dirZ, choice.power, choice.shot)
+    this.strike(carrier, choice.dirX, choice.dirZ, choice.power, choice.shot, this.aiShotLift(carrier, choice))
     carrier.think = level.decisionDelay
+  }
+
+  /**
+   * Indoors a shot is a push along the floor, but a shot at goal may be raised (FIH indoor 9.9):
+   * the computer flicks some of its shots from inside the circle, better players more often.
+   * Outdoors the hit itself already rises a little: no extra lift.
+   */
+  private aiShotLift(p: Player, choice: StrikeChoice): number {
+    if (!MODE.indoor || !choice.shot || !inCircle(p.x, p.z, attacksPositive(p.team, this.team0AttacksPositive))) return 0
+    const vision = levelOf(p, this.difficulty).vision
+    return Math.random() < 0.25 + 0.25 * vision ? 0.3 + Math.random() * 0.4 : 0
   }
 
   private movePlayers(dt: number, actions: InputActions, basis: Basis, selfPass: boolean, live: readonly LiveHuman[] = []): void {
@@ -1213,7 +1230,15 @@ export class Match {
     else this.stats.onPass(p, this.time)
     const attacksPos = attacksPositive(p.team, this.team0AttacksPositive)
     // A lifted ball: remember who played it and from where (dangerous if it reaches a player high).
-    this.highBall = this.ball.vy > 2 ? { team: p.team, by: p.index, x: p.x, z: p.z, atGoal: shot && inCircle(p.x, p.z, attacksPos) } : null
+    const atGoal = shot && inCircle(p.x, p.z, attacksPos)
+    this.highBall = this.ball.vy > 2 ? { team: p.team, by: p.index, x: p.x, z: p.z, atGoal } : null
+    // Indoor (FIH indoor 9.9, also the youth): the ball may only be raised for a shot at goal. A
+    // lifted pass, or a lifted ball from outside the circle, is a free push to the other team.
+    if (MODE.indoor && lift > 0 && !atGoal && !this.session && !this.training && this.phase !== 'goal') {
+      this.highBall = null
+      this.callStop(freeHit(otherTeam(p.team), p.x, p.z, this.team0AttacksPositive), 'HOGE BAL', 'dangerous', 'In de zaal mag de bal enkel hoog bij een schot op doel', 'free')
+      return
+    }
     if (this.phase === 'set' && this.restart?.kind === 'stroke') {
       // Penalty stroke: one attempt. The keeper may move now, everyone else waits until it's over.
       const goalPositive = attacksPos
@@ -1251,11 +1276,8 @@ export class Match {
     this.lastTouchBy[p.team] = p.index
     void hit
     this.deliberateOut = false
-    // Free hit near the circle (U10): the restriction ends once another player touches the ball.
-    if (this.restrict) {
-      if (this.restrict.by < 0) this.restrict.by = p.index
-      else if (p.index !== this.restrict.by) this.restrict = null
-    }
+    // Free hit near the circle: a defender's touch ends the restriction (a team-mate's does not).
+    if (this.restrict && p.team !== this.restrict.team) this.restrict = null
     // After a corner injection a goal only counts once the ball has been outside the circle.
     if (attacksPositive(p.team, this.team0AttacksPositive)) {
       this.eligiblePos = this.cornerExit !== 1 && inCircle(this.ball.x, this.ball.z, true)
@@ -1301,7 +1323,6 @@ export class Match {
           traveled: 0,
           attackPositive: attacksPositive(restart.team, this.team0AttacksPositive),
           team: restart.team,
-          by: -1,
         }
       : null
     this.taker = setPieces.pickTaker(this, restart)
@@ -1364,9 +1385,21 @@ export class Match {
     return (!this.spectate && index === this.controlled) || this.others.some((h) => h.controlled === index)
   }
 
+  /**
+   * The team on the ball as the computer players see it: the carrier's, or while a restart waits
+   * to be taken the team that takes it, else the team that touched it last. (At a 15 m hit the
+   * attackers touched it last: by that measure the defenders took up their defending shape while
+   * about to restart, and the attackers stayed in theirs around the circle.)
+   */
+  get possessionTeam(): TeamId {
+    if (this.ball.carrier !== null) return this.players[this.ball.carrier].team
+    if (this.phase === 'set' && this.restart) return this.restart.team
+    return this.lastTouch
+  }
+
   /** A new plan for each attack: when the ball changes team, and after 12 s on the ball. */
   private planFlank(dt: number): void {
-    const team = this.ball.carrier !== null ? this.players[this.ball.carrier].team : this.lastTouch
+    const team = this.possessionTeam
     this.flankAge += dt
     if (team === this.flankFor && this.flankAge < 12) return
     this.flankFor = team
@@ -1386,7 +1419,7 @@ export class Match {
       calling: this.calling ? this.controlled : -1,
       struckBy: this.lastTouchBy[this.lastTouch],
       parked: this.parked,
-      possession: this.ball.carrier !== null ? this.players[this.ball.carrier].team : this.lastTouch,
+      possession: this.possessionTeam,
       team0AttacksPositive: this.team0AttacksPositive,
       difficulty: this.difficulty,
       tactics: this.tactics,

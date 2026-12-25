@@ -79,10 +79,10 @@ const debug: { cam: number[] | null; timeScale: number } = { cam: null, timeScal
 const hud = new Hud(app, {
   onSelect: (id) => select(id),
   onOpponent: (id) => selectOpponent(id),
-  onMode: (mode) => selectMode(mode),
-  onGlowPlay: () => {
-    hud.setTab('match')
-    selectMode('glow')
+  onMode: (mode) => {
+    selectMode(mode)
+    // Choosing Fluo shows the news with the poster of the real tournament.
+    if (mode === 'glow' && GLOW.chosen) hud.showGlowNews()
   },
   onCategory: (id) => selectCategory(id),
   onTraining: () => startTraining(),
@@ -517,26 +517,12 @@ function selectMode(choice: GameMode | 'glow'): void {
 
 /**
  * The glow-in-the-dark edition: on when the admin switched it on (asked once at start). Then
- * "Fluo" shows in the menu, the last choice of it comes back, and the news shows once a day.
+ * "Fluo" shows in the menu next to field and hall; the game still opens on the field.
  */
 void loadGlowFlag().then((on) => {
   if (!on) return
   GLOW.available = true
   hud.setGlowAvailable(true)
-  if (settings.glow && settings.mode === 'indoor' && !online.playing) {
-    GLOW.chosen = true
-    hud.selectMode('indoor', true)
-    rebuildWorld(match.opponent)
-  }
-  const today = new Date().toISOString().slice(0, 10)
-  let seen = ''
-  try {
-    seen = localStorage.getItem('fieldhockey.glowNews') ?? ''
-    localStorage.setItem('fieldhockey.glowNews', today)
-  } catch {
-    // private mode: show it each visit
-  }
-  if (seen !== today && g.menuMode === 'start') hud.showGlowNews()
 })
 
 /** Another age category: its rules and its squad; a new match starts with the new line-up. */

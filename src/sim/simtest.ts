@@ -183,29 +183,36 @@ function runChecks(): string[] {
   check('early circle entry does not score', early.score[0] === 0, failures)
   check('early circle entry turns the hit over', early.hudStatus() === 'TE VROEG IN DE CIRKEL' || early.phase === 'set', failures)
 
-  // "Bal eerst 5 m rollen of door een ander geraakt": a short pass to a team-mate lifts the restriction.
+  // FIH 13.2f: "5 m travelled or touched by a defender". A short pass to a team-mate does not lift
+  // the restriction; a defender's touch does.
   const restricted = (m: Match) => m.hudStatus().startsWith('De bal moet eerst')
-  const mateHit = new Match()
-  mateHit.debugForcePlay()
-  for (const q of mateHit.players) if (q.team === 1 && q.role !== 'GK') q.z = -25
-  mateHit.applyRestart(freeHit(0, zone23 + 1.5, 0, true))
-  const mhTaker = mateHit.players[mateHit.controlled]
-  const mhMate = mateHit.players.find((q) => q.team === 0 && q !== mhTaker && q.role !== 'GK')!
-  mhMate.x = mateHit.ball.x + 4.5
-  mhMate.z = mateHit.ball.z
-  mhMate.facing = Math.PI
-  mhTaker.facing = 0
-  mateHit.strike(mhTaker, 1, 0, 0.25, false)
-  mateHit.step(1 / 60, emptyActions(), BASIS_EAST)
-  const mhBefore = restricted(mateHit)
-  let mhReceived = false
-  for (let i = 0; i < 90 && !mhReceived; i++) {
-    mhMate.x = mateHit.ball.x + 0.6
-    step(mateHit, 1)
-    mhReceived = mateHit.ball.carrier === mhMate.index
+  const shortPass = (defender: boolean) => {
+    const mh = new Match()
+    mh.debugForcePlay()
+    for (const q of mh.players) if (q.team === 1 && q.role !== 'GK') q.z = -25
+    mh.applyRestart(freeHit(0, zone23 + 1.5, 0, true))
+    const taker = mh.players[mh.controlled]
+    const other = defender ? mh.players.find((q) => q.team === 1 && q.role !== 'GK')! : mh.players.find((q) => q.team === 0 && q !== taker && q.role !== 'GK')!
+    other.x = mh.ball.x + 2.5
+    other.z = mh.ball.z
+    other.facing = Math.PI
+    taker.facing = 0
+    mh.strike(taker, 1, 0, 0.15, false)
+    mh.step(1 / 60, emptyActions(), BASIS_EAST)
+    const before = restricted(mh)
+    let received = false
+    for (let i = 0; i < 90 && !received; i++) {
+      other.x = mh.ball.x + 0.6
+      step(mh, 1)
+      received = mh.ball.carrier === other.index
+    }
+    return { before, received, after: restricted(mh) }
   }
-  check('free hit: restricted until someone else touches it', mhBefore, failures)
-  check('free hit: a team-mate touching it lifts the restriction', mhReceived && !restricted(mateHit), failures, `received=${mhReceived}`)
+  const fiveMate = shortPass(false)
+  const fiveOpp = shortPass(true)
+  check('free hit: restricted while the ball has not travelled 5 m', fiveMate.before, failures)
+  check('free hit: a team-mate receiving a short pass does not lift the restriction', fiveMate.received && fiveMate.after, failures, `received=${fiveMate.received}`)
+  check('free hit: a defender touching it lifts the restriction', fiveOpp.received && !fiveOpp.after, failures, `received=${fiveOpp.received}`)
 
   // Back-line: defenders last → long corner on the 23 m line for the attackers; attackers last → 15 m hit.
   const byDefender = evaluateBallOut({ prevX: 45, prevY: 0.2, prevZ: 10, x: 46.2, y: 0.2, z: 10 }, 1, false, false, false, true)
@@ -637,7 +644,17 @@ function runChecks(): string[] {
   const behind = pc.players.filter((q) => q.team === 1 && q.role !== 'GK' && Math.abs(q.x) > PITCH.halfL)
   const attackersOut = pc.players.filter((q) => q.team === 0 && q.role !== 'GK' && !inCircle(q.x, q.z, pcGoalPos))
   check('corner (U10): 3 defenders behind the back-line', behind.length === 3, failures)
-  check('corner (U10): those 3 stand on the goal line, between the posts', behind.every((q) => Math.abs(q.z) < PITCH.post && Math.abs(q.x) - PITCH.halfL < 0.2), failures)
+  // KBHB youth outdoor: "3 verdedigers + keeper in de goal".
+  check('corner (U10): those 3 stand on the goal line, between the posts, apart', behind.every((q) => Math.abs(q.z) < PITCH.post && Math.abs(q.x) - PITCH.halfL < 0.2 && behind.every((o) => o === q || Math.abs(o.z - q.z) > 0.6)), failures)
+  // Senioren outdoor (FIH: anywhere behind the back line), as teams line up: a runner just outside
+  // the post on the injector's side (z > 0 here).
+  setCategory('senior')
+  const pcSen = new Match()
+  pcSen.debugForcePlay()
+  pcSen.applyRestart(penaltyCorner(0, pcSen.team0AttacksPositive, 1))
+  const senBehind = pcSen.players.filter((q) => q.team === 1 && q.role !== 'GK' && !pcSen.isParked(q.index) && Math.abs(q.x) > PITCH.halfL)
+  check('corner (senioren, outdoor): 4 behind the back line, the first runner outside the near post', senBehind.length === 4 && senBehind.some((q) => q.z > PITCH.post && q.z < PITCH.post + 2), failures, senBehind.map((q) => q.z.toFixed(1)).join(' '))
+  setCategory('u10')
   check('corner (U10): and only they wear a face mask', pc.players.every((q) => pc.isMasked(q.index) === behind.includes(q)), failures)
   const farCircle = pc.players.filter((q) => q.team === 1 && q.role !== 'GK' && inCircle(q.x, q.z, !pcGoalPos))
   check('corner (U10): the other defenders wait in the other circle', farCircle.length === 4, failures)
@@ -653,7 +670,9 @@ function runChecks(): string[] {
     const u12Ball = { x: u12.ball.x, z: u12.ball.z }
     const u12Injector = u12.players[u12.controlled]
     check(`corner (U12, ${mode}): 4 defenders behind the back-line`, u12Behind.length === 4, failures, String(u12Behind.length))
-    check(`corner (U12, ${mode}): all 4 in the goal with a mask, not on top of each other`, u12Behind.every((q) => Math.abs(q.z) < PITCH.post && u12.isMasked(q.index) && u12Behind.every((o) => o === q || Math.abs(o.z - q.z) > 0.6)), failures)
+    check(`corner (U12, ${mode}): all 4 by the goal with a mask, not on top of each other`, u12Behind.every((q) => Math.abs(q.z) < PITCH.post + 5 && u12.isMasked(q.index) && u12Behind.every((o) => o === q || Math.abs(o.z - q.z) > 0.6)), failures)
+    // FIH indoor 13.3f: behind the back line on the side of the goal away from the injector (z < 0 here).
+    if (mode === 'indoor') check('corner (indoor): the defenders stand beside the goal, away from the injector', u12Behind.every((q) => q.z < -PITCH.post), failures, u12Behind.map((q) => q.z.toFixed(1)).join(' '))
     // Field 5 m; hall 3 m (where U10's third defender already stands 3.9 m from the injector).
     const keep = mode === 'outdoor' ? 5 : PITCH.freeDist
     check(`corner (U12, ${mode}): still nobody within ${keep} m of the injector`, u12.players.every((q) => q === u12Injector || u12.isParked(q.index) || Math.hypot(q.x - u12Ball.x, q.z - u12Ball.z) >= keep - 0.01), failures)
@@ -1040,16 +1059,24 @@ function runChecks(): string[] {
   check('indoor: the board is not a touch (still 3 m to go after the rebound)', vbBounced && vbRestrictedAfterBounce, failures)
   check('indoor: off the board into the circle after 3 m is allowed', vbInCircle && !vbEarly, failures)
   // Indoor: no hitting, only pushing. A full shot is no faster than the hardest push, and flat.
-  const shotSpeed = (lift: number) => {
+  const shotSpeed = (lift: number, shot = true, inCircleAt = true) => {
     const m = new Match()
     m.debugForcePlay()
     const p = m.playerByRole(0, 'CM')
-    m.strike(p, 1, 0, 1, true, lift)
-    return { speed: Math.hypot(m.ball.vx, m.ball.vz), vy: m.ball.vy }
+    // In the attacking circle (a shot at goal), or out at the centre.
+    const into = m.team0AttacksPositive ? 1 : -1
+    p.x = inCircleAt ? into * (PITCH.halfL - 6) : 0
+    p.z = 0
+    m.strike(p, into, 0, 1, shot, lift)
+    return { speed: Math.hypot(m.ball.vx, m.ball.vz), vy: m.ball.vy, whistle: m.stopTitle }
   }
   const indoorShot = shotSpeed(0)
   check('indoor: a full shot is a hard push at most', indoorShot.speed <= PASS_MAX_SPEED + 0.01 && indoorShot.vy < 0.2, failures, indoorShot.speed.toFixed(1))
   check('indoor: a lifted push at goal still rises', shotSpeed(0.75).vy > 4, failures)
+  // FIH indoor 9.9: raised only for a shot at goal. A lifted pass, or lifting from outside the circle, is a foul.
+  check('indoor: a lifted pass is a free push to the other team', shotSpeed(0.7, false, false).whistle === 'HOGE BAL', failures, shotSpeed(0.7, false, false).whistle)
+  check('indoor: a lifted shot from outside the circle is a foul too', shotSpeed(0.75, true, false).whistle === 'HOGE BAL', failures)
+  check('indoor: a pass along the floor is fine', shotSpeed(0, false, false).whistle === '', failures)
   setGameMode('outdoor')
   check('outdoor: a full shot is still a hit', shotSpeed(0).speed > PASS_MAX_SPEED + 5, failures)
   setGameMode('indoor')

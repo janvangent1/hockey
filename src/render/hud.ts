@@ -115,8 +115,6 @@ export interface MenuHandlers {
   onOpponent(id: OpponentId): void
   /** Field, hall, or the hall in fluo (glow-in-the-dark, when the admin switched it on). */
   onMode(mode: GameMode | 'glow'): void
-  /** The news about the fluo edition: "Speel in fluo". */
-  onGlowPlay(): void
   onCategory(id: CategoryId): void
   onTraining(): void
   onPause(): void
@@ -405,11 +403,11 @@ export class Hud {
               <div class="gtext">
                 <small>Nieuw</small>
                 <h2>Glow-in-the-dark</h2>
-                <p>Speel nu <b>indoor hockey in fluo</b>: de zaal is donker en blacklights doen alles oplichten wat fluo is: de shirts, de bal en de stickers op de sticks. Kies bij <b>Spelvorm</b> voor <b>Fluo</b>.</p>
+                <p>Je speelt nu <b>indoor hockey in fluo</b>: de zaal is donker en blacklights doen alles oplichten wat fluo is: de shirts, de bal en de stickers op de sticks.</p>
                 <h3>Kom naar het echte toernooi</h3>
                 <p>Gantoise houdt een glow-in-the-dark indoor hockeytoernooi in de <b>${GLOW_EVENT.place}</b>, ${GLOW_EVENT.address}.</p>
                 <ul>${GLOW_EVENT.days.map((d) => `<li><b>${d.day}:</b> ${d.teams}</li>`).join('')}<li>Deuren ${GLOW_EVENT.doors} · start toernooi ${GLOW_EVENT.start}</li></ul>
-                <div class="actions"><button class="primary" data-glowplay>Speel in fluo</button><button class="secondary" data-glowclose>Sluiten</button></div>
+                <div class="actions"><button class="primary" data-glowclose>Speel in fluo</button></div>
               </div>
             </div>
           </div>
@@ -477,10 +475,6 @@ export class Hud {
     }
     this.modes = Array.from(parent.querySelectorAll('[data-mode]')) as HTMLElement[]
     for (const el of this.modes) el.addEventListener('click', () => handlers.onMode(el.dataset.mode as GameMode | 'glow'))
-    q('[data-glowplay]').addEventListener('click', () => {
-      this.card.classList.remove('glowopen')
-      handlers.onGlowPlay()
-    })
     q('[data-glowclose]').addEventListener('click', () => this.card.classList.remove('glowopen'))
     this.catSelect = q('[data-catsel]') as HTMLSelectElement
     this.catSelect.addEventListener('change', () => handlers.onCategory(categoryOf(this.catSelect.value as AgeId, CATEGORIES[this.chosen.cat].girls)))
@@ -750,7 +744,7 @@ export class Hud {
     for (const el of this.modes) if (el.dataset.mode === 'glow') el.hidden = !on
   }
 
-  /** The news about the fluo edition, with the real tournament (glow.ts). */
+  /** The news about the fluo edition, with the real tournament (glow.ts): shown when Fluo is chosen. */
   showGlowNews(): void {
     this.card.classList.add('glowopen')
   }
