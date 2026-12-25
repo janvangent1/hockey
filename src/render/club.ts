@@ -5,6 +5,7 @@ import { surface } from './surfaces'
 import { CarLot, CAR_PAINTS, carPaint } from './cars'
 import { realProps } from './props'
 import { canalWater, dugout, facadeBox, facadeMaterial, floodlightMast, realHouse, STOREY, streetLight, weldedMeshMaterial, WELDED_TILE, wireMeshMaterial, wirePanel, type FacadeKind } from './scenery'
+import { instanceTrees, treeMarker, type TreeSpecies } from './trees'
 
 /*
  * The Gantoise ground as on the aerial photos: the clubhouse and stand, the padel and tennis courts,
@@ -163,18 +164,76 @@ const FAR_BUILDINGS: { rect: [number, number, number, number]; h: number; wall: 
   { rect: [1045, 178, 1150, 262], h: 6.5, wall: 0xd8dadb, roof: 0x8c9198, windows: 1, kind: 'ribbon' },
 ]
 
+/** The realistic trees (trees.ts) when they are to be built, else null: the older trees then. */
+const realTrees = () => realProps()?.trees ?? null
+
+/** Plants one tree of `scale` (about 1); `only`: this species, for a row of the same trees. */
+type Planter = (scale: number, only?: TreeSpecies) => THREE.Object3D
+
+/**
+ * Which realistic trees grow where (shares), after Ghent's tree inventory round the club
+ * (data.stad.gent, "locaties-bomen-gent") and photos from the clubhouse: mostly pedunculate and
+ * sessile oaks and hornbeams, chestnuts, walnuts and cherries in the park, tall slender poplars in
+ * the wood the club kept beside the tennis courts. The lime model also stands in for hornbeam and
+ * beech (dense, ovate crowns), the plane for walnut and chestnut (broad, open, light green).
+ * `size` scales the trees: on the photos the trees round the club stand well above the houses
+ * and as high as the floodlights, taller than the older trees were planted.
+ */
+interface TreeMix {
+  shares: Partial<Record<TreeSpecies, number>>
+  size: number
+}
+const TREE_MIX: Record<'park' | 'wood' | 'far', TreeMix> = {
+  park: { shares: { oak: 0.4, lime: 0.3, plane: 0.2, poplar: 0.1 }, size: 1.2 },
+  wood: { shares: { oak: 0.35, lime: 0.3, poplar: 0.25, plane: 0.1 }, size: 1.3 },
+  far: { shares: { oak: 0.45, lime: 0.35, plane: 0.12, poplar: 0.08 }, size: 1.1 },
+}
+
 /**
  * Broad-leaved trees in summer green, as on both banks of the Watersportbaan. The trees of one
  * planter share their materials, so they merge into a few meshes. `shadow`: near the pitch the
- * crowns cast a shadow; across the water they are too far for one.
+ * crowns cast a shadow; across the water they are too far for one. With the realistic scenery
+ * (props.ts) the trees are the ones made in Blender instead (`realTreePlanter`), the far versions
+ * across the water.
  */
-function treePlanter(rand: () => number, shadow: boolean): (scale: number) => THREE.Group {
+function treePlanter(rand: () => number, shadow: boolean, mix: TreeMix = shadow ? TREE_MIX.park : TREE_MIX.far): Planter {
+  if (realTrees()) return realTreePlanter(rand, !shadow, mix)
   const bark = std(0x5a4636, 1)
   const leaves = [0x4f7f36, 0x5d8f3c, 0x41702f, 0x6b9a44].map((c) => std(c, 0.95))
   return (scale) => {
     const t = leafyTree(rand, scale, leaves, bark)
     t.rotation.y = rand() * Math.PI * 2
     if (shadow) t.traverse((o) => (o.castShadow = (o as THREE.Mesh).isMesh))
+    return t
+  }
+}
+
+/**
+ * Placeholders for the realistic trees (trees.ts; `instanceTrees` turns them into instanced
+ * meshes). Each takes as many random numbers as `leafyTree` and its turn, so everything planted
+ * after a tree stands where it stood with the older trees. The species by `mix`; each tree a
+ * little lighter or darker, yellower or bluer.
+ */
+function realTreePlanter(rand: () => number, far: boolean, mix: TreeMix): Planter {
+  const total = Object.values(mix.shares).reduce((a, b) => a + b, 0)
+  return (scale, only) => {
+    const kind = rand()
+    const blobs = 3 + Math.floor(rand() * 2)
+    const r: number[] = []
+    for (let i = 0; i < blobs * 6; i++) r.push(rand())
+    const turn = rand()
+    let species: TreeSpecies = 'oak'
+    let left = kind * total
+    for (const [k, share] of Object.entries(mix.shares) as [TreeSpecies, number][]) {
+      species = k
+      if ((left -= share) < 0) break
+    }
+    if (only) species = only
+    const light = 0.82 + r[0] * 0.3
+    const tint = new THREE.Color(light * (0.94 + r[1] * 0.14), light, light * (0.9 + r[2] * 0.2))
+    const t = treeMarker(species, far, tint, 0.9 + r[3] * 0.22)
+    t.rotation.y = turn * Math.PI * 2
+    t.scale.setScalar(scale * mix.size)
     return t
   }
 }
@@ -230,13 +289,14 @@ function addFarBank(root: THREE.Group, rand: () => number, bank: number, k: FarB
     k.car(road + 8.5, z, carRand() < 0.5 ? Math.PI / 2 : -Math.PI / 2, carPaint(carRand()))
   }
   const plant = treePlanter(rand, false)
-  const tree = (x: number, z: number, scale: number) => {
-    const t = plant(scale)
+  const tree = (x: number, z: number, scale: number, only?: TreeSpecies) => {
+    const t = plant(scale, only)
     t.position.set(x, 0, z)
     root.add(t)
   }
-  // The row of trees along the road, between the parked cars and the road.
-  for (let z = z0; z <= z1; z += 8 + rand() * 3) tree(at(13.2) + rand() * 0.6, z, 0.95 + rand() * 0.35)
+  // The row of trees along the road, between the parked cars and the road: hornbeams (the lime
+  // model; see TREE_MIX).
+  for (let z = z0; z <= z1; z += 8 + rand() * 3) tree(at(13.2) + rand() * 0.6, z, 0.95 + rand() * 0.35, 'lime')
 
   // Buildings, square to the photo.
   const spots: { d: number; s: number; r: number }[] = []
@@ -308,6 +368,21 @@ function addFarBank(root: THREE.Group, rand: () => number, bank: number, k: FarB
   // Trees: the wood on the right (round Bleau), scattered trees on the campus, and some beyond
   // Sport Vlaanderen on the left. None on a building.
   const free = (d: number, s: number) => spots.every((p) => Math.hypot(p.d - d, p.s - s) > p.r)
+  if (realTrees()) {
+    // The Zuiderlaan is a double avenue: behind the far parked cars a second row, of pedunculate
+    // oaks (Ghent's tree inventory). Only with the realistic trees, on random numbers of its own,
+    // so everything else stands where it did.
+    const own = mulberry32(77)
+    const oaks = treePlanter(own, false)
+    for (let z = z0; z <= z1; z += 8.5 + own() * 3) {
+      const d = 26.5 + own() * 0.8
+      const scale = 1 + own() * 0.3
+      if ((z > -190 && z < -36) || !free(d, z)) continue
+      const t = oaks(scale, 'oak')
+      t.position.set(at(d), 0, z)
+      root.add(t)
+    }
+  }
   for (let s = 72; s <= z1; s += 9.5) {
     for (let d = 26; d <= 175; d += 9.5) {
       const dd = d + (rand() - 0.5) * 6
@@ -641,6 +716,17 @@ function addSurroundings(
     t.position.set(w0 - 10 - rand() * 40, 0, -110 + rand() * 150)
     root.add(t)
   }
+  if (realTrees()) {
+    // On the photos from the clubhouse the park beyond Halfweg is a closed band of tall trees:
+    // with the realistic trees (cheap as instances) as many again, on random numbers of their own.
+    const own = mulberry32(78)
+    const more = treePlanter(own, true)
+    for (let i = 0; i < 30; i++) {
+      const t = more(0.85 + own() * 0.4)
+      t.position.set(w0 - 12 - own() * 40, 0, -110 + own() * 150)
+      root.add(t)
+    }
+  }
 
   // --- Behind the sports halls: the car park. As on the aerial photo, from the building out: a
   // grass strip with the bike sheds, the paved car park with one loose line of cars along its
@@ -849,8 +935,9 @@ export function buildGantoise(root: THREE.Group, fans: Fan[], sky: THREE.Texture
     g.position.set(dx, 0, far - 1.6)
     root.add(g)
   }
-  // Trees behind the pavilions (the tennis courts and the road keep their space).
-  const plant = treePlanter(rand, true)
+  // Trees behind the pavilions (the tennis courts and the road keep their space): the wood the
+  // club kept beside the tennis courts.
+  const plant = treePlanter(rand, true, TREE_MIX.wood)
   for (let i = 0; i < 22; i++) {
     const x = -90 + i * 6.5 + (rand() - 0.5) * 3
     const t = plant(0.85 + rand() * 0.35)
@@ -1031,5 +1118,8 @@ export function buildGantoise(root: THREE.Group, fans: Fan[], sky: THREE.Texture
   })
 
   // The clouds are part of the sky (sky.ts).
+  // The realistic trees planted above, as instanced meshes.
+  const trees = realTrees()
+  if (trees) instanceTrees(root, trees)
   return [roadCars]
 }
