@@ -3,7 +3,7 @@ import { GFX } from './gfx'
 import { PITCH } from '../sim/pitch'
 import { WEATHER } from '../sim/weather'
 import { SKIN_TONES } from '../sim/looks'
-import { canvas2d, endGroup, mulberry32, NORTH, OPP, std, type Updatable } from './world-common'
+import { canvas2d, mulberry32, NORTH, OPP, std, type Updatable } from './world-common'
 import { realProps, type SideFigure } from './props'
 import { DUGOUT_WIDTH, DUGOUT_XS, dugoutSeats, dugoutZ } from './scenery'
 
@@ -141,20 +141,19 @@ export function addSideline(root: THREE.Group): Updatable | null {
   root.add(juryTable(tableZ))
 
   // --- Behind each goal: two ball kids in the club kit with a bib, and a photographer kneeling
-  // beside the goal.
+  // beside the goal. Low and in front of the boards, so they never block the view from behind
+  // the goal: in the same meshes as everyone else (fewer draw calls), not in the end groups.
   for (const side of [1, -1]) {
-    const end: Person[] = []
     const x = side * (PITCH.halfL + 3.2)
     const face = Math.atan2(-side, 0)
     for (const zSide of [-1, 1]) {
       const girl = rand() < 0.5
-      end.push(base({
+      people.push(base({
         body: girl ? 'kidgirl' : 'kid', pose: 'stand', x: x + (rand() - 0.5) * 0.6, y: 0, z: zSide * (8.5 + rand() * 3), rot: face + (rand() - 0.5) * 0.6,
         shirt: BIB[1], long: wet, pants: HOME_KIT.shorts, socks: HOME_KIT.socks, trousers: false, whiteShoes: rand() < 0.5,
       }))
     }
-    end.push(base({ body: 'male', pose: 'kneel', x: side * (PITCH.halfL + 2.1), y: 0, z: side * 5.2, rot: face - side * 0.35, shirt: 0x24262b, pants: 0x2c3038 }))
-    instance(endGroup(root, side), end)
+    people.push(base({ body: 'male', pose: 'kneel', x: side * (PITCH.halfL + 2.1), y: 0, z: side * 5.2, rot: face - side * 0.35, shirt: 0x24262b, pants: 0x2c3038 }))
   }
 
   /** Draw these people: one instanced mesh per figure they use. */
