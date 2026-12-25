@@ -170,7 +170,7 @@ const rendererReady: Promise<unknown> = GFX.webgpu ? (renderer as unknown as { i
 // Tablets have very sharp screens but modest graphics chips: draw at 1:1 there.
 renderer.setPixelRatio(isTouchDevice() ? 1 : Math.min(window.devicePixelRatio, 1.25))
 renderer.outputColorSpace = THREE.SRGBColorSpace
-renderer.toneMapping = THREE.ACESFilmicToneMapping
+renderer.toneMapping = THREE.NeutralToneMapping
 renderer.toneMappingExposure = 0.92
 renderer.shadowMap.enabled = true
 renderer.shadowMap.type = THREE.PCFShadowMap
@@ -458,6 +458,8 @@ if (import.meta.env.DEV) {
   Object.defineProperty(window, 'racket', { get: () => racket.current })
   ;(window as unknown as { sound?: Sound; replay?: Replay }).sound = sound
   ;(window as unknown as { replay?: Replay }).replay = replay
+  // For tuning the light and the tone mapping from the console.
+  Object.assign(window, { renderer, scene })
 }
 
 /** Development, with ?tests: the rule checks, once the menu is on screen. */
@@ -547,6 +549,8 @@ function selectCategory(id: CategoryId): void {
   // Formations are named after the team size (3-3-1 or 4-3-3).
   hud.selectTactic(settings.tactic)
   refreshSheets()
+  // The substitutes on the bench are of the category (girls or boys, children or adults).
+  if (!MODE.indoor) rebuildWorld(match.opponent)
 }
 
 function selectTactic(t: Tactic): void {
@@ -1188,6 +1192,9 @@ function frame(now: number): void {
   else match.beginRender(g.menuMode !== null && !role ? 1 : acc / STEP)
   const ta = performance.now()
   actors.sync(shown, replay.playing ? dt * replay.speed : dt)
+  // The ball cracked against a goal's back-board.
+  for (const k of actors.knocks) sound.onEvent({ kind: 'board', player: -1, power: k })
+  actors.knocks.length = 0
   const playersMs = performance.now() - ta
   zoneView.update(match, dt, role === null && g.menuMode === null && !replay.playing && match.introAt < 0 && !match.celebrating)
   if (replay.playing) {

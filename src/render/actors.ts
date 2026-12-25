@@ -10,6 +10,9 @@ import { FAR_LOD_LEVEL, LOD_LEVEL, UBC_LEVEL } from './quality'
 import { blobTexture, identityOf, Rig } from './rig'
 import { FLUO, glowing } from './glow'
 import { Spray } from './spray'
+import { GoalFx } from './goalfx'
+import { BallTrail } from './trail'
+import { BALL_EMISSIVE, BALL_R, ballMesh } from './ball'
 import { Umpire } from './umpire'
 
 /*
@@ -18,7 +21,12 @@ import { Umpire } from './umpire'
  * and markers (the player you steer, the 5 m circle at a restart, the training cones).
  */
 
-const TRAIL = 14
+/**
+ * The ball is drawn at its real size (73 mm across) up close, and a little bigger the further the
+ * camera is, so it stays easy to follow from the wide cameras: radius = distance x BALL_GROWTH, at
+ * most the simulation's radius (0.12 m, which the gameplay is tuned on; see sim/ball.ts).
+ */
+const BALL_GROWTH = 0.0019
 /**
  * From FAR_LOD_LEVEL on, players further from the camera than this (m) are drawn as the low-poly
  * model, and back closer than LOD_NEAR (the gap keeps them from switching back and forth).
@@ -57,12 +65,16 @@ export class Actors {
   private readonly ball: THREE.Mesh
   private readonly blob: THREE.Mesh
   private readonly spray: Spray
-  private readonly trail: THREE.Mesh[] = []
-  private readonly trailPos: THREE.Vector3[] = []
+  private readonly goal = new GoalFx()
+  /** The ball hit a goal's back- or side-board this frame (strength 0..1), for the knock sound. */
+  readonly knocks: number[] = []
+  private readonly trail = new BallTrail()
   private readonly carried = new THREE.Vector3()
   private readonly tmp = new THREE.Vector3()
   private readonly ballLocal = new THREE.Vector3()
+  /** The ball's turn round its axle so far (radians), and its drawn radius. */
   private spin = 0
+  private drawnR = BALL_R
   private t = 0
 
   constructor(scene: THREE.Scene, match: Match) {
@@ -115,10 +127,7 @@ export class Actors {
     this.five.position.y = 0.05
     scene.add(this.five)
 
-    this.ball = new THREE.Mesh(
-      new THREE.SphereGeometry(match.ball.radius, 16, 12),
-      new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.35, emissive: 0x222222 }),
-    )
+    this.ball = ballMesh(BALL_R)
     this.ball.castShadow = true
     scene.add(this.ball)
     this.blob = new THREE.Mesh(new THREE.PlaneGeometry(0.5, 0.5), contact.clone())
@@ -128,14 +137,7 @@ export class Actors {
 
     this.spray = new Spray(scene)
 
-    const trailMat = new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, depthWrite: false, toneMapped: false })
-    for (let i = 0; i < TRAIL; i++) {
-      const m = new THREE.Mesh(new THREE.SphereGeometry(match.ball.radius * (1 - i / TRAIL) * 0.9, 8, 6), trailMat.clone())
-      m.visible = false
-      scene.add(m)
-      this.trail.push(m)
-      this.trailPos.push(new THREE.Vector3())
-    }
+    scene.add(this.trail.mesh)
   }
 
   private makeRig(p: Player): Rig {
@@ -213,6 +215,7 @@ export class Actors {
    */
   setLevel(level: number): void {
     this.level = level
+    this.spray.setLevel(level)
     if (level >= FAR_LOD_LEVEL && this.template?.real) this.loadLod(this.template)
   }
 
@@ -322,7 +325,6 @@ export class Actors {
         // A substitute came on: rebuild the model with the new player's number, skin and hair.
         this.scene.remove(this.rigs[e.player].root)
         this.rigs[e.player] = this.makeRig(p)
-        this.spray.burst(this.tmp.set(p.x, 0, p.z), 0, 0, 18, 0)
         continue
       }
       const rig = this.rigs[e.player]
@@ -332,15 +334,15 @@ export class Actors {
         // Which side of the keeper the ball is on, in the keeper's frame.
         const rz = -(match.ball.x - p.x) * fz + (match.ball.z - p.z) * fx
         rig.start('save', e.power, rz >= 0 ? 1 : -1)
-        this.spray.burst(this.tmp.set(match.ball.x, 0, match.ball.z), fx, fz, 14, 2)
+        this.spray.splash(match.ball.x, match.ball.z, -fx, -fz, 0.3 + 0.5 * e.power)
         continue
       }
       rig.start(e.kind, e.power, 1, e.lift ?? 0)
       if (e.kind === 'shot' || (e.kind === 'pass' && e.power > 0.45)) {
-        this.spray.burst(this.tmp.set(match.ball.x, 0, match.ball.z), fx, fz, 10 + Math.round(e.power * 14), 2 + e.power * 4)
+        this.spray.hit(match.ball.x, match.ball.z, fx, fz, e.power, e.lift ?? 0)
       } else if (e.kind === 'steal' || e.kind === 'tackle') {
         rig.bladeWorld(this.tmp)
-        this.spray.burst(this.tmp.set(p.x + fx * 1.4, 0, p.z + fz * 1.4), fx, fz, e.kind === 'steal' ? 16 : 8, 1.5)
+        this.spray.hit(p.x + fx * 1.4, p.z + fz * 1.4, fx, fz, e.kind === 'steal' ? 0.35 : 0.2)
       }
       if (e.kind === 'steal' && e.victim !== undefined) this.rigs[e.victim].start('robbed', 0, 1)
     }
@@ -354,10 +356,10 @@ export class Actors {
     if (glow === this.ballGlow) return
     this.ballGlow = glow
     const m = this.ball.material as THREE.MeshStandardMaterial
-    m.color.set(glow ? FLUO.yellow : 0xffffff)
-    m.emissive.set(glow ? FLUO.yellow : 0x222222)
+    m.color.set(glow ? FLUO.yellow : 0xf6f6f3)
+    m.emissive.set(glow ? FLUO.yellow : BALL_EMISSIVE)
     m.emissiveIntensity = glow ? 1.1 : 1
-    for (const t of this.trail) (t.material as THREE.MeshBasicMaterial).color.set(glow ? FLUO.yellow : 0xffffff)
+    this.trail.material.color.set(glow ? FLUO.yellow : 0xffffff)
   }
 
   /** Rebuild every model so the rig count matches the roster (8-a-side or 11-a-side). */
@@ -475,30 +477,38 @@ export class Actors {
       this.carried.x += (sp.x - this.carried.x) * 0.35
       this.carried.z += (sp.z - this.carried.z) * 0.12
       this.ball.position.copy(this.carried)
-      this.spin += Math.hypot(p.vx, p.vz) * dt
-      this.ball.rotation.z = -this.spin / ball.radius
+      this.spin += (Math.hypot(p.vx, p.vz) * dt) / this.drawnR
     } else {
       this.ball.position.set(ball.x, ball.y, ball.z)
-      const speed = Math.hypot(ball.vx, ball.vz)
-      this.spin += speed * dt
-      this.ball.rotation.z = -this.spin / ball.radius
+      this.spin += (Math.hypot(ball.vx, ball.vz) * dt) / this.drawnR
     }
+    // After a goal the drawn ball flies on into the net (goalfx.ts).
+    const inGoal = this.goal.update(match, dt)
+    if (inGoal) {
+      this.ball.position.copy(inGoal)
+      this.spin += this.goal.rolled / this.drawnR
+    }
+    for (const h of this.goal.hits) {
+      this.spray.splash(h.x, h.z, 0, 0, h.power, h.y)
+      if (h.board) this.knocks.push(h.power)
+    }
+    this.goal.hits.length = 0
+    this.ball.rotation.z = -this.spin
+    // Drawn at its real size near the camera, a little bigger far away (BALL_GROWTH); resting on
+    // the turf: the simulation keeps the centre at its own radius above the ground.
+    this.drawnR = Math.min(ball.radius, Math.max(BALL_R, this.camPos.distanceTo(this.ball.position) * BALL_GROWTH))
+    const air = Math.max(0, this.ball.position.y - ball.radius)
+    this.ball.position.y += this.drawnR - ball.radius
+    const size = this.drawnR / BALL_R
     this.blob.position.set(this.ball.position.x, 0.025, this.ball.position.z)
     // Height cues for the high camera: the ball grows a little in the air, its shadow shrinks and fades.
-    const air = Math.max(0, this.ball.position.y - 0.12)
-    this.ball.scale.setScalar(1 + Math.min(1.2, air * 0.3))
-    this.blob.scale.setScalar(Math.max(0.45, 1 - air * 0.12))
+    this.ball.scale.setScalar(size * (1 + Math.min(1.2, air * 0.3)))
+    this.blob.scale.setScalar((this.drawnR / ball.radius) * Math.max(0.45, 1 - air * 0.12))
     ;(this.blob.material as THREE.MeshBasicMaterial).opacity = Math.max(0.35, 1 - air * 0.15)
 
     const fast = ball.carrier === null && Math.hypot(ball.vx, ball.vz) > 13
-    for (let i = TRAIL - 1; i > 0; i--) this.trailPos[i].copy(this.trailPos[i - 1])
-    this.trailPos[0].copy(this.ball.position)
-    this.trail.forEach((m, i) => {
-      m.visible = fast && i > 0
-      m.position.copy(this.trailPos[i])
-      ;(m.material as THREE.MeshBasicMaterial).opacity = 0.45 * (1 - i / TRAIL)
-    })
-    this.spray.update(dt)
+    this.trail.update(this.ball.position, fast && !inGoal, this.drawnR * 0.9, this.camPos)
+    this.spray.update(dt, match, this.camPos)
     this.syncCones(match)
     for (const u of this.umpires) {
       u.root.visible = true
