@@ -4,6 +4,8 @@ import { endGroup, mulberry32, std, canvas2d, COURT_SPOTS, type Updatable, type 
 import { surface } from './surfaces'
 import { CarLot, CAR_PAINTS, carPaint } from './cars'
 import { realProps } from './props'
+import { litWindows, MAST_Z_FAR, MAST_Z_NEAR, MASTS_FAR, MASTS_NEAR } from './floodlit'
+import { WEATHER } from '../sim/weather'
 import { canalWater, dugout, DUGOUT_WIDTH, DUGOUT_XS, dugoutZ, FAR_FENCE, facadeBox, facadeMaterial, floodlightMast, realHouse, STOREY, streetLight, weldedMeshMaterial, WELDED_TILE, wireMeshMaterial, wirePanel, type FacadeKind } from './scenery'
 import { instanceTrees, treeMarker, type TreeSpecies } from './trees'
 
@@ -788,6 +790,8 @@ export function buildGantoise(root: THREE.Group, fans: Fan[], sky: THREE.Texture
   const black = std(0x1b1d21, 0.5, 0.4)
   // Glass that picks up the sky, as on the photos.
   const glass = new THREE.MeshStandardMaterial({ color: 0x6f8ea6, roughness: 0.05, metalness: 0.35, envMapIntensity: 2.5 })
+  // In the evening the rooms behind the glass are lit.
+  if (WEATHER.night) litWindows(glass)
   const balustrade = new THREE.MeshStandardMaterial({ color: 0xbfd8e6, roughness: 0.05, metalness: 0.1, transparent: true, opacity: 0.32 })
   // Light grey-brown vertical boards.
   // The boards themselves stay drawn (clear vertical slats from afar); the photo adds the grain.
@@ -1179,7 +1183,7 @@ export function buildGantoise(root: THREE.Group, fans: Fan[], sky: THREE.Texture
   const lampMat = new THREE.MeshBasicMaterial({ color: new THREE.Color(0xfff6dc).multiplyScalar(3), toneMapped: false })
   const steel = std(0x9aa3ad, 0.45, 0.7)
   const lampHousing = std(0x3a3f46, 0.55, 0.5)
-  for (const [i, mx] of [-40, 0, 40].entries()) {
+  for (const [i, mx] of MASTS_NEAR.entries()) {
     for (const sz of [1, -1]) {
       // Realistic (scenery.ts): a tapering pole and a head of tipped LED floodlights.
       const g = real ? floodlightMast(-sz, lampMat, steel, lampHousing) : new THREE.Group()
@@ -1195,7 +1199,7 @@ export function buildGantoise(root: THREE.Group, fans: Fan[], sky: THREE.Texture
       }
       // On the far side the masts stand well back, behind the side-line camera.
       // On the far side they stand between the tennis courts and the second pitch, and at its edges.
-      g.position.set(sz > 0 ? [-46, -7, 51][i] : mx, 0, sz > 0 ? PITCH.halfW + 70 : -(PITCH.halfW + 6.8))
+      g.position.set(sz > 0 ? MASTS_FAR[i] : mx, 0, sz > 0 ? MAST_Z_FAR : MAST_Z_NEAR)
       root.add(g)
     }
   }

@@ -70,6 +70,7 @@ def args():
     p.add_argument("--out", required=True, help="GLB file to write")
     p.add_argument("--render", help="also render a preview PNG")
     p.add_argument("--keeper", action="store_true", help="the goalkeeper: smock, pads, gloves, helmet")
+    p.add_argument("--lod", help="also write the low-poly version (tools/blender/make_lod.py) to this GLB")
     return p.parse_args(argv)
 
 
@@ -1328,6 +1329,12 @@ def main():
     export(rig, a.out)
     if a.render:
         render(rig, a.render)
+    if a.lod:
+        # The low-poly version, from this same build (same skeleton, mesh names and UVs).
+        sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+        import make_lod
+
+        make_lod.make(rig, a.lod)
 
 
 if __name__ == "__main__":

@@ -6,7 +6,8 @@ import { mergeParts } from './merge'
 import { RoundedBoxGeometry } from 'three/examples/jsm/geometries/RoundedBoxGeometry.js'
 import type { Beard, EyeColor, Face, HairStyle } from '../sim/looks'
 import { glowing } from './glow'
-import { dressReal, loadReal, type RealPart, type RealTemplate } from './realbody'
+import { dressReal, loadReal, loadRealLod, type RealPart, type RealTemplate } from './realbody'
+import { mergeLodBody } from './lodmerge'
 
 /** How strongly a fluo kit gives its own light (glow-in-the-dark). */
 const GLOW_KIT = 0.85
@@ -41,6 +42,8 @@ export interface BodyTemplate {
   skinBase: number
   /** A realistic body (realbody.ts): own kit meshes, hair and beards in the model. */
   real?: RealTemplate
+  /** The low-poly version of a realistic body (see `loadBodyLod`). */
+  lod?: boolean
 }
 
 /**
@@ -128,9 +131,9 @@ const HAIR_FILE: Record<BodyKind, Partial<Record<HairStyle, string>>> = {
  * Load a player model; `onProgress` gets 0..1 as the files arrive. The male model is loaded at the
  * start; the female one when a girls' or women's category is played.
  */
-export async function loadBodyTemplate(onProgress?: (fraction: number) => void, kind: BodyKind = 'male', lite = false): Promise<BodyTemplate> {
-  // `lite`: the older, lighter model, for slow devices and players far from the camera.
-  if (REALISTIC && !lite) {
+export async function loadBodyTemplate(onProgress?: (fraction: number) => void, kind: BodyKind = 'male'): Promise<BodyTemplate> {
+  // Without REALISTIC (?ubc): the older Quaternius models.
+  if (REALISTIC) {
     const r = await loadReal(kind, onProgress)
     return { kind, scene: r.scene, bodyName: r.bodyName, hair: {}, beard: null, moustache: null, skin: r.skin, normal: null, skinBase: r.skinBase, real: r.real }
   }
@@ -184,6 +187,16 @@ export async function loadBodyTemplate(onProgress?: (fraction: number) => void, 
   })
   if (!skin) throw new Error('player model has no skin texture')
   return { kind, scene: body.scene, bodyName, hair, beard, moustache: beard ? moustacheOf(beard) : null, skin, normal, skinBase: SKIN_BASE[kind] }
+}
+
+/**
+ * The low-poly version of a realistic template (about a quarter of the triangles, same skeleton,
+ * kit and textures): for players far from the camera and for slower devices (render/quality.ts).
+ */
+export async function loadBodyLod(full: BodyTemplate): Promise<BodyTemplate> {
+  if (!full.real) throw new Error('only a realistic body has a low-poly version')
+  const r = await loadRealLod(full.kind, full.scene, full.real.keeper.scene)
+  return { ...full, scene: r.scene, real: { ...full.real, keeper: { scene: r.keeper, bodyName: full.real.keeper.bodyName } }, lod: true }
 }
 
 /**
@@ -884,6 +897,33 @@ function wpos(o: THREE.Object3D, out: THREE.Vector3): THREE.Vector3 {
   return out.setFromMatrixPosition(o.matrixWorld)
 }
 /** Rotate a bone by a world-space rotation; parent must be up to date. */
+/**
+ * glTF gives every skinned mesh of a body its own copy of the skeleton, and the renderer works out
+ * and uploads each copy every frame (about 8 per realistic player). The meshes of one body share
+ * one skeleton instead: the same bones and bind pose, so nothing changes on screen.
+ */
+function shareSkeleton(root: THREE.Object3D): void {
+  let shared: THREE.Skeleton | null = null
+  root.traverse((o) => {
+    const mesh = o as THREE.SkinnedMesh
+    if (!mesh.isSkinnedMesh) return
+    const s = mesh.skeleton
+    if (!shared) shared = s
+    else if (s !== shared && sameSkeleton(s, shared)) mesh.skeleton = shared
+  })
+}
+
+function sameSkeleton(a: THREE.Skeleton, b: THREE.Skeleton): boolean {
+  if (a.bones.length !== b.bones.length) return false
+  for (let i = 0; i < a.bones.length; i++) {
+    if (a.bones[i] !== b.bones[i]) return false
+    const x = a.boneInverses[i].elements
+    const y = b.boneInverses[i].elements
+    for (let k = 0; k < 16; k++) if (Math.abs(x[k] - y[k]) > 1e-5) return false
+  }
+  return true
+}
+
 function rotWorld(bone: THREE.Object3D, delta: THREE.Quaternion): void {
   wq(bone.parent as THREE.Object3D, _pw)
   _pwi.copy(_pw).invert()
@@ -1016,6 +1056,9 @@ export class ModelBody {
     })
     // Hairstyles and beards this player doesn't have (hidden objects would still be updated).
     for (const o of dropped) o.removeFromParent()
+    shareSkeleton(this.object)
+    // The low-poly body: its pieces as one mesh (one draw call; see lodmerge.ts).
+    if (t.lod) mergeLodBody(this.object, new Set(this.detail))
     this.object.updateMatrixWorld(true)
     const bone = (n: string) => {
       const b = this.bones.get(n)

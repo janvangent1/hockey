@@ -148,6 +148,14 @@ function roomScene(kind: EnvKind): THREE.Scene {
     // Overcast: the light comes evenly from a bright grey sky, brightest overhead; the wet turf
     // below is dark.
     scene.add(gradientBall(rgb(0x24375a, 0.35), rgb(0xb9c2cc, 0.8), rgb(0xe8edf2, 1.25)))
+    // The trees, stands and buildings round the ground, a dark band low above the horizon: the
+    // wet turf mirrors them at a low angle instead of an even bright sky.
+    const band = new THREE.Mesh(
+      new THREE.CylinderGeometry(90, 90, 12, 48, 1, true),
+      new THREE.MeshBasicMaterial({ color: new THREE.Color(...rgb(0x56645a, 0.22)), side: THREE.BackSide }),
+    )
+    band.position.y = 5
+    scene.add(band)
   } else if (kind === 'night') {
     // A dark sky with a little town glow at the horizon, the floodlit turf below, and the
     // floodlights themselves: they put their highlights on the ball, the turf and the kits.

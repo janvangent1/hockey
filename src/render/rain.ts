@@ -25,6 +25,8 @@ const BOX = { x: 70, y: 34, z: 70 }
 const FALL = 17
 const STREAK = 0.55
 const DRIFT = { x: 1.6, z: 0.8 }
+/** Streaks closer to the camera than this fade out (m). */
+const NEAR_FADE = [1.5, 6]
 
 const RINGS = 3400
 /** Side of the square of ripples (m), and how far round the pitch they still fall. */
@@ -80,7 +82,7 @@ export class Rain {
     const geo = new THREE.BufferGeometry()
     geo.setAttribute('position', new THREE.BufferAttribute(seed, 3))
     geo.setAttribute('aEnd', new THREE.BufferAttribute(end, 1))
-    const look = { color: night ? 0xc8d6ff : 0xdfe7ee, transparent: true, opacity: night ? 0.5 : 0.38, depthWrite: false, fog: false }
+    const look = { color: night ? 0xc8d6ff : 0xd5dde5, transparent: true, opacity: night ? 0.55 : 0.42, depthWrite: false, fog: false }
     let mat: THREE.Material
     if (GFX.webgpu && GFX.tsl && GFX.gpu) {
       const T = GFX.tsl as any
@@ -97,14 +99,19 @@ export class Rain {
       const z = cam.z.add(wrapNode(T, pz.sub(cam.z), BOX.z))
       // The streak points along the fall, leaning with the wind.
       const m = new (GFX.gpu as any).LineBasicNodeMaterial(look)
-      m.positionNode = T.vec3(x.sub(e.mul(DRIFT.x * 0.03)), y.add(e.mul(STREAK)), z.sub(e.mul(DRIFT.z * 0.03)))
+      const pos = T.vec3(x.sub(e.mul(DRIFT.x * 0.03)), y.add(e.mul(STREAK)), z.sub(e.mul(DRIFT.z * 0.03)))
+      m.positionNode = pos
+      // Fine streaks: the tail fades out, and the drops right in front of the lens are left out
+      // (they would cross the whole picture as thick white lines).
+      const fade = T.float(1).sub(e.mul(0.95)).mul(T.smoothstep(NEAR_FADE[0], NEAR_FADE[1], T.length(pos.sub(cam))))
+      m.opacityNode = T.float(look.opacity).mul(T.varying(fade))
       mat = m
     } else {
       const m = new THREE.LineBasicMaterial(look)
       m.onBeforeCompile = (shader) => {
         Object.assign(shader.uniforms, { uTime: this.u.uTime, uCam: this.u.uCam })
         shader.vertexShader = shader.vertexShader
-          .replace('#include <common>', `#include <common>\nuniform float uTime; uniform vec3 uCam; attribute float aEnd;\n${WRAP_GLSL}`)
+          .replace('#include <common>', `#include <common>\nuniform float uTime; uniform vec3 uCam; attribute float aEnd; varying float vFade;\n${WRAP_GLSL}`)
           .replace(
             '#include <begin_vertex>',
             `float fall = position.y + uTime * ${(FALL / BOX.y).toFixed(6)};
@@ -115,10 +122,14 @@ export class Rain {
             vec3 transformed = vec3(
               uCam.x + wrapC(px - uCam.x, ${BOX.x.toFixed(1)}) - aEnd * ${(DRIFT.x * 0.03).toFixed(3)},
               y + aEnd * ${STREAK.toFixed(2)},
-              uCam.z + wrapC(pz - uCam.z, ${BOX.z.toFixed(1)}) - aEnd * ${(DRIFT.z * 0.03).toFixed(3)});`,
+              uCam.z + wrapC(pz - uCam.z, ${BOX.z.toFixed(1)}) - aEnd * ${(DRIFT.z * 0.03).toFixed(3)});
+            vFade = (1.0 - aEnd * 0.95) * smoothstep(${NEAR_FADE[0].toFixed(1)}, ${NEAR_FADE[1].toFixed(1)}, length(transformed - uCam));`,
           )
+        shader.fragmentShader = shader.fragmentShader
+          .replace('#include <common>', '#include <common>\nvarying float vFade;')
+          .replace('#include <color_fragment>', '#include <color_fragment>\ndiffuseColor.a *= vFade;')
       }
-      m.customProgramCacheKey = () => 'rain-gpu-v1'
+      m.customProgramCacheKey = () => 'rain-gpu-v2'
       mat = m
     }
     const lines = new THREE.LineSegments(geo, mat)

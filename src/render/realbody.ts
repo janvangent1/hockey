@@ -79,6 +79,74 @@ export async function loadReal(kind: 'male' | 'female', onProgress?: (fraction: 
   return { scene: gltf.scene, bodyName: r.bodyName, skin: r.skin, skinBase: r.skinBase, real: { gantoise, keeper: { scene: keeper.scene, bodyName: keeperBody.bodyName } } }
 }
 
+/**
+ * The low-poly version of a realistic body (`public/models/mh/<kind>_lod.glb` and its keeper),
+ * made from the same build in Blender (tools/blender/make_lod.py): the same skeleton, mesh names
+ * and UVs at about a quarter of the triangles. Its file holds geometry only: every mesh takes the
+ * material of its namesake in the full model (`full`, `fullKeeper`), so the two look the same in
+ * colour, kit and size and share their textures.
+ */
+export async function loadRealLod(kind: 'male' | 'female', full: THREE.Object3D, fullKeeper: THREE.Object3D): Promise<{ scene: THREE.Object3D; keeper: THREE.Object3D }> {
+  const base = import.meta.env.BASE_URL
+  const loader = new GLTFLoader()
+  const [gltf, keeper] = await Promise.all([loader.loadAsync(`${base}models/mh/${kind}_lod.glb`), loader.loadAsync(`${base}models/mh/keeper_${kind}_lod.glb`)])
+  checkLod(gltf.scene, full, `${kind}_lod.glb`)
+  checkLod(keeper.scene, fullKeeper, `keeper_${kind}_lod.glb`)
+  borrowMaterials(gltf.scene, full)
+  borrowMaterials(keeper.scene, fullKeeper)
+  return { scene: gltf.scene, keeper: keeper.scene }
+}
+
+/**
+ * The low-poly model must come from the same build as the full one: the same meshes and the same
+ * skeleton (names and bind pose). One left over from an older build would show a player without a
+ * new piece, or bent wrongly: refused, so the full model is drawn instead.
+ */
+function checkLod(lod: THREE.Object3D, full: THREE.Object3D, file: string): void {
+  const meshes = (root: THREE.Object3D) => {
+    const names: string[] = []
+    let skeleton: THREE.Skeleton | null = null
+    root.traverse((o) => {
+      const mesh = o as THREE.SkinnedMesh
+      if (!mesh.isMesh) return
+      names.push(mesh.name)
+      if (mesh.isSkinnedMesh) skeleton ??= mesh.skeleton
+    })
+    return { names: names.sort().join(','), skeleton: skeleton as THREE.Skeleton | null }
+  }
+  const a = meshes(lod)
+  const b = meshes(full)
+  const sa = a.skeleton
+  const sb = b.skeleton
+  const sameBones =
+    !!sa &&
+    !!sb &&
+    sa.bones.length === sb.bones.length &&
+    sa.bones.every((bone, i) => bone.name === sb.bones[i].name && sa.boneInverses[i].elements.every((v, k) => Math.abs(v - sb.boneInverses[i].elements[k]) < 1e-4))
+  if (a.names !== b.names || !sameBones) {
+    throw new Error(`${file} does not match the full model (other meshes or skeleton): build both again with tools/blender/make_player.py --lod`)
+  }
+}
+
+/** Give each mesh of `lod` the material of the mesh with the same name in `full`. */
+function borrowMaterials(lod: THREE.Object3D, full: THREE.Object3D): void {
+  const byName = new Map<string, THREE.Material | THREE.Material[]>()
+  full.traverse((o) => {
+    const mesh = o as THREE.Mesh
+    if (mesh.isMesh) byName.set(mesh.name, mesh.material)
+  })
+  lod.traverse((o) => {
+    const mesh = o as THREE.Mesh
+    if (!mesh.isMesh) return
+    const m = byName.get(mesh.name)
+    if (!m) throw new Error(`low-poly model has a mesh the full one lacks: ${mesh.name}`)
+    const own = mesh.material as THREE.MeshStandardMaterial
+    own.map?.dispose()
+    own.dispose()
+    mesh.material = m
+  })
+}
+
 /** Fix up a loaded model's materials; find its body, skin map and skin colour. */
 function prepare(scene: THREE.Object3D): { bodyName: string; skin: THREE.Texture | null; skinBase: number } {
   let bodyName = ''
@@ -156,6 +224,21 @@ function kitMaps(t: RealTemplate, look: RealLook): [THREE.Texture, THREE.Texture
 
 /** A kit material: its map with the player's number on top in `rect` (kit UV space, v up). */
 function numberedMaterial(map: THREE.Texture, numberTex: THREE.Texture, rect: [number, number, number, number], glow: boolean): THREE.Material {
+  const m = numberedMaterialOf(map, numberTex, rect, glow)
+  // What it draws, for the low-poly bodies that draw all their parts with one material (lodmerge.ts).
+  m.userData.kit = { map, numberTex, rect, glow } satisfies KitPart
+  return m
+}
+
+/** A kit material's map, number and glow (see `numberedMaterial`). */
+export interface KitPart {
+  map: THREE.Texture
+  numberTex: THREE.Texture
+  rect: [number, number, number, number]
+  glow: boolean
+}
+
+function numberedMaterialOf(map: THREE.Texture, numberTex: THREE.Texture, rect: [number, number, number, number], glow: boolean): THREE.Material {
   const [cu, cv, w, h] = rect
   if (GFX.webgpu && GFX.gpu && GFX.tsl) {
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
