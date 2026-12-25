@@ -173,6 +173,21 @@ function kitMaps(t: RealTemplate, look: RealLook): [THREE.Texture, THREE.Texture
 
 /** A kit material: its map with the player's number on top in `rect` (kit UV space, v up). */
 function numberedMaterial(map: THREE.Texture, numberTex: THREE.Texture, rect: [number, number, number, number], glow: boolean): THREE.Material {
+  const m = numberedMaterialOf(map, numberTex, rect, glow)
+  // What it draws, for the low-poly bodies that draw all their parts with one material (lodmerge.ts).
+  m.userData.kit = { map, numberTex, rect, glow } satisfies KitPart
+  return m
+}
+
+/** A kit material's map, number and glow (see `numberedMaterial`). */
+export interface KitPart {
+  map: THREE.Texture
+  numberTex: THREE.Texture
+  rect: [number, number, number, number]
+  glow: boolean
+}
+
+function numberedMaterialOf(map: THREE.Texture, numberTex: THREE.Texture, rect: [number, number, number, number], glow: boolean): THREE.Material {
   const [cu, cv, w, h] = rect
   if (GFX.webgpu && GFX.gpu && GFX.tsl) {
     // eslint-disable-next-line @typescript-eslint/no-explicit-any

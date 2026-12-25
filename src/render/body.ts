@@ -7,6 +7,7 @@ import { RoundedBoxGeometry } from 'three/examples/jsm/geometries/RoundedBoxGeom
 import type { Beard, HairStyle } from '../sim/looks'
 import { glowing } from './glow'
 import { dressReal, loadReal, loadRealLod, type RealPart, type RealTemplate } from './realbody'
+import { mergeLodBody } from './lodmerge'
 
 /** How strongly a fluo kit gives its own light (glow-in-the-dark). */
 const GLOW_KIT = 0.85
@@ -1051,6 +1052,8 @@ export class ModelBody {
     // Hairstyles and beards this player doesn't have (hidden objects would still be updated).
     for (const o of dropped) o.removeFromParent()
     shareSkeleton(this.object)
+    // The low-poly body: its pieces as one mesh (one draw call; see lodmerge.ts).
+    if (t.lod) mergeLodBody(this.object, new Set(this.detail))
     this.object.updateMatrixWorld(true)
     const bone = (n: string) => {
       const b = this.bones.get(n)
