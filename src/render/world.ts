@@ -15,6 +15,7 @@ import { COURT_SPOTS, endGroup, mergeStatic, NORTH, OPP, std, VENUES, type Court
 import { pitchTexture, turfNormalMap, turfSheenMap } from './turf'
 import { skyDome, skyEnvironment, skyLook } from './sky'
 import { addBoards, addCrowd } from './stands'
+import { addSideline } from './sideline'
 import { buildGantoise, waterX } from './club'
 import { addSideBoards, buildHall } from './hall'
 import { FLUO, fluoMat, glowing } from './glow'
@@ -105,6 +106,8 @@ export function buildWorld(scene: THREE.Scene, opponent: OpponentTeam): World {
   OPP.shirt = opponent.shirt
   OPP.text = opponent.name.toUpperCase()
   OPP.fg = opponent.number
+  OPP.shorts = opponent.shorts
+  OPP.socks = opponent.socks
   const root = new THREE.Group()
   scene.add(root)
   COURT_SPOTS.tennis = []
@@ -203,6 +206,9 @@ export function buildWorld(scene: THREE.Scene, opponent: OpponentTeam): World {
     if ((o as THREE.Mesh).isMesh && !o.userData.keepShadow) o.castShadow = false
   })
   parts.push(addCrowd(root, fans.filter((f) => !f.end)))
+  // The substitutes, staff, officials and ball kids (sideline.ts), with the realistic scenery outdoors.
+  const sideline = MODE.indoor ? null : addSideline(root)
+  if (sideline) parts.push(sideline)
   if (!MODE.indoor && WEATHER.rain) {
     // Lines are left alone by the merging below: the rain stays one object of its own.
     const rain = new Rain(WEATHER.night)

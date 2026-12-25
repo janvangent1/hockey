@@ -4,7 +4,7 @@ import { endGroup, mulberry32, std, canvas2d, COURT_SPOTS, type Updatable, type 
 import { surface } from './surfaces'
 import { CarLot, CAR_PAINTS, carPaint } from './cars'
 import { realProps } from './props'
-import { canalWater, dugout, facadeBox, facadeMaterial, floodlightMast, realHouse, STOREY, streetLight, weldedMeshMaterial, WELDED_TILE, wireMeshMaterial, wirePanel, type FacadeKind } from './scenery'
+import { canalWater, dugout, DUGOUT_WIDTH, DUGOUT_XS, dugoutZ, FAR_FENCE, facadeBox, facadeMaterial, floodlightMast, realHouse, STOREY, streetLight, weldedMeshMaterial, WELDED_TILE, wireMeshMaterial, wirePanel, type FacadeKind } from './scenery'
 import { instanceTrees, treeMarker, type TreeSpecies } from './trees'
 
 /*
@@ -1002,17 +1002,17 @@ export function buildGantoise(root: THREE.Group, fans: Fan[], sky: THREE.Texture
   }
 
   // --- Opposite side (z > 0): black fence, dugouts, trees and houses.
-  const far = PITCH.halfW + 5.2
+  const far = PITCH.halfW + FAR_FENCE
   rail(-PITCH.halfL - 4, PITCH.halfL + 4, far, 0)
   // Realistic: black welded mesh in the railing, as round the real pitch.
   if (real) root.add(wirePanel(-PITCH.halfL - 4, far, PITCH.halfL + 4, far, 0.95, weldedMeshMaterial(), WELDED_TILE, 0.08))
   const shell = new THREE.MeshStandardMaterial({ color: 0xdcebf2, roughness: 0.08, metalness: 0.1, transparent: true, opacity: 0.3, side: THREE.DoubleSide, depthWrite: false })
-  for (const dx of [-9, 9]) {
+  for (const dx of DUGOUT_XS) {
     if (real) {
       // A curved polycarbonate shelter with bucket seats (scenery.ts), open to the pitch (-z).
-      const d = dugout(6, std(0x2a2d32, 0.5, 0.6), shell, std(0x1f4f9a, 0.55))
+      const d = dugout(DUGOUT_WIDTH, std(0x2a2d32, 0.5, 0.6), shell, std(0x1f4f9a, 0.55))
       d.rotation.y = Math.PI
-      d.position.set(dx, 0, far - 1.5)
+      d.position.set(dx, 0, dugoutZ(PITCH.halfW))
       root.add(d)
       continue
     }

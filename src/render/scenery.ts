@@ -168,6 +168,20 @@ export function streetLight(pole: THREE.Material, face: THREE.Material): THREE.G
 
 // ------------------------------------------------------------------ dugouts
 
+/** The two dugouts on the far side-line: their centres along the pitch (x), and their width. */
+export const DUGOUT_XS = [-9, 9]
+export const DUGOUT_WIDTH = 6
+/** The fence on the far side-line: this far past the side-line (z). */
+export const FAR_FENCE = 5.2
+/** The dugouts' centre (z), from the middle of the pitch; `halfW` is half the pitch's width. */
+export const dugoutZ = (halfW: number): number => halfW + FAR_FENCE - 1.5
+
+/** Where the bucket seats of a dugout are, across it (local x). The seat pans are 0.48 m high, 0.22 m behind the centre. */
+export function dugoutSeats(width: number): number[] {
+  const n = Math.floor((width - 0.4) / 0.55)
+  return Array.from({ length: n }, (_, i) => -((n - 1) * 0.55) / 2 + i * 0.55)
+}
+
 /**
  * A dugout as along hockey pitches: a curved shell of clear polycarbonate on a dark aluminium
  * frame, open to the pitch, with a row of blue bucket seats. Local -z is the back (away from the
@@ -239,9 +253,7 @@ export function dugout(width: number, frame: THREE.Material, shell: THREE.Materi
   const beam = new THREE.Mesh(new THREE.BoxGeometry(width - 0.4, 0.08, 0.08), frame)
   beam.position.set(0, 0.36, -0.25)
   g.add(beam)
-  const n = Math.floor((width - 0.4) / 0.55)
-  for (let i = 0; i < n; i++) {
-    const x = -((n - 1) * 0.55) / 2 + i * 0.55
+  for (const x of dugoutSeats(width)) {
     const pan = new THREE.Mesh(new THREE.BoxGeometry(0.44, 0.06, 0.4), seat)
     pan.position.set(x, 0.45, -0.22)
     pan.rotation.x = -0.08

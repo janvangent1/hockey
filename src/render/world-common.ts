@@ -93,6 +93,8 @@ export const NORTH = 0x6cc0f0 // Gantoise light blue
 /** The opponent's colour and name (on the boards, the corner flags and in the crowd), set by buildWorld. */
 export const OPP = {
   shirt: 0xd62839, text: 'TEGENSTANDER', fg: '#ffffff',
+  /** The kit's shorts and socks (the substitutes on the bench, sideline.ts). */
+  shorts: 0x1a1a1a, socks: 0xd62839,
 }
 
 export function mulberry32(seed: number): () => number {

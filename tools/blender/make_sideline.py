@@ -18,6 +18,7 @@ the waist down for staff in trousers.
 """
 
 import argparse
+import math
 import os
 import sys
 import tempfile
@@ -54,16 +55,20 @@ POSES = {
         "upperarm_l": (0.14, -0.3, -1), "upperarm_r": (-0.14, -0.3, -1),
         "lowerarm_l": (-0.18, -1, 0.06), "lowerarm_r": (0.18, -1, 0.06),
     },
-    # The photographer: down on the right knee, the camera held at the eye with both hands.
+    # The photographer: down on the right knee (shin and instep on the ground), the camera held at
+    # the eye with both hands.
     "kneel": {
         "spine_01": (0, -0.22, 1),
         "thigh_l": (0.12, -1, -0.05), "calf_l": (0.02, 0.08, -1),
-        "thigh_r": (-0.1, -0.25, -1), "calf_r": (-0.02, 1, -0.12),
+        "thigh_r": (-0.08, -0.08, -1), "calf_r": (-0.02, 1, 0.03), "foot_r": (0, 1, -0.12),
         "upperarm_l": (0.3, -0.55, -0.75), "upperarm_r": (-0.3, -0.55, -0.75),
         "lowerarm_l": (-0.35, -0.45, 0.8), "lowerarm_r": (0.3, -0.45, 0.82),
     },
 }
 CHEERS = {"sit", "stand", "fold", "hips"}
+# The kneeling photographer's back foot lies flat behind the knee (the crowd never moves feet).
+if "foot_r" not in mc.ORDER:
+    mc.ORDER.append("foot_r")
 
 # (body, long hair, pose)
 TODO = [("male", False, p) for p in ("sit", "stand", "fold", "hips", "table", "kneel")]
@@ -92,19 +97,68 @@ def leg_parts(rig, body, code):
     return out
 
 
+def box(lo, hi):
+    """Corners and quads of an axis-aligned box."""
+    v = [mc.Vector((x, y, z)) for x in (lo.x, hi.x) for y in (lo.y, hi.y) for z in (lo.z, hi.z)]
+    f = [(0, 1, 3, 2), (4, 6, 7, 5), (0, 4, 5, 1), (2, 3, 7, 6), (0, 2, 6, 4), (1, 5, 7, 3)]
+    return v, f
+
+
+def camera_mesh(c):
+    """A camera body at `c` with a telephoto lens along -y (the way the figure faces), in the shoes' code."""
+    v, f = box(c + mc.Vector((-0.07, -0.04, -0.05)), c + mc.Vector((0.07, 0.04, 0.05)))
+    lv, lf = [], []
+    seg = 8
+    for k in range(2):
+        y = c.y - 0.04 - k * 0.26
+        r = 0.04 + k * 0.008
+        for i in range(seg):
+            a = i / seg * 6.2832
+            lv.append(mc.Vector((c.x + r * math.cos(a), y, c.z + r * math.sin(a))))
+    for i in range(seg):
+        j = (i + 1) % seg
+        lf.append((8 + i, 8 + j, 8 + seg + j, 8 + seg + i))
+    lf.append(tuple(8 + seg + i for i in range(seg)))
+    verts = v + lv
+    out = []
+    # Wind every face outwards (from the box centre, from the lens axis, the cap to the front).
+    for face in f + lf:
+        p = [verts[i] for i in face]
+        mid = sum(p, mc.Vector()) / len(p)
+        if face[0] < 8:
+            ref = mid - c
+        elif len(face) == seg:
+            ref = mc.Vector((0, -1, 0))
+        else:
+            ref = mid - mc.Vector((c.x, mid.y, c.z))
+        n = (p[1] - p[0]).cross(p[2] - p[0])
+        out.append(face if n.dot(ref) > 0 else tuple(reversed(face)))
+    return verts, out
+
+
 def figure(kind, pose_name, long_hair):
     # The crowd's codes 0..5 are the same here (pants = shorts); 6 and 7 are new.
     rig, body, marks = mc.build(kind)
     code = leg_parts(rig, body, mc.parts(rig, body, marks, long_hair))
     pose = POSES[pose_name]
     base = mc.posed(rig, body, pose)
+    rw = rig.matrix_world
+    hands = [rw @ rig.pose.bones[h].head for h in ("hand_l", "hand_r")]
     if pose_name in CHEERS:
         cheer_pose = dict(pose)
         cheer_pose.update(mc.CHEER)
         cheer = mc.posed(rig, body, cheer_pose)
     else:
-        cheer = base
+        cheer = list(base)
     faces = [p.vertices[:] for p in body.data.polygons]
+    if pose_name == "kneel":
+        # The photographer's camera between the hands, its long lens to the front.
+        cam = camera_mesh((hands[0] + hands[1]) / 2 + mc.Vector((0, -0.05, 0.04)))
+        n0 = len(base)
+        base = base + cam[0]
+        cheer = cheer + cam[0]
+        faces = faces + [tuple(i + n0 for i in f) for f in cam[1]]
+        code = code + [PARTS["shoes"]] * len(cam[0])
     if pose_name in ("sit", "table"):
         pelvis = mc.frame(rig, "pelvis")[0]
         own = mc.owners(rig, body)
