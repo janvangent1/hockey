@@ -3,6 +3,7 @@ import { PITCH } from '../sim/pitch'
 import { WEATHER } from '../sim/weather'
 import { endGroup, mulberry32, std, canvas2d, COURT_SPOTS, type Updatable, type Fan, house, chainLinkTexture } from './world-common'
 import { surface } from './surfaces'
+import { CarLot, CAR_PAINTS, carPaint } from './cars'
 import { realProps } from './props'
 import { instanceTrees, treeMarker, type TreeSpecies } from './trees'
 
@@ -124,7 +125,8 @@ interface FarBankKit {
   asphalt: THREE.Material
   paint: THREE.Material
   glass: THREE.Material
-  car: () => THREE.Group
+  /** A parked car (the cheap version: all of the far bank is far away). */
+  car: (x: number, z: number, rot: number, paint: number) => void
 }
 
 /*
@@ -272,14 +274,19 @@ function addFarBank(root: THREE.Group, rand: () => number, bank: number, k: FarB
   k.flat(road, road + 7, z0, z1, k.asphalt)
   for (let z = z0; z < z1; z += 12) k.flat(road + 3.42, road + 3.58, z, z + 5, k.paint, 0.01)
   k.flat(road + 7, road + 10, z0, z1, gravel)
-  for (const [x, gap] of [[at(10.5), 0.25], [road + 8.5, 0.45]] as const) {
-    for (let z = -300; z <= 300; z += 5.2) {
-      if (rand() < gap) continue
-      const c = k.car()
-      c.rotation.y = rand() < 0.5 ? Math.PI / 2 : -Math.PI / 2
-      c.position.set(x, 0, z)
-      root.add(c)
-    }
+  // Cars with their own random numbers: the rest of the bank stays put when they change.
+  const carRand = mulberry32(41)
+  // Between the trees by the quay, as on the aerial photo: close together, nose to the water and
+  // angled the same way (a few backed in), most places taken.
+  for (let z = -300; z <= 300; z += 3) {
+    if (carRand() < 0.3) continue
+    const back = carRand() < 0.15
+    k.car(at(10.6) + (carRand() - 0.5) * 0.3, z, (back ? 0 : Math.PI) + 0.47, carPaint(carRand()))
+  }
+  // Along the far side of the Zuiderlaan: parked along the kerb, fewer.
+  for (let z = -300; z <= 300; z += 5.4) {
+    if (carRand() < 0.55) continue
+    k.car(road + 8.5, z, carRand() < 0.5 ? Math.PI / 2 : -Math.PI / 2, carPaint(carRand()))
   }
   const plant = treePlanter(rand, false)
   const tree = (x: number, z: number, scale: number, only?: TreeSpecies) => {
@@ -324,11 +331,8 @@ function addFarBank(root: THREE.Group, rand: () => number, bank: number, k: FarB
   k.flat(at(25), at(front.d - 1), -185, -40, lot)
   for (let z = -180; z <= -45; z += 2.8) {
     for (const d of [27.5, 31.5]) {
-      if (rand() < 0.35) continue
-      const c = k.car()
-      c.rotation.y = rand() < 0.5 ? 0 : Math.PI
-      c.position.set(at(d), 0, z)
-      root.add(c)
+      if (carRand() < 0.35) continue
+      k.car(at(d), z, carRand() < 0.5 ? 0 : Math.PI, carPaint(carRand()))
     }
   }
   // Trees: the wood on the right (round Bleau), scattered trees on the campus, and some beyond
@@ -417,8 +421,10 @@ function addSurroundings(
   const paint = ground(0xf2f2ee, 0.6)
   const under = std(0x1c1d20, 0.9)
   const carGlass = std(0x1d2733, 0.2, 0.3)
-  const paints = [0xe9e9e6, 0x22252b, 0x8d939a, 0x2c4f86, 0xa8322d, 0x5b6168].map((c) => std(c, 0.35, 0.4))
-  const pick = () => paints[Math.floor(rand() * paints.length)]
+  const paints = CAR_PAINTS.map((c) => std(c, 0.35, 0.4))
+  const pick = () => carPaint(rand())
+  // The realistic cars (cars.ts) when they have loaded and the quality level allows, else boxes.
+  const lot = new CarLot(realProps()?.cars ?? null, (p) => car(paints[p], carGlass, under))
 
   // --- East: verge, cycle path, Noorderlaan, cycle path and Finnish track along the water, quay, water.
   const e0 = PITCH.halfL + 7
@@ -458,7 +464,10 @@ function addSurroundings(
   farLand.position.set((bank + 420) / 2, -0.05, 0)
   farLand.receiveShadow = true
   root.add(farLand)
-  addFarBank(root, rand, bank, { flat, ground, asphalt, paint, glass: m.glass, car: () => car(pick(), carGlass, under) })
+  addFarBank(root, rand, bank, {
+    flat, ground, asphalt, paint, glass: m.glass,
+    car: (x, z, rot, p) => lot.add(root, x, z, rot, p, true),
+  })
   // Street lights along the road.
   for (let z = -150; z <= 150; z += 30) {
     box(0.16, 8, 0.16, lanesA + 8.2, 4, z, black)
@@ -473,22 +482,15 @@ function addSurroundings(
   const traffic = new THREE.Group()
   traffic.visible = false
   root.add(traffic)
-  const cars: { obj: THREE.Group; speed: number }[] = []
+  const cars: { obj: THREE.Object3D; speed: number }[] = []
   for (const [x, dir] of [[lanesA + 1.9, 1], [lanesA + 5.6, -1]] as const) {
     for (let k = 0; k < 4; k++) {
       const z = -150 + k * 85 + rand() * 30
-      const paintMat = pick()
-      for (const moving of [false, true]) {
-        const c = car(paintMat, carGlass, under)
-        // Nose (+x of the model) in the direction of travel.
-        c.rotation.y = dir > 0 ? -Math.PI / 2 : Math.PI / 2
-        c.position.set(x, 0, z)
-        if (moving) {
-          c.traverse((o) => (o.userData.dynamic = true))
-          traffic.add(c)
-          cars.push({ obj: c, speed: dir * (11 + rand() * 4) })
-        } else parked.add(c)
-      }
+      const p = pick()
+      // Nose (+x of the model) in the direction of travel.
+      const rot = dir > 0 ? -Math.PI / 2 : Math.PI / 2
+      lot.add(parked, x, z, rot, p)
+      cars.push({ obj: lot.addMoving(traffic, x, z, rot, p).obj, speed: dir * (11 + rand() * 4) })
     }
   }
 
@@ -589,10 +591,7 @@ function addSurroundings(
   flat(w0, w0 + 2.4, -140, 36, ground(0x9d9d98, 0.9))
   for (let z = -80; z <= 10; z += 5.2) {
     if (rand() < 0.25) continue
-    const c = car(pick(), carGlass, under)
-    c.rotation.y = Math.PI / 2
-    c.position.set(w0 + 1.2, 0, z)
-    root.add(c)
+    lot.add(root, w0 + 1.2, z, Math.PI / 2, pick())
   }
   const plant = treePlanter(rand, true)
   for (let i = 0; i < 26; i++) {
@@ -612,20 +611,32 @@ function addSurroundings(
     }
   }
 
-  // --- Behind the sports halls: the car park, two long rows.
+  // --- Behind the sports halls: the car park. As on the aerial photo, from the building out: a
+  // grass strip with the bike sheds, the paved car park with one loose line of cars along its
+  // outer edge (a few more by the building), a grass kerb, and the road round the halls.
   const pz = at.hallBack - 6
-  // Light grey paving, as on the aerial photo (the road is darker asphalt).
-  flat(at.houseLeft, PITCH.halfL + 4, pz - 22, pz + 4, paved(surface('concrete', { color: 0xa9aaa7, tile: 3 })))
-  for (const row of [0, 1]) {
-    for (let x = at.houseLeft + 3; x < PITCH.halfL + 2; x += 2.7) {
-      if (rand() < 0.2) continue
-      const c = car(pick(), carGlass, under)
-      // Parked side by side, nose in: across the row, some facing each way.
-      c.rotation.y = rand() < 0.5 ? Math.PI / 2 : -Math.PI / 2
-      c.position.set(x, 0, pz - 4 - row * 11)
-      root.add(c)
+  // Light grey paving, as on the aerial photo (the road is darker asphalt). Strips side by side.
+  const pave = paved(surface('concrete', { color: 0xa9aaa7, tile: 3 }))
+  const x0 = at.houseLeft
+  const x1 = PITCH.halfL + 4
+  flat(x0, x1, pz + 0.5, pz + 4, verge)
+  flat(x0, x1, pz - 12, pz + 0.5, pave)
+  flat(x0, x1, pz - 14.5, pz - 12, verge)
+  flat(x0, x1, pz - 22, pz - 14.5, pave)
+  // Bike sheds: posts and a pale green see-through roof.
+  const shedRoof = new THREE.MeshStandardMaterial({ color: 0x9fc7b0, roughness: 0.4, transparent: true, opacity: 0.7 })
+  for (const sx of [x0 + 14, x0 + 24, x0 + 52]) {
+    box(7, 0.06, 2.6, sx, 2.3, pz + 2.25, shedRoof)
+    for (const dx of [-3.4, 0, 3.4]) box(0.07, 2.3, 0.07, sx + dx, 1.15, pz + 1.1, black)
+  }
+  const hallRand = mulberry32(43)
+  for (const [z, taken] of [[pz - 10.8, 0.65], [pz - 1.5, 0.15], [pz - 15.8, 0.2]] as const) {
+    for (let x = x0 + 4; x < PITCH.halfL + 1; x += 5.9) {
+      if (hallRand() > taken) continue
+      lot.add(root, x + (hallRand() - 0.5) * 0.4, z, hallRand() < 0.5 ? 0 : Math.PI, carPaint(hallRand()))
     }
   }
+  lot.finish()
 
   return {
     update(dt) {
@@ -635,6 +646,7 @@ function addSurroundings(
         if (c.obj.position.z > z1) c.obj.position.z = z0
         else if (c.obj.position.z < z0) c.obj.position.z = z1
       }
+      lot.sync()
     },
     setDetail(level) {
       traffic.visible = level < 0
@@ -738,10 +750,12 @@ export function buildGantoise(root: THREE.Group, fans: Fan[]): Updatable[] {
   box(5.4, 3.2, 0.12, houseX0 - 3, g0 + 1.7, houseFront + 1.05, glass)
   for (const mx of [-2.7, -0.9, 0.9, 2.7]) box(0.1, 3.2, 0.16, houseX0 - 3 + mx, g0 + 1.7, houseFront + 1.08, black)
   box(5.6, 0.14, 0.18, houseX0 - 3, g0 + 3.33, houseFront + 1.08, black)
-  // Roof: thin dark slab with a timber fascia and a deep overhang; solar panels on top.
-  const roofFront = houseFront + 0.8
-  box(hw + 9, 0.5, houseDepth + 2, hx - 1.5, f1 + 0.25, roofFront - (houseDepth + 2) / 2, std(0x2b2d31, 0.8))
-  box(hw + 9, 0.7, 0.12, hx - 1.5, f1 + 0.2, roofFront, woodMat(hw + 9, 0.7))
+  // Roof: flat, flush with the first floor's front and ends (no wider overhang), so the first
+  // floor reads as a timber-framed box with its glass set back, as on the photos from the pitch.
+  // Timber cheeks close the ends of that frame; solar panels lie on top, out of sight.
+  const roofFront = slabFront
+  box(hw + 2, 0.6, houseDepth + 2.4, hx, f1 + 0.3, roofFront - (houseDepth + 2.4) / 2, woodMat(hw + 2, 0.6))
+  for (const ex of [houseX0 - 0.75, houseX1 + 0.75]) box(0.5, f1 - f0, slabFront - floorFront, ex, f0 + (f1 - f0) / 2, (slabFront + floorFront) / 2, woodMat(0.5, f1 - f0))
   const solar = std(0x1d2a44, 0.25, 0.6)
   for (let i = 0; i < 6; i++) {
     for (let j = 0; j < 2; j++) {

@@ -241,7 +241,7 @@ export function addCrowd(root: THREE.Group, fans: Fan[]): Updatable {
           '#include <begin_vertex>',
           `#include <begin_vertex>
           {
-            bool cheering = abs(aMisc.y - uCheer) < 0.5;
+            bool cheering = abs(aTeam - uCheer) < 0.5;
             float amp = cheering ? 0.32 * uExcite : 0.025;
             float speed = cheering ? 9.0 : 1.6;
             transformed.y += max(0.0, sin(uTime * speed + aPhase)) * amp * aInvH;
@@ -405,7 +405,9 @@ function realCrowdMaterial(uniforms: CrowdUniforms, T: any): THREE.Material { //
     const shoes = T.select(T.fract(phase.mul(3.7)).greaterThan(0.65), T.vec3(SHOE_WHITE.r, SHOE_WHITE.g, SHOE_WHITE.b), T.vec3(SHOE_DARK.r, SHOE_DARK.g, SHOE_DARK.b))
     const sleeve = T.mix(shirt, skin, misc.z)
     const c = T.select(code.lessThan(1), skin, T.select(code.lessThan(2), shirt, T.select(code.lessThan(3), sleeve, T.select(code.lessThan(4), T.attribute('aPants', 'vec3'), T.select(code.lessThan(5), shoes, T.attribute('aHair', 'vec3'))))))
-    m.colorNode = c.mul(part.y)
+    // Chosen per vertex (a varying): per pixel the part number would blend between parts and
+    // pick the wrong colours in between (a stripe where the hair meets the face).
+    m.colorNode = T.varying(c.mul(part.y))
     const cheering = T.abs(misc.y.sub(uniforms.uCheer)).lessThan(0.5)
     const wave = T.max(0, T.sin(T.float(uniforms.uTime).mul(T.select(cheering, 9, 1.6)).add(phase)))
     const lift = T.select(cheering, T.float(uniforms.uExcite).mul(T.float(0.8).add(wave.mul(0.2))), 0)
@@ -434,7 +436,7 @@ function realCrowdMaterial(uniforms: CrowdUniforms, T: any): THREE.Material { //
           vec3 shoes = fract(aPhase * 3.7) > 0.65 ? uShoeWhite : uShoeDark;
           vec3 c = code < 1.0 ? aSkin : code < 2.0 ? aShirt : code < 3.0 ? mix(aShirt, aSkin, aMisc.z) : code < 4.0 ? aPants : code < 5.0 ? shoes : aHair;
           vCrowd = c * aPart.y;
-          bool cheering = abs(aTeam - uCheer) < 0.5;
+          bool cheering = abs(aMisc.y - uCheer) < 0.5;
           float wave = max(0.0, sin(uTime * (cheering ? 9.0 : 1.6) + aPhase));
           float lift = cheering ? uExcite * (0.8 + 0.2 * wave) : 0.0;
           transformed += aCheer * lift;

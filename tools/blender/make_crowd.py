@@ -68,7 +68,16 @@ def build(kind):
     body.modifiers.move(len(body.modifiers) - 1, 0)
     with bpy.context.temp_override(object=body, active_object=body):
         bpy.ops.object.modifier_apply(modifier=dec.name)
-    print(f"{kind}: {tris} -> {len(body.data.polygons)} faces")
+    # The body has holes for the eyes (MakeHuman puts separate eyes in them): close them, or the
+    # game would show what is behind the head through them.
+    bm = bmesh.new()
+    bm.from_mesh(body.data)
+    holes = [e for e in bm.edges if e.is_boundary]
+    bmesh.ops.holes_fill(bm, edges=holes, sides=0)
+    bmesh.ops.triangulate(bm, faces=[f for f in bm.faces if len(f.verts) > 4])
+    bm.to_mesh(body.data)
+    bm.free()
+    print(f"{kind}: {tris} -> {len(body.data.polygons)} faces ({len(holes)} hole edges closed)")
     return rig, body, marks
 
 
