@@ -651,10 +651,12 @@ export function buildGantoise(root: THREE.Group, fans: Fan[]): Updatable[] {
   box(5.4, 3.2, 0.12, houseX0 - 3, g0 + 1.7, houseFront + 1.05, glass)
   for (const mx of [-2.7, -0.9, 0.9, 2.7]) box(0.1, 3.2, 0.16, houseX0 - 3 + mx, g0 + 1.7, houseFront + 1.08, black)
   box(5.6, 0.14, 0.18, houseX0 - 3, g0 + 3.33, houseFront + 1.08, black)
-  // Roof: thin dark slab with a timber fascia and a deep overhang; solar panels on top.
-  const roofFront = houseFront + 0.8
-  box(hw + 9, 0.5, houseDepth + 2, hx - 1.5, f1 + 0.25, roofFront - (houseDepth + 2) / 2, std(0x2b2d31, 0.8))
-  box(hw + 9, 0.7, 0.12, hx - 1.5, f1 + 0.2, roofFront, woodMat(hw + 9, 0.7))
+  // Roof: flat, flush with the first floor's front and ends (no wider overhang), so the first
+  // floor reads as a timber-framed box with its glass set back, as on the photos from the pitch.
+  // Timber cheeks close the ends of that frame; solar panels lie on top, out of sight.
+  const roofFront = slabFront
+  box(hw + 2, 0.6, houseDepth + 2.4, hx, f1 + 0.3, roofFront - (houseDepth + 2.4) / 2, woodMat(hw + 2, 0.6))
+  for (const ex of [houseX0 - 0.75, houseX1 + 0.75]) box(0.5, f1 - f0, slabFront - floorFront, ex, f0 + (f1 - f0) / 2, (slabFront + floorFront) / 2, woodMat(0.5, f1 - f0))
   const solar = std(0x1d2a44, 0.25, 0.6)
   for (let i = 0; i < 6; i++) {
     for (let j = 0; j < 2; j++) {

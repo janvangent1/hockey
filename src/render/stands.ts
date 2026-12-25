@@ -241,7 +241,7 @@ export function addCrowd(root: THREE.Group, fans: Fan[]): Updatable {
           '#include <begin_vertex>',
           `#include <begin_vertex>
           {
-            bool cheering = abs(aMisc.y - uCheer) < 0.5;
+            bool cheering = abs(aTeam - uCheer) < 0.5;
             float amp = cheering ? 0.32 * uExcite : 0.025;
             float speed = cheering ? 9.0 : 1.6;
             transformed.y += max(0.0, sin(uTime * speed + aPhase)) * amp * aInvH;
@@ -436,7 +436,7 @@ function realCrowdMaterial(uniforms: CrowdUniforms, T: any): THREE.Material { //
           vec3 shoes = fract(aPhase * 3.7) > 0.65 ? uShoeWhite : uShoeDark;
           vec3 c = code < 1.0 ? aSkin : code < 2.0 ? aShirt : code < 3.0 ? mix(aShirt, aSkin, aMisc.z) : code < 4.0 ? aPants : code < 5.0 ? shoes : aHair;
           vCrowd = c * aPart.y;
-          bool cheering = abs(aTeam - uCheer) < 0.5;
+          bool cheering = abs(aMisc.y - uCheer) < 0.5;
           float wave = max(0.0, sin(uTime * (cheering ? 9.0 : 1.6) + aPhase));
           float lift = cheering ? uExcite * (0.8 + 0.2 * wave) : 0.0;
           transformed += aCheer * lift;
