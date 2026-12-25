@@ -5,8 +5,8 @@ import { stickPoint } from '../sim/player'
 import { lookOf } from '../sim/looks'
 import type { Player } from '../sim/types'
 import type { OpponentTeam } from '../sim/teams'
-import { loadBodyLod, loadBodyTemplate, type BodyTemplate } from './body'
-import { FAR_LOD_LEVEL, LOD_LEVEL, UBC_LEVEL } from './quality'
+import { loadBodyLod, type BodyTemplate } from './body'
+import { bodyDetail, FAR_LOD_LEVEL } from './quality'
 import { blobTexture, identityOf, Rig } from './rig'
 import { FLUO, glowing } from './glow'
 import { Spray } from './spray'
@@ -27,12 +27,6 @@ import { Umpire } from './umpire'
  * most the simulation's radius (0.12 m, which the gameplay is tuned on; see sim/ball.ts).
  */
 const BALL_GROWTH = 0.0019
-/**
- * From FAR_LOD_LEVEL on, players further from the camera than this (m) are drawn as the low-poly
- * model, and back closer than LOD_NEAR (the gap keeps them from switching back and forth).
- */
-const LOD_FAR = 32
-const LOD_NEAR = 27
 /** New bodies made per frame at most when switching models (the rest follow in the next frames). */
 const NEW_BODIES_PER_FRAME = 3
 
@@ -48,9 +42,6 @@ export class Actors {
   /** The low-poly realistic models (see `setLevel`), loaded when a device first needs them. */
   private readonly lod: { male: BodyTemplate | null; female: BodyTemplate | null } = { male: null, female: null }
   private readonly lodLoading = { male: false, female: false }
-  /** The older Quaternius models, for the lowest levels only (if any, see UBC_LEVEL). */
-  private readonly ubc: { male: BodyTemplate | null; female: BodyTemplate | null } = { male: null, female: null }
-  private readonly ubcLoading = { male: false, female: false }
   private level = 0
   private newBodies = 0
   /** The umpire nearest the ball when the whistle went: the camera zooms in on them. */
@@ -231,39 +222,17 @@ export class Actors {
       })
   }
 
-  private loadUbc(kind: 'male' | 'female'): void {
-    if (this.ubc[kind] || this.ubcLoading[kind]) return
-    this.ubcLoading[kind] = true
-    loadBodyTemplate(undefined, kind, true)
-      .then((t) => (this.ubc[kind] = t))
-      .catch((err) => {
-        console.error('The older player model could not be loaded.', err)
-        this.ubcLoading[kind] = false
-      })
-  }
-
   /**
    * The model a player or umpire at this squared distance from the camera should be drawn with:
-   * the realistic one, its low-poly version far away (from FAR_LOD_LEVEL on) or everywhere (from
-   * LOD_LEVEL on), or the older model at the lowest levels. `now`: the model it has.
+   * the realistic one or its low-poly version (see `bodyDetail`). `now`: the model it has.
    */
-  private modelFor(real: BodyTemplate | null, female: boolean, now: BodyTemplate | null, d2: number): BodyTemplate | null {
+  private modelFor(real: BodyTemplate | null, now: BodyTemplate | null, d2: number): BodyTemplate | null {
     if (!real?.real) return real
-    if (this.level < FAR_LOD_LEVEL) return real
-    const kind = female ? 'female' : 'male'
-    const lod = this.lod[kind]
-    if (this.level >= UBC_LEVEL) {
-      const ubc = this.ubc[kind]
-      if (ubc) return ubc
-      this.loadUbc(kind)
-    }
-    if (!lod) {
-      this.loadLod(real)
-      return real
-    }
-    if (this.level >= LOD_LEVEL) return lod
-    const far = now === lod ? d2 > LOD_NEAR * LOD_NEAR : d2 > LOD_FAR * LOD_FAR
-    return far ? lod : real
+    const lod = this.lod[real.kind]
+    const want = bodyDetail(this.level, d2, now !== null && now === lod)
+    if (want === 'full') return real
+    if (!lod) this.loadLod(real)
+    return lod ?? real
   }
 
   /** Switch to `want` if it differs, within this frame's budget of new bodies. */
@@ -415,7 +384,7 @@ export class Actors {
       if (!rig.root.visible) return
       const d2 = this.camPos.distanceToSquared(rig.root.position)
       const female = lookOf(p).female === true
-      this.switchModel(rig, this.modelFor(female ? this.female : this.template, female, rig.model, d2))
+      this.switchModel(rig, this.modelFor(female ? this.female : this.template, rig.model, d2))
       rig.update(p, match, dt, this.ballLocal)
       rig.setMask(match.isMasked(i))
       rig.body?.setDetail(d2 < this.detailRange * this.detailRange)
@@ -512,7 +481,7 @@ export class Actors {
     this.syncCones(match)
     for (const u of this.umpires) {
       u.root.visible = true
-      this.switchModel(u, this.modelFor(this.template, false, u.model, this.camPos.distanceToSquared(u.root.position)))
+      this.switchModel(u, this.modelFor(this.template, u.model, this.camPos.distanceToSquared(u.root.position)))
       u.update(dt, match)
       u.body.setDetail(this.camPos.distanceToSquared(u.root.position) < this.detailRange * this.detailRange)
     }

@@ -53,10 +53,25 @@ export const LITE_LEVEL = 3
 /** From this level, every player and umpire is the low-poly realistic model. */
 export const LOD_LEVEL = 3
 /**
- * From this level, the players and umpires are the older Quaternius models (UBC). Beyond the
- * ladder: the low-poly realistic model is about as light (see the LOD notes in render/body.ts).
+ * From FAR_LOD_LEVEL on, players and umpires further from the camera than this (m) are drawn as the
+ * low-poly model, and as the full one again closer than LOD_NEAR (the gap keeps them from switching
+ * back and forth). At 32 m a player is about 60 pixels tall on a 1080p screen.
  */
-export const UBC_LEVEL = MAX_QUALITY_LEVEL + 1
+export const LOD_FAR = 32
+export const LOD_NEAR = 27
+
+/**
+ * The model a player or umpire is drawn with at this quality level and squared distance from the
+ * camera (m²): the realistic one ('full') or its low-poly version ('lod'). `lodNow`: it has the
+ * low-poly one now. (The older UBC models are no longer on the ladder: the low-poly realistic model
+ * draws faster than they did; they stay for ?ubc.)
+ */
+export function bodyDetail(level: number, d2: number, lodNow: boolean): 'full' | 'lod' {
+  if (level < FAR_LOD_LEVEL) return 'full'
+  if (level >= LOD_LEVEL) return 'lod'
+  const far = lodNow ? LOD_NEAR : LOD_FAR
+  return d2 > far * far ? 'lod' : 'full'
+}
 /** From this level, simpler lighting on the stadium and no crowd. */
 export const LAMBERT_LEVEL = 5
 /** The extra level above "everything" for strong graphics cards. */

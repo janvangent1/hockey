@@ -17,7 +17,7 @@ import { pickAnnouncers } from '../render/announcer'
 import { FLUO_KITS, GLOW, glowing } from '../render/glow'
 import { Album, KEEPER_SAVES, MatchWatch, stickersForGoals, stickersForMatch, stickersForTraining, STICKERS, type AlbumStore, type MatchFacts } from './album'
 import { defaultSources, fixSources, LocalPlay } from './local-play'
-import { AutoQuality, ultraCost, ultraPixelRatio } from '../render/quality'
+import { AutoQuality, bodyDetail, FAR_LOD_LEVEL, LOD_FAR, LOD_LEVEL, LOD_NEAR, MAX_QUALITY_LEVEL, ultraCost, ultraPixelRatio } from '../render/quality'
 import { againstComputer, canStart, lineup, type RoomView } from '../net/net'
 
 /** Online rooms: when the maker can start, and who plays against whom. */
@@ -675,4 +675,15 @@ function qualityChecks(failures: string[]): void {
   check('quality: a tablet with a saved ultra starts at level 0', !r.levels.includes(-1) && r.level === 0, failures, show(r))
   r = run({ gpu0: NaN, computer: false, slowMs: 30 })
   check('quality: a slow tablet still steps down without the card\'s time', r.level >= 2, failures, show(r))
+
+  // Which model the players are drawn with: the realistic one, or its low-poly version far away
+  // from level 1 and everywhere from level 3; the older UBC model never (it is slower to draw).
+  const d = (m: number) => m * m
+  check('quality: at level 0 every player is the full model', bodyDetail(0, d(90), true) === 'full', failures)
+  check('quality: at level -1 (ultra) every player is the full model', bodyDetail(-1, d(90), false) === 'full', failures)
+  check('quality: at level 1 a player 40 m away is the low-poly model', bodyDetail(1, d(40), false) === 'lod', failures)
+  check('quality: at level 1 a player 20 m away is the full model', bodyDetail(1, d(20), true) === 'full', failures)
+  check('quality: at level 2 a low-poly player stays low-poly between 27 and 32 m', bodyDetail(2, d(LOD_NEAR + 2), true) === 'lod' && bodyDetail(2, d(LOD_NEAR + 2), false) === 'full', failures)
+  check('quality: from level 3 every player is the low-poly model, also up close', [3, 4, 5, 6].every((l) => bodyDetail(l, d(2), false) === 'lod'), failures)
+  check('quality: the low-poly levels are on the ladder in order', FAR_LOD_LEVEL >= 1 && FAR_LOD_LEVEL <= LOD_LEVEL && LOD_LEVEL < MAX_QUALITY_LEVEL && LOD_NEAR < LOD_FAR, failures)
 }
