@@ -18,7 +18,9 @@
 
     /tools/faces.html?team=women        Dames 1 (default)     ?team=men    Heren 1
     &only=8,15                          only these numbers    &size=200    cell size in px
-    &view=side                          three-quarter view    &light=studio  portrait light (default: the game's daylight)    &glove       gripped left hand instead
+    &view=side   three-quarter view     &light=studio  portrait light (default: the game's daylight)
+    &light=flat  the colours alone      &dist=0.4  camera distance (m)     &hide=eyelash  hide meshes
+    &basic       unlit skin (map times tint; &basic=raw: the map alone)
 
   In the page, `window.faces([{ n: 8, face: { jaw: 0.5 } , label: 'try' }, ...])` renders variants
   (the photo of player n next to the model with the given face).
@@ -48,7 +50,7 @@ const scene = new THREE.Scene()
 scene.background = new THREE.Color(0xf2f0ee)
 if (q.get('light') === 'flat') {
   // The colours themselves (albedo): an even white light, no tone mapping.
-  scene.add(new THREE.AmbientLight(0xffffff, 1))
+  scene.add(new THREE.AmbientLight(0xffffff, Math.PI))
 } else if (q.get('light') === 'studio') {
   // A bright, soft studio light like the club's portraits: from the front, a little from above.
   renderer.toneMapping = THREE.ACESFilmicToneMapping
@@ -97,10 +99,10 @@ function shoot(member, face) {
   scene.add(body.object)
   body.object.updateMatrixWorld(true)
   const head = body.object.getObjectByName('Head').getWorldPosition(new THREE.Vector3())
-  const at = head.clone().add(new THREE.Vector3(0.03, men ? 0.075 : 0.055, 0))
+  const at = head.clone().add(new THREE.Vector3(0.03, men ? 0.05 : 0.055, 0))
   // The model looks along +X.
   const dir = side ? new THREE.Vector3(0.85, 0.05, 0.55).normalize() : new THREE.Vector3(1, 0.03, 0).normalize()
-  camera.position.copy(at).addScaledVector(dir, Number(q.get('dist') ?? 0.75))
+  camera.position.copy(at).addScaledVector(dir, Number(q.get("dist") ?? (men ? 0.85 : 0.75)))
   camera.lookAt(at)
   renderer.render(scene, camera)
   scene.remove(body.object)

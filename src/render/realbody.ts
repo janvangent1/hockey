@@ -57,7 +57,7 @@ const SKIN_GLOW: [number, number, number] = [0.07, 0.035, 0.025]
 
 /** Which hair mesh shows each style, per body; knots are added on top for buns. */
 const HAIR_MESH: Record<'male' | 'female', Record<HairStyle, string>> = {
-  male: { buzzed: 'hair_buzzed', parted: 'hair_parted', long: 'hair_long', curly: 'hair_curly', ponytail: 'hair_long', bun: 'hair_parted', buns: 'hair_parted' },
+  male: { buzzed: 'hair_buzzed', parted: 'hair_parted', long: 'hair_parted', curly: 'hair_curly', ponytail: 'hair_long', bun: 'hair_parted', buns: 'hair_parted' },
   female: { ponytail: 'hair_ponytail', long: 'hair_long', bun: 'hair_bun', buns: 'hair_bun', buzzed: 'hair_bun', parted: 'hair_ponytail', curly: 'hair_ponytail' },
 }
 const KNOTS: Partial<Record<HairStyle, string>> = { bun: 'hair_bun_knot', buns: 'hair_buns_knots' }
@@ -368,13 +368,24 @@ export function dressReal(t: RealTemplate, kind: 'male' | 'female', look: RealLo
   return 'detail'
 }
 
+/** The skin as the merged low-poly body draws it (lodmerge.ts): map times tone, the glow, the hair. */
+export interface SkinPart {
+  map: THREE.Texture | null
+  tone: THREE.Color
+  glow: THREE.Color
+  hair: THREE.Color
+  /** Hair cover on the scalp, beard and moustache masks (the `_hair` attribute). */
+  amount: THREE.Vector3
+  roughness: number
+}
+
 /**
  * How much the hair colour covers the skin where hair grows (the model's `_hair` attribute:
  * scalp, beard, moustache; tools/blender/faces.py hair_masks): the scalp under the hair's edge,
  * then each beard style.
  */
 const SCALP = 0.92
-const BEARDS: Record<NonNullable<RealLook['beard']> | 'none', [number, number]> = { none: [0, 0], stubble: [0.36, 0], beard: [0.88, 0], mustache: [0.12, 0.9] }
+const BEARDS: Record<NonNullable<RealLook['beard']> | 'none', [number, number]> = { none: [0, 0], stubble: [0.6, 0], beard: [0.88, 0], mustache: [0.12, 0.9] }
 
 /**
  * The skin: the map tinted to the player's tone, a little light from under the skin, and where hair
@@ -387,14 +398,18 @@ function skinMaterial(src: THREE.MeshStandardMaterial, tone: [number, number, nu
   // Light scattered under the skin: shadowed parts (eye sockets, under the chin) stay warm
   // instead of taking the blue of the sky and the turf. Not in the dark hall.
   const glow = look.glow ? [0, 0, 0] : [tone[0] * SKIN_GLOW[0], tone[1] * SKIN_GLOW[1], tone[2] * SKIN_GLOW[2]]
+  // For the merged low-poly body (lodmerge.ts), which draws the same skin.
+  const part: SkinPart = { map: src.map, tone: new THREE.Color().setRGB(...tone), glow: new THREE.Color().setRGB(glow[0], glow[1], glow[2]), hair, amount, roughness: src.roughness }
   if (GFX.webgpu && GFX.gpu && GFX.tsl && masks) {
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     const T = GFX.tsl as any
     const m = new GFX.gpu.MeshStandardNodeMaterial({ roughness: src.roughness, metalness: 0 })
     const tex = T.texture(src.map, T.uv()).rgb
     const h = T.clamp(T.dot(T.attribute('_hair', 'vec3'), T.vec3(amount.x, amount.y, amount.z)), 0, 1)
-    m.colorNode = T.mix(tex.mul(T.vec3(...tone)), T.vec3(hair.r, hair.g, hair.b), h)
+    // (Times the material's colour, white, which the rain darkens: wetness.ts.)
+    m.colorNode = T.mix(tex.mul(T.vec3(...tone)), T.vec3(hair.r, hair.g, hair.b), h).mul(T.materialColor)
     m.emissiveNode = tex.mul(T.vec3(...glow)).mul(h.oneMinus())
+    m.userData.skin = part
     return m
   }
   const m = src.clone()
@@ -403,6 +418,7 @@ function skinMaterial(src: THREE.MeshStandardMaterial, tone: [number, number, nu
     m.emissiveMap = m.map
     m.emissive.setRGB(glow[0], glow[1], glow[2])
   }
+  m.userData.skin = part
   if (!masks) return m
   m.onBeforeCompile = (shader) => {
     shader.uniforms.uHairColor = { value: hair }

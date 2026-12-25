@@ -41,7 +41,8 @@ KINDS = {
         "proxy": "proxymeshes/male_muscle_13290/male_muscle_13290.proxy",
         "skin": "skins/young_caucasian_male/young_caucasian_male.mhmat",
         # One mesh per hairstyle of src/sim/looks.ts; the game shows the player's own.
-        "hair": {"buzzed": "short01", "parted": "short02", "long": "short03", "curly": "afro01"},
+        # (No "long": short03's fringe hung over one eye; the game shows the parted hair for it.)
+        "hair": {"buzzed": "short01", "parted": "short02", "curly": "afro01"},
         "eyebrows": "eyebrows/eyebrow001/eyebrow001.mhclo",
         "leg": 0.7,  # shorts to just above the knee
     },

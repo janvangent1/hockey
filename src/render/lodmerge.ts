@@ -1,6 +1,6 @@
 import * as THREE from 'three'
 import { GFX } from './gfx'
-import type { KitPart } from './realbody'
+import type { KitPart, SkinPart } from './realbody'
 
 /*
  * The low-poly players (render/quality.ts `bodyDetail`) are drawn with one mesh and one material
@@ -12,7 +12,8 @@ import type { KitPart } from './realbody'
  * separate pieces (no change in colour when a player switches between the full and low-poly model).
  *
  * Only what it understands is merged: plain standard materials (a colour, maybe a map, a cut-out for
- * hair strands) and the numbered kit (realbody.ts `numberedMaterial`). Anything else stays a mesh
+ * hair strands), the numbered kit (realbody.ts `numberedMaterial`) and the skin (`skinMaterial`:
+ * its glow and the hair colour on the scalp and beard, from the `_hair` attribute). Anything else stays a mesh
  * of its own, so a piece added later with a material of its own still shows, just not merged.
  */
 
@@ -28,6 +29,9 @@ interface Slot {
   /** Hair strands: cut out where the map is transparent. */
   cutout: boolean
   number: { tex: THREE.Texture; rect: [number, number, number, number] } | null
+  /** The skin (realbody.ts skinMaterial): its glow from the map and the hair colour where hair
+   * grows (the `_hair` attribute, merged as `lodHair`). */
+  skin: SkinPart | null
 }
 
 /** The fluo kit's glow (see realbody.ts numberedMaterial). */
@@ -96,7 +100,12 @@ function slotOf(material: THREE.Material | THREE.Material[]): Slot | null {
       glow: kit.glow ? KIT_GLOW : 0,
       cutout: false,
       number: { tex: kit.numberTex, rect: kit.rect },
+      skin: null,
     }
+  }
+  const skin = material.userData.skin as SkinPart | undefined
+  if (skin) {
+    return { map: skin.map, color: skin.tone, roughness: skin.roughness, metalness: 0, emissive: new THREE.Color(0, 0, 0), glow: 0, cutout: false, number: null, skin }
   }
   const m = material as THREE.MeshStandardMaterial & { isNodeMaterial?: boolean }
   if (!m.isMeshStandardMaterial || m.isNodeMaterial || m.type !== 'MeshStandardMaterial') return null
@@ -112,6 +121,7 @@ function slotOf(material: THREE.Material | THREE.Material[]): Slot | null {
     glow: 0,
     cutout: m.alphaTest > 0 && m.map !== null,
     number: null,
+    skin: null,
   }
 }
 
@@ -125,7 +135,8 @@ function sameSlot(a: Slot, b: Slot): boolean {
     a.glow === b.glow &&
     a.cutout === b.cutout &&
     a.number?.tex === b.number?.tex &&
-    a.number?.rect === b.number?.rect
+    a.number?.rect === b.number?.rect &&
+    a.skin === b.skin
   )
 }
 
@@ -152,6 +163,7 @@ function mergeGeometry(parts: THREE.BufferGeometry[], slots: number[]): THREE.Bu
   const skinIndex = new Uint16Array(vertices * 4)
   const skinWeight = new Float32Array(vertices * 4)
   const part = new Float32Array(vertices)
+  const hair = new Float32Array(vertices * 3)
   const index = vertices > 65535 ? new Uint32Array(indices) : new Uint16Array(indices)
   let v0 = 0
   let i0 = 0
@@ -166,6 +178,7 @@ function mergeGeometry(parts: THREE.BufferGeometry[], slots: number[]): THREE.Bu
       skinIndex.set([a.skinIndex.getX(i), a.skinIndex.getY(i), a.skinIndex.getZ(i), a.skinIndex.getW(i)], v * 4)
       skinWeight.set([a.skinWeight.getX(i), a.skinWeight.getY(i), a.skinWeight.getZ(i), a.skinWeight.getW(i)], v * 4)
       part[v] = slots[k]
+      if (a._hair) hair.set([a._hair.getX(i), a._hair.getY(i), a._hair.getZ(i)], v * 3)
     }
     const idx = g.index as THREE.BufferAttribute
     for (let i = 0; i < idx.count; i++) index[i0 + i] = idx.getX(i) + v0
@@ -179,6 +192,7 @@ function mergeGeometry(parts: THREE.BufferGeometry[], slots: number[]): THREE.Bu
   geo.setAttribute('skinIndex', new THREE.BufferAttribute(skinIndex, 4))
   geo.setAttribute('skinWeight', new THREE.BufferAttribute(skinWeight, 4))
   geo.setAttribute('lodPart', new THREE.BufferAttribute(part, 1))
+  geo.setAttribute('lodHair', new THREE.BufferAttribute(hair, 3))
   geo.setIndex(new THREE.BufferAttribute(index, 1))
   geo.computeBoundingBox()
   geo.computeBoundingSphere()
@@ -212,6 +226,12 @@ function nodeMaterial(slots: Slot[]): THREE.Material {
     }
     let e = T.uniform(s.emissive)
     if (s.glow > 0) e = e.add(c.mul(s.glow))
+    if (s.skin && s.map) {
+      const tx = T.texture(s.map, uv).rgb
+      const h = T.clamp(T.dot(T.attribute('lodHair', 'vec3'), T.uniform(s.skin.amount)), 0, 1)
+      c = T.mix(c, T.uniform(s.skin.hair), h)
+      e = e.add(tx.mul(T.uniform(s.skin.glow)).mul(h.oneMinus()))
+    }
     const r = T.uniform(s.roughness)
     const mt = T.uniform(s.metalness)
     if (i === 0) {
@@ -225,7 +245,8 @@ function nodeMaterial(slots: Slot[]): THREE.Material {
     metalness = T.select(here, mt, metalness)
     emissive = T.select(here, e, emissive)
   })
-  m.colorNode = color
+  // (Times the material's colour, white, which the rain darkens: wetness.ts.)
+  m.colorNode = color.mul(T.materialColor)
   m.roughnessNode = roughness
   m.metalnessNode = metalness
   m.emissiveNode = emissive
@@ -241,7 +262,7 @@ function glslMaterial(slots: Slot[]): THREE.Material {
   const m = new THREE.MeshStandardMaterial({ side: THREE.DoubleSide })
   if (slots.some((s) => s.cutout)) m.alphaTest = 0.5
   const uniforms: Record<string, THREE.IUniform> = {}
-  const decl: string[] = ['varying float vLodPart;', 'varying vec2 vLodUv;']
+  const decl: string[] = ['varying float vLodPart;', 'varying vec2 vLodUv;', 'varying vec3 vLodHair;']
   const body: string[] = ['float lodPart = floor(vLodPart + 0.5);']
   slots.forEach((s, i) => {
     uniforms[`uLodColor${i}`] = { value: s.color }
@@ -266,6 +287,17 @@ function glslMaterial(slots: Slot[]): THREE.Material {
       )
     }
     body.push(`vec3 lodE${i} = uLodEmissive${i}${s.glow > 0 ? ` + lodC${i}.rgb * ${s.glow.toFixed(3)}` : ''};`)
+    if (s.skin && s.map) {
+      uniforms[`uLodHair${i}`] = { value: s.skin.hair }
+      uniforms[`uLodHairAmount${i}`] = { value: s.skin.amount }
+      uniforms[`uLodSkinGlow${i}`] = { value: s.skin.glow }
+      decl.push(`uniform vec3 uLodHair${i};`, `uniform vec3 uLodHairAmount${i};`, `uniform vec3 uLodSkinGlow${i};`)
+      body.push(
+        `{ float h = clamp(dot(vLodHair, uLodHairAmount${i}), 0.0, 1.0);`,
+        `  lodE${i} += texture2D(uLodMap${i}, vLodUv).rgb * uLodSkinGlow${i} * (1.0 - h);`,
+        `  lodC${i}.rgb = mix(lodC${i}.rgb, uLodHair${i}, h); }`,
+      )
+    }
   })
   body.push('vec4 lodC = lodC0; vec3 lodE = lodE0; vec2 lodPbr = uLodPbr0;')
   for (let i = 1; i < slots.length; i++) body.push(`if (lodPart > ${i - 0.5}) { lodC = lodC${i}; lodE = lodE${i}; lodPbr = uLodPbr${i}; }`)
@@ -274,11 +306,11 @@ function glslMaterial(slots: Slot[]): THREE.Material {
   m.onBeforeCompile = (shader) => {
     Object.assign(shader.uniforms, uniforms)
     shader.vertexShader = shader.vertexShader
-      .replace('#include <common>', '#include <common>\nattribute float lodPart;\nvarying float vLodPart;\nvarying vec2 vLodUv;')
-      .replace('#include <uv_vertex>', '#include <uv_vertex>\nvLodPart = lodPart;\nvLodUv = uv;')
+      .replace('#include <common>', '#include <common>\nattribute float lodPart;\nattribute vec3 lodHair;\nvarying float vLodPart;\nvarying vec2 vLodUv;\nvarying vec3 vLodHair;')
+      .replace('#include <uv_vertex>', '#include <uv_vertex>\nvLodPart = lodPart;\nvLodUv = uv;\nvLodHair = lodHair;')
     shader.fragmentShader = shader.fragmentShader
       .replace('#include <common>', `#include <common>\n${decl.join('\n')}`)
-      .replace('#include <map_fragment>', `${fragment}\ndiffuseColor = vec4(lodC.rgb, lodC.a);`)
+      .replace('#include <map_fragment>', `${fragment}\ndiffuseColor = vec4(lodC.rgb * diffuse, lodC.a);`)
       .replace('#include <roughnessmap_fragment>', 'float roughnessFactor = lodPbr.x;')
       .replace('#include <metalnessmap_fragment>', 'float metalnessFactor = lodPbr.y;')
       .replace('#include <emissivemap_fragment>', 'totalEmissiveRadiance = lodE;')

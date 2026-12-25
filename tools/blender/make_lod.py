@@ -19,7 +19,9 @@ Every mesh is decimated (edge collapse, symmetric about the body's middle) to it
 triangles (RATIO; a new mesh gets DEFAULT_RATIO); the open edges where the kit meets the skin
 (sleeves, collar, hem, sock tops) are held where they are, so no gaps open between the pieces. The
 face details (eyes, eyebrows, eyelashes) are drawn only up close and stay as they are. Shape keys
-are dropped (the game uses none on the players; if that changes, the LOD needs them too).
+(the per-player face shapes, faces.py) are dropped: the low-poly body is merged into one mesh shared
+by every player, so it can't take a face of its own; far away the face shape doesn't show, skin and
+hair colour (and the beard, drawn from the `_hair` attribute) do.
 """
 
 import os
@@ -35,6 +37,7 @@ RATIO = (
     ("kit_skirt", 0.5),
     ("kit_socks", 0.25),
     ("kit_glove", 0.12),
+    ("glove_", 0.25),  # the field player's glove (glove.py)
     ("shoes", 0.18),
     ("hair_", 0.3),
     ("beard_", 0.35),
@@ -144,5 +147,6 @@ def make(rig, out):
         export_jpeg_quality=50,
         export_extras=True,
         export_vertex_color="ACTIVE",
+        export_attributes=True,  # `_hair` on the skin (faces.hair_masks)
     )
     print(f"  wrote {out} ({os.path.getsize(out) / 1e6:.2f} MB)")

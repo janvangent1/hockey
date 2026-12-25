@@ -239,7 +239,7 @@ def warm_skin(rig, body, colour_images, pixels, replace_image):
 # Where the hair grows on the scalp: the hairline's height above the eyes (m) at angles round the
 # head from the front (degrees): high on the forehead, down at the temples, over the ears, low at
 # the nape.
-HAIRLINE = [(0, 0.050), (30, 0.047), (55, 0.034), (75, 0.022), (88, 0.013), (102, 0.013), (118, -0.02), (140, -0.058), (180, -0.075)]
+HAIRLINE = [(0, 0.056), (30, 0.052), (55, 0.034), (75, 0.022), (88, 0.013), (102, 0.013), (118, -0.02), (140, -0.058), (180, -0.075)]
 
 
 def _interp(table, x):
