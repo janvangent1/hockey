@@ -405,7 +405,9 @@ function realCrowdMaterial(uniforms: CrowdUniforms, T: any): THREE.Material { //
     const shoes = T.select(T.fract(phase.mul(3.7)).greaterThan(0.65), T.vec3(SHOE_WHITE.r, SHOE_WHITE.g, SHOE_WHITE.b), T.vec3(SHOE_DARK.r, SHOE_DARK.g, SHOE_DARK.b))
     const sleeve = T.mix(shirt, skin, misc.z)
     const c = T.select(code.lessThan(1), skin, T.select(code.lessThan(2), shirt, T.select(code.lessThan(3), sleeve, T.select(code.lessThan(4), T.attribute('aPants', 'vec3'), T.select(code.lessThan(5), shoes, T.attribute('aHair', 'vec3'))))))
-    m.colorNode = c.mul(part.y)
+    // Chosen per vertex (a varying): per pixel the part number would blend between parts and
+    // pick the wrong colours in between (a stripe where the hair meets the face).
+    m.colorNode = T.varying(c.mul(part.y))
     const cheering = T.abs(misc.y.sub(uniforms.uCheer)).lessThan(0.5)
     const wave = T.max(0, T.sin(T.float(uniforms.uTime).mul(T.select(cheering, 9, 1.6)).add(phase)))
     const lift = T.select(cheering, T.float(uniforms.uExcite).mul(T.float(0.8).add(wave.mul(0.2))), 0)
