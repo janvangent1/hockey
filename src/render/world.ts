@@ -204,7 +204,7 @@ export function buildWorld(scene: THREE.Scene, opponent: OpponentTeam): World {
   })
   parts.push(addCrowd(root, fans.filter((f) => !f.end)))
   if (!MODE.indoor && WEATHER.rain) {
-    // Lines are left alone by the merging below: the rain stays one object of its own.
+    // Left alone by the merging below (lines, and ripples marked dynamic): moved on the graphics card.
     const rain = new Rain(WEATHER.night)
     root.add(rain.object)
     parts.push(rain)
