@@ -10,3 +10,5 @@ They are made by `tools/blender/env_textures.py` (1K sources, resized to WebP).
 | `tex/cladding.webp`, `tex/cladding_n.webp` | [wood_planks_grey](https://polyhaven.com/a/wood_planks_grey) | Rob Tuytel |
 | `tex/asphalt.webp`, `tex/asphalt_n.webp` | [asphalt_02](https://polyhaven.com/a/asphalt_02) | Rob Tuytel |
 | `tex/lawn.webp`, `tex/lawn_n.webp` | [leafy_grass](https://polyhaven.com/a/leafy_grass) | Charlotte Baglioni |
+
+`cars.glb` is generated entirely by `tools/blender/make_cars.py` (no outside assets), CC0.
