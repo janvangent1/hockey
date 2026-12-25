@@ -641,6 +641,9 @@ export class Rig {
       this.body = new ModelBody(template, {
         shirt: kit.shirt,
         stripe: kit.stripe,
+        trim: kit.trim,
+        // The realistic kit: Gantoise's own shirt with its sponsors (not the fluo one).
+        club: p.team === 0 && kit === KITS.north ? 'gantoise' : undefined,
         shorts: kit.shorts,
         socks: gk ? 0x1d1d1d : kit.socks,
         shoes: gk ? kit.shirt : p.team === 0 ? 0x1f3a66 : 0x1d1d1d,

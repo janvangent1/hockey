@@ -6,6 +6,7 @@ import { mergeParts } from './merge'
 import { RoundedBoxGeometry } from 'three/examples/jsm/geometries/RoundedBoxGeometry.js'
 import type { Beard, HairStyle } from '../sim/looks'
 import { glowing } from './glow'
+import { dressReal, loadReal, type RealPart, type RealTemplate } from './realbody'
 
 /** How strongly a fluo kit gives its own light (glow-in-the-dark). */
 const GLOW_KIT = 0.85
@@ -38,7 +39,15 @@ export interface BodyTemplate {
   normal: THREE.Texture | null
   /** The colour the skin texture averages out to: the tints are relative to it. */
   skinBase: number
+  /** A realistic body (realbody.ts): own kit meshes, hair and beards in the model. */
+  real?: RealTemplate
 }
+
+/**
+ * The realistic bodies (MakeHuman, built in Blender) unless the address has ?ubc, which keeps the
+ * earlier Quaternius figures (for comparing, or a slow device).
+ */
+export const REALISTIC = typeof location === 'undefined' || !new URLSearchParams(location.search).has('ubc')
 
 /**
  * The face texture has stubble painted round the mouth, chin and jaw: a darker patch that reads
@@ -120,6 +129,10 @@ const HAIR_FILE: Record<BodyKind, Partial<Record<HairStyle, string>>> = {
  * start; the female one when a girls' or women's category is played.
  */
 export async function loadBodyTemplate(onProgress?: (fraction: number) => void, kind: BodyKind = 'male'): Promise<BodyTemplate> {
+  if (REALISTIC) {
+    const r = await loadReal(kind, onProgress)
+    return { kind, scene: r.scene, bodyName: r.bodyName, hair: {}, beard: null, moustache: null, skin: r.skin, normal: null, skinBase: r.skinBase, real: r.real }
+  }
   const base = `${import.meta.env.BASE_URL}models/ubc/`
   const manager = new THREE.LoadingManager()
   manager.onProgress = (_url, loaded, total) => onProgress?.(total > 0 ? loaded / total : 0)
@@ -259,6 +272,10 @@ function kitSpace(kind: BodyKind, at: (bone: string) => THREE.Vector3): ((p: THR
 export interface BodyLook {
   shirt: number
   stripe?: number
+  /** Collar and cuffs (realistic kit; default: the stripe or the shirt colour). */
+  trim?: number
+  /** Gantoise's own kit with its sponsors (realistic kit). */
+  club?: 'gantoise'
   shorts: number
   socks: number
   shoes: number
@@ -775,7 +792,6 @@ const _hm = new THREE.Matrix4()
 const _hq = new THREE.Quaternion()
 const _hq2 = new THREE.Quaternion()
 const _wrist = new THREE.Vector3()
-const _X = new THREE.Vector3(1, 0, 0)
 const _Z = new THREE.Vector3(0, 0, 1)
 
 /**
@@ -890,12 +906,19 @@ export class ModelBody {
   private detailOn = true
   /** Model object down to the pelvis's parent: refreshed once per pose. */
   private readonly chain: THREE.Object3D[] = []
-  /** Finger and thumb joints per hand [left, right], and the curl they were last set to. */
+  /** Finger and thumb joints per hand [left, right] (with the local axis each bends about), and the curl they were last set to. */
   private readonly hands: {
-    fingers: { bone: THREE.Bone; rest: THREE.Quaternion; joint: number }[]
-    thumbs: { bone: THREE.Bone; rest: THREE.Quaternion }[]
+    fingers: { bone: THREE.Bone; rest: THREE.Quaternion; joint: number; axis: THREE.Vector3 }[]
+    thumbs: { bone: THREE.Bone; rest: THREE.Quaternion; axis: THREE.Vector3 }[]
     curl: number
   }[] = []
+  /**
+   * Per hand: the turn from the frame the hand code works in (Y along the fingers, Z to the thumb
+   * side) to the hand bone's own axes, and back. Identity on the Quaternius skeleton, which has
+   * those axes; measured on the realistic one.
+   */
+  private readonly handFix: [THREE.Quaternion, THREE.Quaternion] = [new THREE.Quaternion(), new THREE.Quaternion()]
+  private readonly handFixInv: [THREE.Quaternion, THREE.Quaternion] = [new THREE.Quaternion(), new THREE.Quaternion()]
   /** Shoulder joints [left, right] in the player's frame, from the last pose. */
   readonly shoulders: [THREE.Vector3, THREE.Vector3] = [new THREE.Vector3(0.1, 1.3, -0.2), new THREE.Vector3(0.1, 1.3, 0.2)]
   /** Shoulder-to-wrist length plus the half fist that wraps the stick. */
@@ -904,12 +927,26 @@ export class ModelBody {
   }
 
   constructor(t: BodyTemplate, look: BodyLook) {
-    this.object = SkeletonUtils.clone(t.scene)
+    const real = t.real
+    // The realistic keeper is a model of its own (pads and helmet built in Blender).
+    const realKeeper = real && look.keeper ? real.keeper : null
+    this.object = SkeletonUtils.clone(realKeeper ? realKeeper.scene : t.scene)
+    const bodyName = realKeeper ? realKeeper.bodyName : t.bodyName
     let body: THREE.SkinnedMesh | null = null
+    const dropped: THREE.Object3D[] = []
+    const tone = skinTint(t, look.skin)
     this.object.traverse((o) => {
       if ((o as THREE.Bone).isBone) this.bones.set(o.name, o as THREE.Bone)
       const mesh = o as THREE.SkinnedMesh
       if (!mesh.isMesh) return
+      if (real) {
+        mesh.frustumCulled = false
+        const part: RealPart = dressReal(real, t.kind, look, mesh, bodyName, tone)
+        if (part === 'drop') dropped.push(mesh)
+        else if (part === 'detail') this.detail.push(mesh)
+        else if (part === 'body') body = mesh
+        return
+      }
       // Only the body casts a shadow; eyes and eyebrows are too small to matter.
       mesh.castShadow = o.name === t.bodyName
       mesh.frustumCulled = false
@@ -926,6 +963,8 @@ export class ModelBody {
         mesh.material = m
       }
     })
+    // Hairstyles and beards this player doesn't have (hidden objects would still be updated).
+    for (const o of dropped) o.removeFromParent()
     this.object.updateMatrixWorld(true)
     const bone = (n: string) => {
       const b = this.bones.get(n)
@@ -946,21 +985,44 @@ export class ModelBody {
     for (const n of DRIVEN) this.rest.set(n, bone(n).quaternion.clone())
 
     // Finger and thumb joints with their rest rotations, for curling the hands per pose.
-    for (const side of ['l', 'r']) {
-      const fingers: { bone: THREE.Bone; rest: THREE.Quaternion; joint: number }[] = []
+    ;(['l', 'r'] as const).forEach((side, i) => {
+      // The palm's direction at rest (and, on the realistic skeleton, the hand bone's axes).
+      const palm = new THREE.Vector3()
+      const along = (b: THREE.Bone) => {
+        const child = b.children.find((c) => (c as THREE.Bone).isBone)
+        return child ? child.getWorldPosition(new THREE.Vector3()).sub(b.getWorldPosition(new THREE.Vector3())).normalize() : new THREE.Vector3(0, 1, 0).applyQuaternion(b.getWorldQuaternion(new THREE.Quaternion()))
+      }
+      if (real) {
+        const h = wp(`hand_${side}`)
+        const y = wp(`middle_01_${side}`).sub(h).normalize()
+        const z = wp(`thumb_01_${side}`).sub(h)
+        z.addScaledVector(y, -z.dot(y)).normalize()
+        const x = new THREE.Vector3().crossVectors(y, z)
+        const virtual = new THREE.Quaternion().setFromRotationMatrix(new THREE.Matrix4().makeBasis(x, y, z))
+        this.handFix[i].copy(virtual).invert().multiply(bone(`hand_${side}`).getWorldQuaternion(new THREE.Quaternion()))
+        this.handFixInv[i].copy(this.handFix[i]).invert()
+        palm.copy(x).multiplyScalar(side === 'l' ? 1 : -1)
+      }
+      /** The local axis a finger joint bends about to curl towards the palm. */
+      const bend = (b: THREE.Bone, fallback: THREE.Vector3) => {
+        if (!real) return fallback
+        const a = new THREE.Vector3().crossVectors(along(b), palm).normalize()
+        return a.applyQuaternion(b.getWorldQuaternion(new THREE.Quaternion()).invert())
+      }
+      const fingers: { bone: THREE.Bone; rest: THREE.Quaternion; joint: number; axis: THREE.Vector3 }[] = []
       for (const f of FINGERS) {
         for (let j = 0; j < 3; j++) {
           const b = this.bones.get(`${f}_0${j + 1}_${side}`)
-          if (b) fingers.push({ bone: b, rest: b.quaternion.clone(), joint: j })
+          if (b) fingers.push({ bone: b, rest: b.quaternion.clone(), joint: j, axis: bend(b, new THREE.Vector3(1, 0, 0)) })
         }
       }
-      const thumbs: { bone: THREE.Bone; rest: THREE.Quaternion }[] = []
+      const thumbs: { bone: THREE.Bone; rest: THREE.Quaternion; axis: THREE.Vector3 }[] = []
       for (let j = 1; j <= 3; j++) {
         const b = this.bones.get(`thumb_0${j}_${side}`)
-        if (b) thumbs.push({ bone: b, rest: b.quaternion.clone() })
+        if (b) thumbs.push({ bone: b, rest: b.quaternion.clone(), axis: bend(b, new THREE.Vector3(0, 0, 1)) })
       }
       this.hands.push({ fingers, thumbs, curl: -1 })
-    }
+    })
 
     // Hair (authored in model space) follows the head bone.
     const head = bone('Head')
@@ -969,9 +1031,10 @@ export class ModelBody {
     const attach = new THREE.Group()
     attach.matrixAutoUpdate = false
     attach.matrix.copy(headRest)
-    if (!look.keeper) attach.add(hairOf(t, look.hair, hairMat))
+    // (A realistic body has its hair and beard in the model, see realbody.ts.)
+    if (!look.keeper && !real) attach.add(hairOf(t, look.hair, hairMat))
     // Beard, moustache or stubble (the stubble: the beard, faint).
-    const beard = look.beard === 'mustache' ? t.moustache : look.beard ? t.beard : null
+    const beard = real ? null : look.beard === 'mustache' ? t.moustache : look.beard ? t.beard : null
     if (beard) {
       const b = new THREE.Mesh(beard.geometry, look.beard === 'stubble' ? new THREE.MeshStandardMaterial({ color: look.hairColor, roughness: 0.9, transparent: true, opacity: 0.3, depthWrite: false }) : hairMat)
       if (beard === t.beard) b.applyMatrix4(beard.matrixWorld)
@@ -981,24 +1044,27 @@ export class ModelBody {
     const fit = new THREE.Group()
     fit.position.copy(wp('Head')).sub(MALE_HEAD)
     attach.add(fit)
-    if (look.keeper) fit.add(keeperHelmet(look.helmet ?? look.shirt))
-    else {
+    if (look.keeper) {
+      if (!realKeeper) fit.add(keeperHelmet(look.helmet ?? look.shirt))
+    } else {
       this.mask = faceMask()
       this.mask.visible = false
       fit.add(this.mask)
     }
     head.add(attach)
 
-    // Girls and women: a skirt over the shorts (not the keeper, in padded pants).
-    if (t.kind === 'female' && !look.keeper && body) {
+    // Girls and women: a skirt over the shorts (not the keeper, in padded pants). The realistic
+    // body has its own, fitted in Blender.
+    if (t.kind === 'female' && !look.keeper && body && !real) {
       const b = body as THREE.SkinnedMesh
       const s = skirt(look.shorts, b.skeleton, wp)
       s.bind(b.skeleton, b.bindMatrix)
       b.parent?.add(s)
     }
 
-    // Real shoes on both feet (authored in model space, carried by the foot bones).
-    for (const s of ['l', 'r'] as const) {
+    // Real shoes on both feet (authored in model space, carried by the foot bones). A realistic
+    // body wears its own sports shoes; its keeper gets the kickers.
+    for (const s of real ? [] : (['l', 'r'] as const)) {
       const foot = bone(`foot_${s}`)
       const holder = new THREE.Group()
       holder.matrixAutoUpdate = false
@@ -1008,7 +1074,7 @@ export class ModelBody {
     }
 
     // The keeper's protection, each piece carried by its bone (authored in model space).
-    if (look.keeper) {
+    if (look.keeper && !realKeeper) {
       for (const [name, part] of keeperGear(look.gear ?? look.shirt, look.shirt, wp)) {
         const b = bone(name)
         const holder = new THREE.Group()
@@ -1117,7 +1183,7 @@ export class ModelBody {
       const palm = p.palms?.[i]
       _hp.copy(palm ?? _Z.set(0, 0, -side)).applyQuaternion(_rq)
       this.forearmAxis(lower, hand)
-      wq(hand, _hq)
+      wq(hand, _hq).multiply(this.handFixInv[i])
       const now = _hx.set(side < 0 ? 1 : -1, 0, 0).applyQuaternion(_hq)
       const turn = angleAbout(now, _hp, _fa)
       roll(lower, _fa, Math.max(-MAX_FOREARM_ROLL, Math.min(MAX_FOREARM_ROLL, turn)))
@@ -1210,14 +1276,14 @@ export class ModelBody {
     _hm.makeBasis(_hx, _hy, _hz)
     const want = this.wantQ.setFromRotationMatrix(_hm).premultiply(_rq)
     // Roll the forearm towards it first (a wrist can't twist), then bend the wrist for the rest.
-    wq(hand, _hq)
+    wq(hand, _hq).multiply(this.handFixInv[i])
     const nowPalm = _hx.set(left ? 1 : -1, 0, 0).applyQuaternion(_hq)
     const wantPalm = _hp.copy(palm).applyQuaternion(_rq)
     const turn = angleAbout(nowPalm, wantPalm, _fa)
     roll(lower, _fa, Math.max(-MAX_FOREARM_ROLL, Math.min(MAX_FOREARM_ROLL, turn)))
     upd(hand)
     wq(hand, _hq)
-    rotWorld(hand, _hq2.copy(want).multiply(_hq.invert()))
+    rotWorld(hand, _hq2.copy(want).multiply(this.handFix[i]).multiply(_hq.invert()))
   }
 
   /** Hand direction from the arm as posed now: the forearm's direction, square to the shaft. */
@@ -1249,14 +1315,14 @@ export class ModelBody {
     for (const f of h.fingers) {
       const angle = CURL_OPEN[f.joint] + (CURL_GRIP[f.joint] - CURL_OPEN[f.joint]) * a
       // Local X bends a finger joint towards the palm.
-      f.bone.quaternion.copy(f.rest).multiply(_q.setFromAxisAngle(_X.set(1, 0, 0), angle))
+      f.bone.quaternion.copy(f.rest).multiply(_q.setFromAxisAngle(f.axis, angle))
     }
     // Thumb: swings in under the palm and wraps the shaft from the other side.
     h.thumbs.forEach((t, j) => {
       t.bone.quaternion.copy(t.rest)
       if (a <= 0) return
       // The thumb's local Z lines up with the fingers' bend axis: same sense as their curl.
-      t.bone.quaternion.multiply(_q.setFromAxisAngle(_Z.set(0, 0, 1), THUMB_WRAP[j] * a))
+      t.bone.quaternion.multiply(_q.setFromAxisAngle(t.axis, THUMB_WRAP[j] * a))
     })
   }
 }
