@@ -53,7 +53,7 @@ export const VENUES: Record<VenueId, Venue> = {
     skyTop: 0x2f78d6,
     skyHorizon: 0xd8e9f6,
     fog: 0xcfe0ee,
-    sun: 0xfff3e2,
+    sun: 0xffeedb,
     sunIntensity: 3.4,
     sunPos: [-30, 62, -34],
     hemi: 0xdbeaff,
