@@ -549,6 +549,8 @@ function selectCategory(id: CategoryId): void {
   // Formations are named after the team size (3-3-1 or 4-3-3).
   hud.selectTactic(settings.tactic)
   refreshSheets()
+  // The substitutes on the bench are of the category (girls or boys, children or adults).
+  if (!MODE.indoor) rebuildWorld(match.opponent)
 }
 
 function selectTactic(t: Tactic): void {

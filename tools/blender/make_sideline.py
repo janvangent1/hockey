@@ -73,7 +73,7 @@ if "foot_r" not in mc.ORDER:
 # (body, long hair, pose)
 TODO = [("male", False, p) for p in ("sit", "stand", "fold", "hips", "table", "kneel")]
 TODO += [("female", True, p) for p in ("sit", "stand", "table")]
-TODO += [("kid", False, "stand"), ("kidgirl", True, "stand")]
+TODO += [(k, h, p) for k, h in (("kid", False), ("kidgirl", True)) for p in ("sit", "stand")]
 
 
 def args():

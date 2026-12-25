@@ -1,4 +1,5 @@
 import * as THREE from 'three'
+import { category } from '../sim/category'
 import { GFX } from './gfx'
 import { PITCH } from '../sim/pitch'
 import { WEATHER } from '../sim/weather'
@@ -108,18 +109,21 @@ export function addSideline(root: THREE.Group): Updatable | null {
     const staff = home ? STAFF_HOME : new THREE.Color(OPP.shirt).multiplyScalar(0.35).getHex()
     // The dugout is turned to face the pitch: its local x runs the other way.
     const seatX = (i: number) => dx - seats[i]
+    // The substitutes are of the category being played: girls or boys, children up to U12.
+    const cat = category()
+    const subBody: SideFigure['body'] = cat.age === 'senior' ? (cat.girls ? 'female' : 'male') : cat.girls ? 'kidgirl' : 'kid'
     const sub = (slot: number, seat: number): void => {
       const kitOf = { team, shirt: kit.shirt, long, pants: kit.shorts, socks: kit.socks, trousers: false, striped: home, slot }
-      people.push(base({ ...kitOf, body: 'male', pose: 'sit', x: seatX(seat) + (rand() - 0.5) * 0.04, y: 0.48, z: dz + 0.3, rot: jitter(0.25), role: Role.Seated }))
+      people.push(base({ ...kitOf, body: subBody, pose: 'sit', x: seatX(seat) + (rand() - 0.5) * 0.04, y: 0.48, z: dz + 0.3, rot: jitter(0.25), role: Role.Seated }))
       // Standing in front of the dugout when the team scores.
-      people.push(base({ ...kitOf, body: 'male', pose: 'stand', x: dx + (slot - 1.5) * 0.85 + (rand() - 0.5) * 0.3, y: 0, z: dz - 1.15 - rand() * 0.4, rot: jitter(0.7), role: Role.Celebrating, jump: 1, whiteShoes: rand() < 0.4 }))
+      people.push(base({ ...kitOf, body: subBody, pose: 'stand', x: dx + (slot - 1.5) * 0.85 + (rand() - 0.5) * 0.3, y: 0, z: dz - 1.15 - rand() * 0.4, rot: jitter(0.7), role: Role.Celebrating, jump: 1, whiteShoes: rand() < 0.4 }))
     }
     // Four substitutes on the seats (from the middle of the dugout, as many as the bench has).
     ;[3, 5, 4, 6].forEach((seat, slot) => sub(slot, home ? seat : seats.length - 1 - seat))
     // The fifth warms up beside the dugout in a bib.
     const outer = dx + Math.sign(dx) * (DUGOUT_WIDTH / 2 + 0.9)
     people.push(base({
-      team, body: 'male', pose: 'stand', x: outer, y: 0, z: dz - 0.4, rot: jitter(0.4) - Math.sign(dx) * 0.5,
+      team, body: subBody, pose: 'stand', x: outer, y: 0, z: dz - 0.4, rot: jitter(0.4) - Math.sign(dx) * 0.5,
       shirt: BIB[team], long: wet, pants: kit.shorts, socks: kit.socks, trousers: false,
       role: Role.Bench, slot: 4, jump: 1, whiteShoes: true,
     }))
