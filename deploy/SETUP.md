@@ -72,9 +72,25 @@ py -3 -m venv .venv
 
 The window opens with host `192.168.1.11`, user `pi`. Enter the SSH password, or choose a key. Fill in **Admin password** (any length, any characters) to turn on `/admin`. It is stored base64-encoded in `/etc/hockey.env`, so spaces, quotes and `$` are fine. **Deploy and start** builds the site, uploads it, and installs the service.
 
-Later updates are the same button. It rebuilds, uploads again, and restarts only `hockey`. If **Admin password** is empty, the password already on the Pi is kept; if there is none, the log says that `/admin` is off. To set or change only the admin password, fill it in and press **Restart hockey**: that skips the build and upload.
+Later updates are the same button. It rebuilds, uploads again, and restarts only `hockey`. If **Admin password** is empty, the password already on the Pi is kept; if there is none, the log says that `/admin` is off. To set or change only the admin password, fill it in and press **Restart service**: that skips the build and upload.
 
 Then open `https://hockey.jbouquet.be/admin` and log in with that password.
+
+## Test server (devhockey.jbouquet.be)
+
+At the top of the window, **Target** picks where a deploy goes:
+
+| | Live | Test |
+|---|---|---|
+| Public name | `hockey.jbouquet.be` | `devhockey.jbouquet.be` |
+| Service | `hockey` | `hockey-dev` |
+| Port on the Pi | `8766` | `8767` |
+| Folder | `/home/pi/hockey` | `/home/pi/hockey-dev` |
+| Admin password | `/etc/hockey.env` | `/etc/hockey-dev.env` |
+
+Each target keeps its own folder, port, admin password and data (statistics, leaderboard), so a test deploy never touches the live site. The window refuses to give both targets the same folder or port, and it watches the live service during a test deploy (and the other way round). The site is built from the branch checked out on this PC; the window shows it. To try a branch such as `realistic`, check it out, pick **Test**, and press **Deploy and start**. Deploying a branch other than `main` to **Live** asks for confirmation first.
+
+The test hostname is added once in Cloudflare, the same way as the live one (see above), with **Subdomain** `devhockey` and **URL** `localhost:8767`.
 
 The window remembers the last settings in `deploy/deploy_config.json`, including the SSH and admin passwords. That file is gitignored.
 

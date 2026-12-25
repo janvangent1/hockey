@@ -4,6 +4,11 @@
 The match is built on this PC (Vite). The Pi only serves the files,
 on 127.0.0.1:8766 via systemd.
 
+Two targets: Live (hockey.jbouquet.be, service "hockey") and Test
+(devhockey.jbouquet.be, service "hockey-dev" on 127.0.0.1:8767). Each has
+its own folder, port, admin password and data, so a test deploy (for
+example of the "realistic" branch) never touches the live site.
+
 The Cloudflare public hostname is added once in the dashboard.
 This script does not edit nginx or cloudflared, and it does not
 restart other services. Ports and service names already in use on the
@@ -50,10 +55,29 @@ BASE_NEIGHBOR_PORTS = {
 }
 BASE_NEIGHBOR_UNITS = ("cloudflared", "nginx")
 
-SERVICE_NAME = "hockey"
-DEFAULT_PORT = 8766
-DEFAULT_DOMAIN = "hockey.jbouquet.be"
 DEFAULT_HOST = "192.168.1.11"
+
+# Where a deploy goes. "env_file" holds the /admin password on the Pi (only root can read it;
+# systemd passes it to serve.py).
+TARGETS = {
+    "live": {
+        "label": "Live",
+        "service": "hockey",
+        "port": 8766,
+        "domain": "hockey.jbouquet.be",
+        "remote_dir": "/home/pi/hockey",
+        "env_file": "/etc/hockey.env",
+    },
+    "test": {
+        "label": "Test",
+        "service": "hockey-dev",
+        "port": 8767,
+        "domain": "devhockey.jbouquet.be",
+        "remote_dir": "/home/pi/hockey-dev",
+        "env_file": "/etc/hockey-dev.env",
+    },
+}
+TARGET_FIELDS = ("remote_dir", "app_port", "domain", "admin_password")
 
 try:
     import paramiko
@@ -146,8 +170,46 @@ def validate_port(port):
         raise ValueError("App port must be between 1024 and 65535.")
     owner = RESERVED_PORTS.get(port)
     if owner:
-        raise ValueError(f"Port {port} belongs to {owner}. Hockey uses {DEFAULT_PORT}.")
+        raise ValueError(f"Port {port} belongs to {owner}. Hockey uses {TARGETS['live']['port']} (test {TARGETS['test']['port']}).")
     return port
+
+
+def target_settings(cfg, key):
+    """The folder, port, public name and admin password of one target, from the local config.
+
+    Older configs kept the live target's fields at the top level; those still count for Live.
+    """
+    t = TARGETS[key]
+    saved = (cfg.get("targets") or {}).get(key) or {}
+    legacy = cfg if key == "live" else {}
+    def pick(name, default):
+        value = saved.get(name, legacy.get(name))
+        return default if value in (None, "") else value
+    return {
+        "remote_dir": pick("remote_dir", t["remote_dir"]),
+        "app_port": str(pick("app_port", t["port"])),
+        "domain": pick("domain", t["domain"]),
+        "admin_password": saved.get("admin_password", legacy.get("admin_password", "")) or "",
+    }
+
+
+def check_targets_apart(key, remote_dir, port, cfg):
+    """Test and live never share a folder or a port: a test deploy must not overwrite the live site."""
+    other = "test" if key == "live" else "live"
+    theirs = target_settings(cfg, other)
+    if remote_dir.rstrip("/") == str(theirs["remote_dir"]).rstrip("/"):
+        raise ValueError(f"{TARGETS[key]['label']} and {TARGETS[other]['label']} cannot use the same folder ({remote_dir}).")
+    if str(port) == str(theirs["app_port"]):
+        raise ValueError(f"{TARGETS[key]['label']} and {TARGETS[other]['label']} cannot use the same port ({port}).")
+
+
+def current_branch():
+    """The git branch being deployed ("" when git is not available)."""
+    try:
+        out = subprocess.run(["git", "rev-parse", "--abbrev-ref", "HEAD"], cwd=PROJECT_ROOT, capture_output=True, text=True, timeout=10)
+        return out.stdout.strip() if out.returncode == 0 else ""
+    except (OSError, subprocess.SubprocessError):
+        return ""
 
 
 def find_node():
@@ -219,10 +281,6 @@ def build_site(log):
         raise RuntimeError("The build finished without dist/index.html.")
 
 
-# Holds the /admin password on the Pi. Only root can read it; systemd passes it to serve.py.
-ADMIN_ENV_FILE = "/etc/hockey.env"
-
-
 def validate_admin_password(password):
     """An empty password keeps whatever is set on the Pi. Any other password is fine: it is written
     base64-encoded (see admin_env_line), so no character can clash with the env file."""
@@ -238,9 +296,9 @@ def admin_env_line(password):
     return f"HOCKEY_ADMIN_PASSWORD_B64={encoded}"
 
 
-def service_unit(user, remote_dir, port, python_bin):
+def service_unit(user, remote_dir, port, python_bin, target):
     return f"""[Unit]
-Description=Field hockey game
+Description=Field hockey game ({target["label"].lower()})
 After=network.target
 
 [Service]
@@ -251,7 +309,7 @@ ExecStart={python_bin} {remote_dir}/serve.py --host 127.0.0.1 --port {port}
 Restart=always
 RestartSec=3
 Environment=PYTHONUNBUFFERED=1
-EnvironmentFile=-{ADMIN_ENV_FILE}
+EnvironmentFile=-{target["env_file"]}
 MemoryMax=64M
 # A safety net for the SD card: should the server ever spill messages (an error in a loop),
 # journald keeps at most 100 lines per 30 s of this service and says how many it dropped.
@@ -429,8 +487,15 @@ def parse_snapshot(text):
     return units, ports
 
 
-def snapshot_script():
-    names = " ".join(shlex.quote(name) for name in (*NEIGHBOR_UNITS, SERVICE_NAME))
+def watched_units(target):
+    """The neighbours, the other hockey target (a test deploy must not break live), and this one."""
+    others = tuple(t["service"] for t in TARGETS.values() if t["service"] != target["service"])
+    return (*NEIGHBOR_UNITS, *others), target["service"]
+
+
+def snapshot_script(target):
+    neighbours, own = watched_units(target)
+    names = " ".join(shlex.quote(name) for name in (*neighbours, own))
     return f"""
 echo PORTS
 ss -ltnH || true
@@ -442,16 +507,17 @@ done
 """
 
 
-def snapshot(ssh):
-    code, out, err = ssh.run(snapshot_script())
+def snapshot(ssh, target):
+    code, out, err = ssh.run(snapshot_script(target))
     if code != 0 and not out.strip():
         raise RuntimeError(f"Could not read service status from the Pi. {err.strip()}")
     return parse_snapshot(out)
 
 
-def format_snapshot(units, ports):
+def format_snapshot(units, ports, target):
     lines = []
-    for name in (*NEIGHBOR_UNITS, SERVICE_NAME):
+    neighbours, own = watched_units(target)
+    for name in (*neighbours, own):
         lines.append(f"  {name}: {units.get(name, 'unknown')}")
     for port, owner in NEIGHBOR_PORTS.items():
         mark = "listening" if port in ports else "down"
@@ -459,11 +525,11 @@ def format_snapshot(units, ports):
     return "\n".join(lines)
 
 
-def neighbour_regressions(before, after):
+def neighbour_regressions(before, after, target):
     before_units, before_ports = before
     after_units, after_ports = after
     problems = []
-    for name in NEIGHBOR_UNITS:
+    for name in watched_units(target)[0]:
         if before_units.get(name) == "active" and after_units.get(name) != "active":
             problems.append(f"{name} was active and is now {after_units.get(name, 'unknown')}")
     for port, owner in NEIGHBOR_PORTS.items():
@@ -472,7 +538,9 @@ def neighbour_regressions(before, after):
     return problems
 
 
-def install_service(ssh, remote_dir, port, admin_password, log):
+def install_service(ssh, remote_dir, port, admin_password, log, target):
+    service = target["service"]
+    env_file = target["env_file"]
     code, out, err = ssh.run("command -v python3")
     python_bin = out.strip().splitlines()[0].strip() if out.strip() else ""
     if code != 0 or not python_bin.startswith("/"):
@@ -487,7 +555,7 @@ def install_service(ssh, remote_dir, port, admin_password, log):
     if code != 0:
         raise RuntimeError("ss is not installed on the Pi, so the port check cannot run.")
 
-    unit = service_unit(ssh.username, remote_dir, port, python_bin)
+    unit = service_unit(ssh.username, remote_dir, port, python_bin, target)
     checker = (
         "import urllib.request, sys\n"
         f"data = urllib.request.urlopen('http://127.0.0.1:{port}/', timeout=2).read(12000)\n"
@@ -495,22 +563,22 @@ def install_service(ssh, remote_dir, port, admin_password, log):
     )
     sftp = ssh.client.open_sftp()
     try:
-        with sftp.file("/tmp/hockey.service", "wb") as handle:
+        with sftp.file(f"/tmp/{service}.service", "wb") as handle:
             handle.write(unit.encode("utf-8"))
-        with sftp.file("/tmp/hockey-check.py", "wb") as handle:
+        with sftp.file(f"/tmp/{service}-check.py", "wb") as handle:
             handle.write(checker.encode("utf-8"))
     finally:
         sftp.close()
 
     # The script reaches bash over stdin, so the password is never on a command line.
     if admin_password:
-        admin_env = f"""(umask 077; printf '%s\\n' {shlex.quote(admin_env_line(admin_password))} > {ADMIN_ENV_FILE}.new)
-chown root:root {ADMIN_ENV_FILE}.new
-mv -f {ADMIN_ENV_FILE}.new {ADMIN_ENV_FILE}
+        admin_env = f"""(umask 077; printf '%s\\n' {shlex.quote(admin_env_line(admin_password))} > {env_file}.new)
+chown root:root {env_file}.new
+mv -f {env_file}.new {env_file}
 echo "ADMIN_PASSWORD_SET"
 """
     else:
-        admin_env = f"""if [ -s {ADMIN_ENV_FILE} ]; then echo "ADMIN_PASSWORD_KEPT"; else echo "ADMIN_PASSWORD_MISSING"; fi
+        admin_env = f"""if [ -s {env_file} ]; then echo "ADMIN_PASSWORD_KEPT"; else echo "ADMIN_PASSWORD_MISSING"; fi
 """
 
     # The statistics and the leaderboard live in data/ next to site/. The upload only replaces
@@ -540,36 +608,36 @@ echo "DATA_BACKUPS $(ls -1 "$DATA/backups" 2>/dev/null | wc -l)"
 set -eu
 PORT={port}
 if ss -ltnH "sport = :$PORT" | grep -q .; then
-  state=$(systemctl is-active {SERVICE_NAME} 2>/dev/null || true)
+  state=$(systemctl is-active {service} 2>/dev/null || true)
   if [ "$state" != "active" ]; then
     echo "PORT_BUSY"
     ss -ltnH "sport = :$PORT" || true
     exit 3
   fi
 fi
-{keep_data}{admin_env}install -m 644 /tmp/hockey.service /etc/systemd/system/{SERVICE_NAME}.service
-rm -f /tmp/hockey.service
+{keep_data}{admin_env}install -m 644 /tmp/{service}.service /etc/systemd/system/{service}.service
+rm -f /tmp/{service}.service
 systemctl daemon-reload
-systemctl enable {SERVICE_NAME}
-systemctl restart {SERVICE_NAME}
+systemctl enable {service}
+systemctl restart {service}
 ok=0
 for _ in 1 2 3 4 5 6 7 8 9 10; do
-  if {shlex.quote(python_bin)} /tmp/hockey-check.py; then
+  if {shlex.quote(python_bin)} /tmp/{service}-check.py; then
     ok=1
     break
   fi
   sleep 0.4
 done
-rm -f /tmp/hockey-check.py
+rm -f /tmp/{service}-check.py
 if [ "$ok" != "1" ]; then
   echo "SERVICE_FAILED"
-  systemctl status {SERVICE_NAME} --no-pager || true
-  journalctl -u {SERVICE_NAME} -n 40 --no-pager || true
+  systemctl status {service} --no-pager || true
+  journalctl -u {service} -n 40 --no-pager || true
   exit 4
 fi
 echo "SERVICE_OK"
 {report_data}"""
-    log("Installing the hockey service (other units are left running)...")
+    log(f"Installing the {service} service (other units are left running)...")
     code, out, err = ssh.sudo_bash(script, timeout=90)
     if out.strip():
         log(out.rstrip())
@@ -584,9 +652,9 @@ echo "SERVICE_OK"
         detail = (err or out).strip()
         if "PORT_BUSY" in out:
             raise RuntimeError(
-                f"Port {port} is already taken by something other than the hockey service.\n{detail}"
+                f"Port {port} is already taken by something other than the {service} service.\n{detail}"
             )
-        raise RuntimeError(f"Could not start the hockey service.\n{detail}")
+        raise RuntimeError(f"Could not start the {service} service.\n{detail}")
 
 
 def cloudflare_steps(domain, port):
@@ -652,52 +720,66 @@ class DeployApp:
         self.key_path.grid(row=0, column=0, sticky=tk.EW)
         ttk.Button(key_row, text="...", width=3, command=self._browse_key).grid(row=0, column=1, padx=(4, 0))
 
+        self.target = tk.StringVar(value=cfg.get("target") if cfg.get("target") in TARGETS else "live")
+        self._shown_target = self.target.get()
+        target_row = ttk.Frame(root)
+        target_row.grid(row=1, column=0, sticky=tk.EW, pady=(8, 0))
+        ttk.Label(target_row, text="Target").pack(side=tk.LEFT)
+        for key, t in TARGETS.items():
+            ttk.Radiobutton(
+                target_row, text=f"{t['label']} ({t['domain']})", value=key, variable=self.target, command=self._on_target
+            ).pack(side=tk.LEFT, padx=(12, 0))
+        self.branch_label = ttk.Label(target_row, text="")
+        self.branch_label.pack(side=tk.RIGHT)
+
         app_frame = ttk.LabelFrame(root, text="Hockey on the Pi", padding=8)
-        app_frame.grid(row=1, column=0, sticky=tk.EW, pady=(8, 0))
+        app_frame.grid(row=2, column=0, sticky=tk.EW, pady=(8, 0))
         app_frame.columnconfigure(1, weight=1)
 
         ttk.Label(app_frame, text="Remote folder").grid(row=0, column=0, sticky=tk.W, pady=2)
         self.remote_dir = ttk.Entry(app_frame)
-        self.remote_dir.insert(0, cfg.get("remote_dir", "/home/pi/hockey"))
+        shown = target_settings(cfg, self._shown_target)
+        self.remote_dir.insert(0, shown["remote_dir"])
         self.remote_dir.grid(row=0, column=1, sticky=tk.EW, padx=(8, 0), pady=2)
 
         ttk.Label(app_frame, text="App port").grid(row=1, column=0, sticky=tk.W, pady=2)
         self.app_port = ttk.Entry(app_frame, width=8)
-        self.app_port.insert(0, str(cfg.get("app_port", DEFAULT_PORT)))
+        self.app_port.insert(0, shown["app_port"])
         self.app_port.grid(row=1, column=1, sticky=tk.W, padx=(8, 0), pady=2)
 
         ttk.Label(app_frame, text="Public name").grid(row=2, column=0, sticky=tk.W, pady=2)
         self.domain = ttk.Entry(app_frame)
-        self.domain.insert(0, cfg.get("domain", DEFAULT_DOMAIN))
+        self.domain.insert(0, shown["domain"])
         self.domain.grid(row=2, column=1, sticky=tk.EW, padx=(8, 0), pady=2)
 
         ttk.Label(app_frame, text="Admin password").grid(row=3, column=0, sticky=tk.W, pady=2)
         self.admin_password = ttk.Entry(app_frame, show="*")
-        self.admin_password.insert(0, cfg.get("admin_password", ""))
+        self.admin_password.insert(0, shown["admin_password"])
         self.admin_password.grid(row=3, column=1, sticky=tk.EW, padx=(8, 0), pady=2)
 
         ttk.Label(
             app_frame,
-            text="The site is built on this PC, then copied to that folder. The service listens on 127.0.0.1 only. The admin password is for /admin (any length, any characters); left empty, the one already on the Pi is kept.",
+            text="The site is built on this PC from the branch shown above, then copied to that folder. The service listens on 127.0.0.1 only. The admin password is for /admin (any length, any characters); left empty, the one already on the Pi is kept. Live and Test each keep their own folder, port, password and data.",
             wraplength=680,
         ).grid(row=4, column=0, columnspan=2, sticky=tk.W, pady=(6, 0))
 
         buttons = ttk.Frame(root)
-        buttons.grid(row=2, column=0, sticky=tk.EW, pady=10)
+        buttons.grid(row=3, column=0, sticky=tk.EW, pady=10)
         self.deploy_btn = ttk.Button(buttons, text="Deploy and start", command=self._on_deploy)
         self.deploy_btn.pack(side=tk.LEFT)
         self.upload_btn = ttk.Button(buttons, text="Upload files only", command=self._on_upload)
         self.upload_btn.pack(side=tk.LEFT, padx=(8, 0))
-        self.restart_btn = ttk.Button(buttons, text="Restart hockey", command=self._on_restart)
+        self.restart_btn = ttk.Button(buttons, text="Restart service", command=self._on_restart)
         self.restart_btn.pack(side=tk.LEFT, padx=(8, 0))
         self.check_btn = ttk.Button(buttons, text="Check other sites", command=self._on_check)
         self.check_btn.pack(side=tk.LEFT, padx=(8, 0))
 
-        ttk.Label(root, text="Log").grid(row=3, column=0, sticky=tk.W)
+        ttk.Label(root, text="Log").grid(row=4, column=0, sticky=tk.W)
         self.log_box = scrolledtext.ScrolledText(root, height=18, wrap=tk.WORD, font=("Consolas", 9))
-        self.log_box.grid(row=4, column=0, sticky=tk.NSEW, pady=(4, 0))
+        self.log_box.grid(row=5, column=0, sticky=tk.NSEW, pady=(4, 0))
         root.columnconfigure(0, weight=1)
-        root.rowconfigure(4, weight=1)
+        root.rowconfigure(5, weight=1)
+        self._show_branch()
 
         self._log_queue = queue.Queue()
         self.win.after(100, self._drain_log)
@@ -725,6 +807,24 @@ class DeployApp:
             self.key_path.insert(0, path)
             self._save_config()
 
+    def _show_branch(self):
+        branch = current_branch()
+        self.branch_label.configure(text=f"Branch: {branch}" if branch else "")
+
+    def _on_target(self):
+        """Another target: keep what was typed for the old one, show the new one's fields."""
+        if self._busy:
+            self.target.set(self._shown_target)
+            return
+        self._save_config()
+        self._shown_target = self.target.get()
+        shown = target_settings(load_config(), self._shown_target)
+        for widget, name in ((self.remote_dir, "remote_dir"), (self.app_port, "app_port"), (self.domain, "domain"), (self.admin_password, "admin_password")):
+            widget.delete(0, tk.END)
+            widget.insert(0, shown[name])
+        self._save_config()
+        self._show_branch()
+
     def _schedule_save(self):
         if self._save_timer:
             self.win.after_cancel(self._save_timer)
@@ -739,18 +839,29 @@ class DeployApp:
                 "username": self.username.get().strip() or "pi",
                 "password": self.password.get(),
                 "key_path": self.key_path.get().strip(),
-                "remote_dir": self.remote_dir.get().strip(),
-                "app_port": self.app_port.get().strip() or str(DEFAULT_PORT),
-                "domain": self.domain.get().strip() or DEFAULT_DOMAIN,
-                "admin_password": self.admin_password.get(),
+                "target": self._shown_target,
             }
         )
+        t = TARGETS[self._shown_target]
+        targets = dict(data.get("targets") or {})
+        targets[self._shown_target] = {
+            "remote_dir": self.remote_dir.get().strip(),
+            "app_port": self.app_port.get().strip() or str(t["port"]),
+            "domain": self.domain.get().strip() or t["domain"],
+            "admin_password": self.admin_password.get(),
+        }
+        data["targets"] = targets
+        # The old top-level fields were the live target's; they now live under "targets".
+        for name in TARGET_FIELDS:
+            data.pop(name, None)
         save_config(data)
 
     def _settings(self):
+        key = self._shown_target
+        target = TARGETS[key]
         try:
             ssh_port = int(self.ssh_port.get().strip() or "22")
-            app_port = validate_port(int(self.app_port.get().strip() or str(DEFAULT_PORT)))
+            app_port = validate_port(int(self.app_port.get().strip() or str(target["port"])))
         except ValueError as exc:
             raise ValueError(str(exc) or "SSH port and app port must be numbers.") from exc
         username = self.username.get().strip() or "pi"
@@ -762,9 +873,11 @@ class DeployApp:
         if not password and not (key_path and os.path.isfile(key_path)):
             raise ValueError("Enter the SSH password or choose a private key.")
         remote_dir = validate_remote_dir(self.remote_dir.get(), username)
-        domain = self.domain.get().strip() or DEFAULT_DOMAIN
+        check_targets_apart(key, remote_dir, app_port, load_config())
+        domain = self.domain.get().strip() or target["domain"]
         admin_password = validate_admin_password(self.admin_password.get())
         return {
+            "target": target,
             "admin_password": admin_password,
             "host": host,
             "ssh_port": ssh_port,
@@ -790,9 +903,17 @@ class DeployApp:
         except ValueError as exc:
             messagebox.showerror("Hockey deploy", str(exc))
             return
+        branch = current_branch()
+        target = settings["target"]
+        if target is TARGETS["live"] and branch and branch != "main":
+            if not messagebox.askyesno(
+                "Hockey deploy",
+                f"You are on branch '{branch}', not main.\n\nPut this branch on the LIVE site ({target['domain']})?\n\nChoose Test to try a branch out first.",
+            ):
+                return
         self._save_config()
         self.log_box.delete("1.0", tk.END)
-        self.log(title)
+        self.log(f"{title} — {target['label']} ({target['domain']}){f', branch {branch}' if branch else ''}")
         self._set_busy(True)
 
         def runner():
@@ -830,22 +951,23 @@ class DeployApp:
             build_site(self.log)
             ssh = self._connect(settings)
             try:
-                before = snapshot(ssh)
+                target = settings["target"]
+                before = snapshot(ssh, target)
                 self.log("Other sites before deploy:")
-                self.log(format_snapshot(*before))
+                self.log(format_snapshot(*before, target))
                 self.log(f"Uploading the built site to {settings['remote_dir']}...")
                 upload_site(ssh, settings["remote_dir"], self.log)
-                install_service(ssh, settings["remote_dir"], settings["app_port"], settings["admin_password"], self.log)
-                after = snapshot(ssh)
+                install_service(ssh, settings["remote_dir"], settings["app_port"], settings["admin_password"], self.log, target)
+                after = snapshot(ssh, target)
                 self.log("Other sites after deploy:")
-                self.log(format_snapshot(*after))
-                problems = neighbour_regressions(before, after)
+                self.log(format_snapshot(*after, target))
+                problems = neighbour_regressions(before, after, target)
                 if problems:
                     raise RuntimeError(
                         "Hockey was updated, but a neighbouring service changed:\n" + "\n".join(problems)
                     )
-                if after[0].get("hockey") != "active":
-                    raise RuntimeError("The hockey service is not active after install.")
+                if after[0].get(target["service"]) != "active":
+                    raise RuntimeError(f"The {target['service']} service is not active after install.")
                 self.log(f"Hockey is serving http://127.0.0.1:{settings['app_port']}/ on the Pi.")
                 if after[0].get("cloudflared") != "active":
                     self.log("cloudflared is not active. The public name will not answer until that service is running.")
@@ -853,7 +975,7 @@ class DeployApp:
             finally:
                 ssh.close()
 
-        self._start("Deploy hockey and start the service", work)
+        self._start("Deploy and start the service", work)
 
     def _on_upload(self):
         def work(settings):
@@ -862,7 +984,7 @@ class DeployApp:
             try:
                 self.log(f"Uploading the built site to {settings['remote_dir']}...")
                 upload_site(ssh, settings["remote_dir"], self.log)
-                self.log("Upload finished. Restart hockey if serve.py changed; the pages are read from disk on each request.")
+                self.log("Upload finished. Restart the service if serve.py changed; the pages are read from disk on each request.")
             finally:
                 ssh.close()
 
@@ -872,14 +994,15 @@ class DeployApp:
         def work(settings):
             ssh = self._connect(settings)
             try:
-                before = snapshot(ssh)
+                target = settings["target"]
+                before = snapshot(ssh, target)
                 self.log("Other sites before restart:")
-                self.log(format_snapshot(*before))
-                install_service(ssh, settings["remote_dir"], settings["app_port"], settings["admin_password"], self.log)
-                after = snapshot(ssh)
+                self.log(format_snapshot(*before, target))
+                install_service(ssh, settings["remote_dir"], settings["app_port"], settings["admin_password"], self.log, target)
+                after = snapshot(ssh, target)
                 self.log("Other sites after restart:")
-                self.log(format_snapshot(*after))
-                problems = neighbour_regressions(before, after)
+                self.log(format_snapshot(*after, target))
+                problems = neighbour_regressions(before, after, target)
                 if problems:
                     raise RuntimeError(
                         "Hockey was restarted, but a neighbouring service changed:\n" + "\n".join(problems)
@@ -887,14 +1010,14 @@ class DeployApp:
             finally:
                 ssh.close()
 
-        self._start("Restart the hockey service", work)
+        self._start("Restart the service", work)
 
     def _on_check(self):
         def work(settings):
             ssh = self._connect(settings)
             try:
-                units, ports = snapshot(ssh)
-                self.log(format_snapshot(units, ports))
+                units, ports = snapshot(ssh, settings["target"])
+                self.log(format_snapshot(units, ports, settings["target"]))
                 code, out, err = ssh.run("bash -lc 'command -v pm2 >/dev/null && pm2 status || true'")
                 if out.strip():
                     self.log(out.rstrip())
