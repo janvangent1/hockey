@@ -44,7 +44,7 @@ export function useEnvironment(scene: THREE.Scene, kind: EnvKind): void {
   wanted = { scene, kind }
   if (!renderer) return
   if (kind !== 'day') {
-    scene.environment = make(kind === 'glow' ? 'hall' : kind, () => roomScene(kind))
+    scene.environment = make(kind, () => roomScene(kind))
     return
   }
   // The real sky once loaded; the made one until then.
@@ -155,10 +155,23 @@ function roomScene(kind: EnvKind): THREE.Scene {
     const target = new THREE.Vector3(0, 0, 0)
     for (const x of [-40, 0, 40]) lamp(scene, rgb(0xfff6dc, 250), 4, 2, 0.3, x, 22, -(PITCH.halfW + 6.8), target)
     for (const x of [-46, -7, 51]) lamp(scene, rgb(0xfff6dc, 250), 4, 2, 0.3, x, 22, PITCH.halfW + 70, target)
+  } else if (kind === 'glow') {
+    // The hall in the dark: only the ring of blacklight tubes round the membrane (hall.ts) gives
+    // light, a violet that shows as soft streaks in the satin floor and on the kits.
+    scene.add(gradientBall(rgb(0x0e0b22, 0.01), rgb(0x1a1240, 0.02), rgb(0x0b0922, 0.01)))
+    const a = PITCH.halfL + 12
+    const c = PITCH.halfW + 10
+    const n = 28
+    for (let i = 0; i < n; i++) {
+      const t = (i / n) * Math.PI * 2
+      const m = new THREE.Mesh(new THREE.BoxGeometry(1.8, 0.25, 0.25), new THREE.MeshBasicMaterial({ color: new THREE.Color(...rgb(0xb48cff, 6)) }))
+      m.position.set(Math.cos(t) * a * 0.93, 3.2, Math.sin(t) * c * 0.93)
+      m.rotation.y = -t + Math.PI / 2
+      scene.add(m)
+    }
   } else {
     // The air dome: a white membrane lit from inside, rows of lamps under its roof, the light
-    // floor round the blue pitch. In the fluo hall the lights are out (see useEnvironment's
-    // caller, which turns this almost off).
+    // floor round the blue pitch.
     const floor = rgb(0xcfc8b8, 0.35)
     scene.add(gradientBall(floor, rgb(0xe8ecef, 0.75), rgb(0xf4f6f8, 1.0)))
     const pitch = new THREE.Mesh(new THREE.PlaneGeometry(PITCH.length, PITCH.width), new THREE.MeshBasicMaterial({ color: new THREE.Color(...rgb(0x356ea8, 0.3)) }))

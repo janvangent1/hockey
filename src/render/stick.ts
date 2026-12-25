@@ -55,6 +55,39 @@ export function stickGeometry(accent: number, len: number): THREE.BufferGeometry
   return g
 }
 
+/**
+ * The stick for the fluo hall (glow.ts): the same stick in three groups for three materials, the
+ * dark carbon (0), the white grip and pinstripe (1) and the team's band and toe (2), so the tape
+ * and the stickers can glow under the blacklight while the shaft stays dark.
+ */
+export function glowStickGeometry(accent: number, len: number): THREE.BufferGeometry {
+  const key = `glow-${accent}-${len}`
+  let g = cache.get(key)
+  if (!g) {
+    g = build(new THREE.Color(accent), len)
+    const col = g.attributes.color
+    const idx = g.index as THREE.BufferAttribute
+    const glow = new THREE.Color(accent)
+    const region = (v: number): number => {
+      const r = col.getX(v)
+      const gg = col.getY(v)
+      const b = col.getZ(v)
+      if (Math.abs(r - glow.r) + Math.abs(gg - glow.g) + Math.abs(b - glow.b) < 1e-4) return 2
+      return r > 0.3 && gg > 0.3 && b > 0.3 ? 1 : 0
+    }
+    const lists: number[][] = [[], [], []]
+    for (let t = 0; t < idx.count; t += 3) lists[region(idx.getX(t))].push(idx.getX(t), idx.getX(t + 1), idx.getX(t + 2))
+    g.setIndex(lists.flat())
+    let start = 0
+    lists.forEach((l, i) => {
+      g?.addGroup(start, l.length, i)
+      start += l.length
+    })
+    cache.set(key, g)
+  }
+  return g
+}
+
 interface Frame {
   p: THREE.Vector3
   /** In-plane normal (pointing away from the hook's bend) and the face normal. */

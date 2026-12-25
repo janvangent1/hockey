@@ -85,8 +85,8 @@ function glowVenue(v: Venue): Venue {
     sunIntensity: 0.75,
     hemi: 0x6a45ff,
     hemiIntensity: 0.45,
-    // The old studio light at 0.03 is all the dark hall had; the hall's lamps are out.
-    env: 0.02,
+    // Only the ring of blacklight tubes (envlight.ts).
+    env: 1,
     fill: 0.25,
     lines: '#f2ff4a',
   }

@@ -9,7 +9,7 @@ import { ModelBody, type BodyTemplate } from './body'
 import { FLUO, FLUO_GEAR, FLUO_KITS, fluoMat, glowing, STICKERS } from './glow'
 import { lookOf } from '../sim/looks'
 import { mergeParts } from './merge'
-import { stickGeometry, stickMaterial } from './stick'
+import { glowStickGeometry, stickGeometry, stickMaterial } from './stick'
 import { footPhase, legPhase, newFeet, newStride, strideFor } from './gait'
 
 /*
@@ -71,7 +71,7 @@ BOXLIMB.translate(0, 0.5, 0)
 const JOINT = new THREE.SphereGeometry(1, 16, 12)
 const UP = new THREE.Vector3(0, 1, 0)
 
-function part(geo: THREE.BufferGeometry, m: THREE.Material, shadow = true): THREE.Mesh {
+function part(geo: THREE.BufferGeometry, m: THREE.Material | THREE.Material[], shadow = true): THREE.Mesh {
   const x = new THREE.Mesh(geo, m)
   x.castShadow = shadow
   return x
@@ -608,26 +608,10 @@ export class Rig {
       const accent = c.r * 0.3 + c.g * 0.59 + c.b * 0.11 < 0.25 ? kit.shirt : kit.stick
       this.stick.add(part(stickGeometry(accent, STICK_LEN), stickMaterial()))
     } else {
-      const sticker = fluoMat(STICKERS[p.number % STICKERS.length])
-      const shaft = part(new THREE.CylinderGeometry(0.019, 0.017, STICK_LEN, 8), mat(0x1b1b1b, 0.4))
-      shaft.position.y = -STICK_LEN / 2
-      this.stick.add(shaft)
-      const grip = part(new THREE.CylinderGeometry(0.024, 0.024, 0.26, 8), fluoMat(FLUO.white, 0.6), false)
-      grip.position.y = -0.13
-      this.stick.add(grip)
-      const accent = part(new THREE.CylinderGeometry(0.021, 0.021, 0.18, 8), sticker, false)
-      accent.position.y = -STICK_LEN * 0.62
-      this.stick.add(accent)
-      // The hook: a short curve forward and up from the heel.
-      const hook = part(new THREE.TorusGeometry(0.055, 0.022, 6, 12, Math.PI * 0.9), sticker)
-      hook.position.set(0.055, -STICK_LEN + 0.01, 0)
-      hook.rotation.z = Math.PI
-      this.stick.add(hook)
-      const toe = part(new THREE.CapsuleGeometry(0.021, 0.05, 4, 6), sticker, false)
-      toe.position.set(0.11, -STICK_LEN + 0.05, 0)
-      this.stick.add(toe)
-      // One draw call for the whole stick.
-      mergeParts(this.stick, 0.4)
+      // The same stick, its grip and pinstripe glowing pale violet and the band and toe in the
+      // player's own fluo sticker colour; the carbon stays dark.
+      const sticker = STICKERS[p.number % STICKERS.length]
+      this.stick.add(part(glowStickGeometry(sticker, STICK_LEN), [stickMaterial(), fluoMat(FLUO.white, 0.6), fluoMat(sticker)]))
     }
     this.root.add(this.stick)
 
