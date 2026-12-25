@@ -1,4 +1,5 @@
 import * as THREE from 'three'
+import { worldUV } from './surfaces'
 import type { Match } from '../sim/match'
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js'
 
@@ -178,6 +179,9 @@ export function mergeStatic(root: THREE.Group): void {
     if (!g.attributes.normal) g.computeVertexNormals()
     if (!g.attributes.uv) g.setAttribute('uv', new THREE.Float32BufferAttribute(new Float32Array(g.attributes.position.count * 2), 2))
     g = g.applyMatrix4(rel.multiplyMatrices(toLocal, m.matrixWorld))
+    // Photo surfaces (surfaces.ts) are laid in world space, the same size on every part.
+    const tile = (m.material as THREE.Material).userData.tile
+    if (typeof tile === 'number') worldUV(g, tile)
     const key = `${m.material.uuid}|${m.castShadow}`
     let group = groups.get(key)
     if (!group) {
