@@ -216,6 +216,7 @@ export class Actors {
    */
   setLevel(level: number): void {
     this.level = level
+    this.spray.setLevel(level)
     if (level >= FAR_LITE_LEVEL && this.template?.real) this.loadLite('male')
   }
 
@@ -308,7 +309,6 @@ export class Actors {
         // A substitute came on: rebuild the model with the new player's number, skin and hair.
         this.scene.remove(this.rigs[e.player].root)
         this.rigs[e.player] = this.makeRig(p)
-        this.spray.burst(this.tmp.set(p.x, 0, p.z), 0, 0, 18, 0)
         continue
       }
       const rig = this.rigs[e.player]
@@ -318,15 +318,15 @@ export class Actors {
         // Which side of the keeper the ball is on, in the keeper's frame.
         const rz = -(match.ball.x - p.x) * fz + (match.ball.z - p.z) * fx
         rig.start('save', e.power, rz >= 0 ? 1 : -1)
-        this.spray.burst(this.tmp.set(match.ball.x, 0, match.ball.z), fx, fz, 14, 2)
+        this.spray.splash(match.ball.x, match.ball.z, -fx, -fz, 0.3 + 0.5 * e.power)
         continue
       }
       rig.start(e.kind, e.power, 1, e.lift ?? 0)
       if (e.kind === 'shot' || (e.kind === 'pass' && e.power > 0.45)) {
-        this.spray.burst(this.tmp.set(match.ball.x, 0, match.ball.z), fx, fz, 10 + Math.round(e.power * 14), 2 + e.power * 4)
+        this.spray.hit(match.ball.x, match.ball.z, fx, fz, e.power, e.lift ?? 0)
       } else if (e.kind === 'steal' || e.kind === 'tackle') {
         rig.bladeWorld(this.tmp)
-        this.spray.burst(this.tmp.set(p.x + fx * 1.4, 0, p.z + fz * 1.4), fx, fz, e.kind === 'steal' ? 16 : 8, 1.5)
+        this.spray.hit(p.x + fx * 1.4, p.z + fz * 1.4, fx, fz, e.kind === 'steal' ? 0.35 : 0.2)
       }
       if (e.kind === 'steal' && e.victim !== undefined) this.rigs[e.victim].start('robbed', 0, 1)
     }
@@ -488,7 +488,7 @@ export class Actors {
       m.scale.setScalar(this.drawnR / ball.radius)
       ;(m.material as THREE.MeshBasicMaterial).opacity = 0.45 * (1 - i / TRAIL)
     })
-    this.spray.update(dt)
+    this.spray.update(dt, match, this.camPos)
     this.syncCones(match)
     for (const u of this.umpires) {
       u.root.visible = true

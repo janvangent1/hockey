@@ -125,14 +125,14 @@ export class Spray {
     }
   }
 
-  update(dt: number, match: Match, camera: THREE.Camera): void {
+  update(dt: number, match: Match, cam: THREE.Vector3): void {
     const outdoor = !MODE.indoor
     this.wet = outdoor ? (WEATHER.rain ? RAINED : WATERED) : 0
     this.drops.mesh.visible = outdoor
     // Water catches the light: a touch blue-white, dimmer under a grey sky, bright in floodlights.
     const k = WEATHER.night ? (WEATHER.rain ? 0.72 : 0.78) : WEATHER.rain ? 0.8 : 0.97
     this.light.setRGB(0.93 * k, 0.97 * k, k)
-    this.drops.update(dt, camera, this.light)
+    this.drops.update(dt, this.light)
     if (!outdoor || dt <= 0) return
     if (match !== this.prevMatch) {
       // Another match shown (a replay starts or ends): its ball did not move from the last one.
@@ -141,8 +141,8 @@ export class Spray {
       this.prevVy = 0
     }
     this.ballWater(dt, match)
-    if (this.steps) this.feet(dt, match, camera)
-    if (WEATHER.rain) this.drips(dt, match, camera)
+    if (this.steps) this.feet(dt, match, cam)
+    if (WEATHER.rain) this.drips(dt, match, cam)
   }
 
   /** A lifted ball landing splashes; a fast ball on the turf draws a thin tail of spray. */
@@ -182,8 +182,7 @@ export class Spray {
   }
 
   /** Every running step kicks a few drops backwards off the wet turf. */
-  private feet(dt: number, match: Match, camera: THREE.Camera): void {
-    const cam = camera.position
+  private feet(dt: number, match: Match, cam: THREE.Vector3): void {
     match.players.forEach((p, i) => {
       const speed = Math.hypot(p.vx, p.vz)
       if (speed < 2.5 || match.isParked(i)) return
@@ -220,8 +219,7 @@ export class Spray {
   }
 
   /** In the rain, drops burst on heads and shoulders. */
-  private drips(dt: number, match: Match, camera: THREE.Camera): void {
-    const cam = camera.position
+  private drips(dt: number, match: Match, cam: THREE.Vector3): void {
     this.dripAcc += match.players.length * 2.2 * this.amount * dt
     while (this.dripAcc >= 1) {
       this.dripAcc -= 1

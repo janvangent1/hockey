@@ -42,7 +42,6 @@ export function fxUniforms(): FxUniforms {
 
 /** Point the uniforms' camera axes at this camera (for quads that face it). */
 export function faceCamera(u: FxUniforms, camera: THREE.Camera): void {
-  camera.updateMatrixWorld()
   u.uRight.value.setFromMatrixColumn(camera.matrixWorld, 0)
   u.uUp.value.setFromMatrixColumn(camera.matrixWorld, 1)
 }
@@ -190,7 +189,9 @@ export class Droplets {
   private readonly vel: THREE.InstancedBufferAttribute
   private readonly look: THREE.InstancedBufferAttribute
   private next = 0
-  private dirty = false
+  /** Droplets thrown since the last upload, from `from` on in the ring (only those are sent). */
+  private from = 0
+  private thrown = 0
 
   constructor() {
     const geo = quadInstances(COUNT)
@@ -215,6 +216,8 @@ export class Droplets {
     this.mesh.frustumCulled = false
     // After the turf and the players, so the see-through drops lie over them.
     this.mesh.renderOrder = 3
+    // Face whichever camera draws them (also right after a camera cut).
+    this.mesh.onBeforeRender = (_r, _s, camera) => faceCamera(this.u, camera)
   }
 
   /** Seconds on the effects clock (it follows slow motion and stops in a pause). */
@@ -225,6 +228,8 @@ export class Droplets {
   throw(t: Throw): void {
     const i = this.next
     this.next = (this.next + 1) % COUNT
+    if (this.thrown === 0) this.from = i
+    this.thrown++
     const o = i * 4
     const s = this.start.array as Float32Array
     const v = this.vel.array as Float32Array
@@ -241,17 +246,23 @@ export class Droplets {
     l[o + 1] = t.drag
     l[o + 2] = t.grow
     l[o + 3] = t.opacity
-    this.dirty = true
   }
 
-  update(dt: number, camera: THREE.Camera, light: THREE.Color): void {
+  update(dt: number, light: THREE.Color): void {
     this.u.uTime.value += dt
-    faceCamera(this.u, camera)
     this.u.uColor.value.copy(light)
-    if (!this.dirty) return
-    this.dirty = false
-    this.start.needsUpdate = true
-    this.vel.needsUpdate = true
-    this.look.needsUpdate = true
+    if (this.thrown === 0) return
+    const n = Math.min(this.thrown, COUNT)
+    this.thrown = 0
+    for (const a of [this.start, this.vel, this.look]) {
+      a.clearUpdateRanges()
+      if (n < COUNT) {
+        // The new ones, in one piece or two when they run past the end of the ring.
+        const first = Math.min(n, COUNT - this.from)
+        a.addUpdateRange(this.from * 4, first * 4)
+        if (first < n) a.addUpdateRange(0, (n - first) * 4)
+      }
+      a.needsUpdate = true
+    }
   }
 }
