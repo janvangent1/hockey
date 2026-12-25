@@ -1,4 +1,5 @@
 import * as THREE from 'three'
+import { registerNet } from './goalfx'
 import { canvas2d, mulberry32, std } from './world-common'
 import { fractalNoise } from './sky'
 
@@ -12,19 +13,22 @@ import { fractalNoise } from './sky'
 
 // ------------------------------------------------------------------ goal nets
 
-/** Metres per repeat of the net picture (4 meshes of 10 cm). */
-const NET_TILE = 0.4
+/** Metres per repeat of the net picture (4 meshes of 4.5 cm, as on real hockey goals). */
+const NET_TILE = 0.18
 
 let netTexture: THREE.CanvasTexture | null = null
 
-/** Knotted white netting with see-through holes: strings in the alpha. */
+/**
+ * Knotted white netting with see-through holes: thin cord in the alpha. The mipmaps average it, so
+ * from a few metres on it reads as a light haze, as real netting does, not as a wire grid.
+ */
 function netPicture(): THREE.CanvasTexture {
   if (netTexture) return netTexture
   const S = 128
   const [c, g] = canvas2d(S, S)
   g.clearRect(0, 0, S, S)
-  g.strokeStyle = 'rgba(255,255,255,0.95)'
-  g.lineWidth = 2.6
+  g.strokeStyle = 'rgba(255,255,255,0.8)'
+  g.lineWidth = 1.7
   const cell = S / 4
   g.beginPath()
   for (let k = 0; k <= 4; k++) {
@@ -36,7 +40,7 @@ function netPicture(): THREE.CanvasTexture {
   g.stroke()
   // Knots where the strings cross.
   g.fillStyle = 'rgba(255,255,255,1)'
-  for (let i = 0; i <= 4; i++) for (let j = 0; j <= 4; j++) g.fillRect(i * cell - 2.5, j * cell - 2.5, 5, 5)
+  for (let i = 0; i <= 4; i++) for (let j = 0; j <= 4; j++) g.fillRect(i * cell - 1.6, j * cell - 1.6, 3.2, 3.2)
   const tex = new THREE.CanvasTexture(c)
   tex.colorSpace = THREE.SRGBColorSpace
   tex.wrapS = THREE.RepeatWrapping
@@ -55,36 +59,60 @@ function netPicture(): THREE.CanvasTexture {
 export function goalNet(sign: number, post: number, height: number, depth: number, backH: number, board: number): THREE.Mesh {
   const pos: number[] = []
   const uv: number[] = []
-  /** A quad a-b-c-d with texture coordinates in metres. */
-  const quad = (p: number[][], t: number[][]) => {
-    for (const k of [0, 1, 2, 0, 2, 3]) {
-      pos.push(...p[k])
-      uv.push(t[k][0] / NET_TILE, t[k][1] / NET_TILE)
+  const index: number[] = []
+  /**
+   * A panel a-b-c-d (a grid of `nu` x `nv` cells, so it can bulge when the ball hits it; goalfx.ts)
+   * with texture coordinates in metres.
+   */
+  const panel = (p: number[][], t: number[][], nu: number, nv: number, sag: number[] = [0, 0, 0]) => {
+    const first = pos.length / 3
+    for (let j = 0; j <= nv; j++) {
+      const v = j / nv
+      for (let i = 0; i <= nu; i++) {
+        const u = i / nu
+        // Bilinear between the corners (a b at the bottom, d c at the top).
+        // The netting hangs a little loose: it sags between the edges where it is tied.
+        const loose = Math.sin(Math.PI * u) * Math.sin(Math.PI * v)
+        for (let k = 0; k < 3; k++) pos.push((p[0][k] * (1 - u) + p[1][k] * u) * (1 - v) + (p[3][k] * (1 - u) + p[2][k] * u) * v + sag[k] * loose)
+        for (let k = 0; k < 2; k++) uv.push(((t[0][k] * (1 - u) + t[1][k] * u) * (1 - v) + (t[3][k] * (1 - u) + t[2][k] * u) * v) / NET_TILE)
+      }
+    }
+    for (let j = 0; j < nv; j++) {
+      for (let i = 0; i < nu; i++) {
+        const a = first + j * (nu + 1) + i
+        index.push(a, a + 1, a + nu + 2, a, a + nu + 2, a + nu + 1)
+      }
     }
   }
   const bx = sign * depth
+  // About 15 cm cells.
+  const nz = Math.ceil((2 * post) / 0.15)
+  const nd = Math.ceil(depth / 0.15)
   // Back.
-  quad([[bx, board, -post], [bx, board, post], [bx, backH, post], [bx, backH, -post]], [[-post, board], [post, board], [post, backH], [-post, backH]])
+  panel([[bx, board, -post], [bx, board, post], [bx, backH, post], [bx, backH, -post]], [[-post, board], [post, board], [post, backH], [-post, backH]], nz, Math.ceil((backH - board) / 0.15), [sign * 0.06, -0.03, 0])
   // Roof, from the crossbar down to the top of the back.
   const slope = Math.hypot(depth, height - backH)
-  quad([[0, height, -post], [0, height, post], [bx, backH, post], [bx, backH, -post]], [[-post, 0], [post, 0], [post, slope], [-post, slope]])
-  // Sides: from the side-board up to the roof line (a quad with a sloping top).
+  panel([[0, height, -post], [0, height, post], [bx, backH, post], [bx, backH, -post]], [[-post, 0], [post, 0], [post, slope], [-post, slope]], nz, nd, [0, -0.08, 0])
+  // Sides: from the side-board up to the roof line (a panel with a sloping top).
   for (const z of [-post, post]) {
-    quad([[0, board, z], [bx, board, z], [bx, backH, z], [0, height, z]], [[0, board], [depth, board], [depth, backH], [0, height]])
+    panel([[0, board, z], [bx, board, z], [bx, backH, z], [0, height, z]], [[0, board], [depth, board], [depth, backH], [0, height]], nd, Math.ceil((height - board) / 0.15), [0, -0.02, Math.sign(z) * 0.03])
   }
   const geo = new THREE.BufferGeometry()
   geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3))
   geo.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2))
+  geo.setIndex(index)
   geo.computeVertexNormals()
   const mat = new THREE.MeshStandardMaterial({
-    color: 0xf4f4f2,
+    color: 0xeeeeea,
     map: netPicture(),
     transparent: true,
     side: THREE.DoubleSide,
     depthWrite: false,
     roughness: 0.9,
   })
-  return new THREE.Mesh(geo, mat)
+  const mesh = new THREE.Mesh(geo, mat)
+  registerNet(sign, mesh, depth, height, post)
+  return mesh
 }
 
 // ------------------------------------------------------------------ floodlight masts

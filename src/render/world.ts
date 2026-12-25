@@ -210,7 +210,7 @@ export function buildWorld(scene: THREE.Scene, opponent: OpponentTeam): World {
   const sideline = MODE.indoor ? null : addSideline(root)
   if (sideline) parts.push(sideline)
   if (!MODE.indoor && WEATHER.rain) {
-    // Lines are left alone by the merging below: the rain stays one object of its own.
+    // Left alone by the merging below (lines, and ripples marked dynamic): moved on the graphics card.
     const rain = new Rain(WEATHER.night)
     root.add(rain.object)
     parts.push(rain)
