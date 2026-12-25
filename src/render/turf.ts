@@ -137,14 +137,14 @@ function wear(ctx: CanvasRenderingContext2D, width: number, height: number): voi
     ctx.fillRect(x - r, y - r, r * 2, r * 2)
   }
   ctx.globalCompositeOperation = 'soft-light'
-  for (let i = 0; i < 160; i++) blotch(rand() * width, rand() * height, (2 + rand() * 7) * ppm, rand() < 0.5, 0.05 + rand() * 0.05)
+  for (let i = 0; i < 160; i++) blotch(rand() * width, rand() * height, (2 + rand() * 7) * ppm, rand() < 0.5, 0.03 + rand() * 0.03)
   // The circles and the centre see the most play.
   for (const gx of [0, width]) {
     for (let i = 0; i < 40; i++) {
       const a = (rand() - 0.5) * Math.PI
       const d = rand() * PITCH.circleR * ppm
       const x = gx === 0 ? Math.cos(a) * d : width - Math.cos(a) * d
-      blotch(x, height / 2 + Math.sin(a) * d, (1.5 + rand() * 3) * ppm, true, 0.06 + rand() * 0.05)
+      blotch(x, height / 2 + Math.sin(a) * d, (1.5 + rand() * 3) * ppm, true, 0.035 + rand() * 0.03)
     }
   }
   for (let i = 0; i < 12; i++) blotch(width / 2 + (rand() - 0.5) * 8 * ppm, height / 2 + (rand() - 0.5) * 8 * ppm, (1.5 + rand() * 2.5) * ppm, true, 0.06)

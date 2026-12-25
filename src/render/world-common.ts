@@ -25,8 +25,13 @@ export interface Venue {
   sun: number
   sunIntensity: number
   sunPos: [number, number, number]
+  /** Sky light of the cheap stadium materials (from LAMBERT_LEVEL), which take no environment. */
   hemi: number
   hemiIntensity: number
+  /** Strength of the environment's light (envlight.ts: its sky has a mean radiance of about 1). */
+  env: number
+  /** A soft second light from the other side (the sky opposite the sun). */
+  fill: number
   boardBg: string
   boardAccent: string
   /** Text colour on the boards. */
@@ -41,18 +46,20 @@ export const VENUES: Record<VenueId, Venue> = {
     id: 'gantoise',
     label: 'Gantoise',
     blurb: 'Het Gantoise-stadion: blauw veld, clubhuis en tribune',
-    turfA: '#1e60d4',
-    turfB: '#1b59c6',
-    runoff: 0x1a54bd,
+    turfA: '#1764c5',
+    turfB: '#1661c0',
+    runoff: 0x1661c0,
     surround: 0x5b8a4a,
     skyTop: 0x2f78d6,
     skyHorizon: 0xd8e9f6,
     fog: 0xcfe0ee,
-    sun: 0xfff6e8,
-    sunIntensity: 2.4,
+    sun: 0xfff3e2,
+    sunIntensity: 3.4,
     sunPos: [-30, 62, -34],
     hemi: 0xdbeaff,
     hemiIntensity: 1.1,
+    env: 0.3,
+    fill: 0,
     boardBg: '#ffffff',
     boardAccent: '#1e60d4',
     boardFg: '#14325a',
@@ -74,6 +81,8 @@ export const VENUES: Record<VenueId, Venue> = {
     sunPos: [4, 60, 8],
     hemi: 0xffffff,
     hemiIntensity: 1.5,
+    env: 0.9,
+    fill: 0.3,
     boardBg: '#ffffff',
     boardAccent: '#1e60d4',
     boardFg: '#14325a',
