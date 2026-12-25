@@ -343,10 +343,14 @@ export class Rig {
   /** Who this model was dressed for (see `identityOf`): another player in the spot needs a new one. */
   readonly who: string
   /** The rigged 3D body, once the model has loaded (otherwise the simple shapes are shown). */
-  readonly body: ModelBody | null = null
+  body: ModelBody | null = null
+  /** The model the body is made of, and the bodies made so far per model (see `useTemplate`). */
+  private template: BodyTemplate | null = null
+  private readonly bodies = new Map<BodyTemplate, ModelBody>()
+  private look: ConstructorParameters<typeof ModelBody>[1] | null = null
   /** The face mask on the simple shapes (field players only). */
   private mask: THREE.Object3D | null = null
-  private readonly hipH: number
+  private hipH: number
   private readonly handT = [new THREE.Vector3(), new THREE.Vector3()] as [THREE.Vector3, THREE.Vector3]
   private readonly shaftT = new THREE.Vector3()
   /** Extra forward bend so the model's shorter arms reach the stick, and the lean last posed. */
@@ -638,7 +642,7 @@ export class Rig {
     this.root.add(this.aim)
 
     if (template) {
-      this.body = new ModelBody(template, {
+      this.look = {
         shirt: kit.shirt,
         stripe: kit.stripe,
         trim: kit.trim,
@@ -658,7 +662,10 @@ export class Rig {
         hairColor: look.hairColor,
         beard: look.beard,
         keeper: gk,
-      })
+      }
+      this.template = template
+      this.body = new ModelBody(template, this.look)
+      this.bodies.set(template, this.body)
       this.root.add(this.body.object)
       // Take the simple shapes out of the scene; the stick, aim arrow and shadow stay. Hidden
       // objects would still have their world matrices recomputed every frame (three.js updates
@@ -670,6 +677,32 @@ export class Rig {
       }
     }
     this.hipH = this.body ? this.body.hipHeight : HIP_H
+  }
+
+  /** The model this player is drawn with (the realistic or the older one), or null for the simple shapes. */
+  get model(): BodyTemplate | null {
+    return this.template
+  }
+
+  /**
+   * Draw this player with another model (the realistic one or the older, lighter one). The body
+   * made for each model is kept, so switching back and forth costs nothing after the first time.
+   * Returns false when a new body had to be made (callers limit how many per frame).
+   */
+  useTemplate(t: BodyTemplate): boolean {
+    if (!this.look || !this.body || t === this.template) return true
+    let body = this.bodies.get(t)
+    const made = !body
+    if (!body) {
+      body = new ModelBody(t, this.look)
+      this.bodies.set(t, body)
+    }
+    this.root.remove(this.body.object)
+    this.root.add(body.object)
+    this.body = body
+    this.template = t
+    this.hipH = body.hipHeight
+    return !made
   }
 
   start(kind: Action['kind'], power: number, side: number, lift = 0): void {

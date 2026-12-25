@@ -128,8 +128,9 @@ const HAIR_FILE: Record<BodyKind, Partial<Record<HairStyle, string>>> = {
  * Load a player model; `onProgress` gets 0..1 as the files arrive. The male model is loaded at the
  * start; the female one when a girls' or women's category is played.
  */
-export async function loadBodyTemplate(onProgress?: (fraction: number) => void, kind: BodyKind = 'male'): Promise<BodyTemplate> {
-  if (REALISTIC) {
+export async function loadBodyTemplate(onProgress?: (fraction: number) => void, kind: BodyKind = 'male', lite = false): Promise<BodyTemplate> {
+  // `lite`: the older, lighter model, for slow devices and players far from the camera.
+  if (REALISTIC && !lite) {
     const r = await loadReal(kind, onProgress)
     return { kind, scene: r.scene, bodyName: r.bodyName, hair: {}, beard: null, moustache: null, skin: r.skin, normal: null, skinBase: r.skinBase, real: r.real }
   }

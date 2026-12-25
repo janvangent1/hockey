@@ -12,11 +12,16 @@
  *      for that extra work, and left again when that room is gone; a browser that can't measure
  *      the card stays at level 0
  *   0  everything
- *   1  no real-time shadows (the soft blob shadows under players and ball stay)
- *   2  a little lower resolution (80%)
- *   3  no crowd; players far from the camera drawn simpler
- *   4  simpler lighting on the stadium; resolution 65%
- *   5  drawing at 30 frames per second (the game itself keeps its speed); resolution 50%
+ *   1  players far from the camera (about 30 m and more) as the older, lighter model
+ *   2  no real-time shadows (the soft blob shadows under players and ball stay)
+ *   3  every player and umpire as the older model; the older, simpler crowd, trees and cars;
+ *      face details only close to the camera
+ *   4  a little lower resolution (80%)
+ *   5  simpler lighting on the stadium, no crowd; resolution 65%
+ *   6  drawing at 30 frames per second (the game itself keeps its speed); resolution 50%
+ *
+ * The costly drawing goes first and the resolution last: the picture stays sharp as long as
+ * possible, also in the wide views where the players are small anyway.
  *
  * Each window ignores its slowest 5% of frames, so a few hitches (a goal celebration, switching
  * tabs) don't count as the device being slow.
@@ -37,7 +42,15 @@
  * the game no longer lowers quality for a limit it cannot change.
  * The current level is remembered on the device, so the next visit starts where it ended.
  */
-export const MAX_QUALITY_LEVEL = 5
+export const MAX_QUALITY_LEVEL = 6
+/** From this level, players far from the camera are drawn as the older, lighter model. */
+export const FAR_LITE_LEVEL = 1
+/** From this level, no real-time shadows. */
+export const NO_SHADOW_LEVEL = 2
+/** From this level, every player and umpire is the older model, and the crowd, trees and cars the older, simpler ones. */
+export const LITE_LEVEL = 3
+/** From this level, simpler lighting on the stadium and no crowd. */
+export const LAMBERT_LEVEL = 5
 /** The extra level above "everything" for strong graphics cards. */
 export const ULTRA_LEVEL = -1
 
@@ -205,7 +218,7 @@ export class AutoQuality {
    * 25-29 fps, which then never counted as smooth. A cap from ?fps=... works the same way.
    */
   shouldDraw(now: number): boolean {
-    const gap = Math.max(this.level < 5 ? 0 : 25, this.capMs)
+    const gap = Math.max(this.level < MAX_QUALITY_LEVEL ? 0 : 25, this.capMs)
     if (gap === 0) return true
     if (now - this.lastDraw < gap) return false
     this.lastDraw = now

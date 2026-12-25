@@ -3,6 +3,8 @@ import { GFX } from './gfx'
 import { PITCH } from '../sim/pitch'
 import { css } from '../sim/teams'
 import { type Venue, NORTH, OPP, mulberry32, std, canvas2d, type Updatable, type Fan } from './world-common'
+import { realProps, type CrowdFigure } from './props'
+import { SKIN_TONES } from '../sim/looks'
 
 /* The advertising boards round the pitch and the crowd in the stands. */
 
@@ -186,6 +188,8 @@ export function addBoards(root: THREE.Group, v: Venue): Updatable {
  * rewrites thousands of instance matrices.
  */
 export function addCrowd(root: THREE.Group, fans: Fan[]): Updatable {
+  const props = realProps()
+  if (props) return addRealCrowd(root, fans, props.crowd)
   const rand = mulberry32(99)
   const n = Math.max(1, fans.length)
   const bodyGeo = new THREE.BoxGeometry(0.42, 1, 0.3)
@@ -237,7 +241,7 @@ export function addCrowd(root: THREE.Group, fans: Fan[]): Updatable {
           '#include <begin_vertex>',
           `#include <begin_vertex>
           {
-            bool cheering = abs(aTeam - uCheer) < 0.5;
+            bool cheering = abs(aMisc.y - uCheer) < 0.5;
             float amp = cheering ? 0.32 * uExcite : 0.025;
             float speed = cheering ? 9.0 : 1.6;
             transformed.y += max(0.0, sin(uTime * speed + aPhase)) * amp * aInvH;
@@ -290,4 +294,157 @@ export function addCrowd(root: THREE.Group, fans: Fan[]): Updatable {
       uniforms.uExcite.value = excite
     },
   }
+}
+
+/** The three numbers that drive the crowd's movement, as GLSL uniforms or WebGPU nodes. */
+type CrowdUniforms = Record<'uTime' | 'uExcite' | 'uCheer', { value: number }>
+
+/**
+ * The realistic spectators (props.ts): people sitting on the terraces and standing on the terrace
+ * above, each in their own clothes, hair and skin, facing the pitch. When their team scores they
+ * jump up and down with their arms in the air. One instanced mesh per figure; the colours and the
+ * movement are worked out on the graphics card.
+ */
+function addRealCrowd(root: THREE.Group, fans: Fan[], figures: CrowdFigure[]): Updatable {
+  const rand = mulberry32(99)
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  const T = GFX.webgpu ? (GFX.tsl as any) : null
+  const uniforms: CrowdUniforms = T
+    ? { uTime: T.uniform(0), uExcite: T.uniform(0), uCheer: T.uniform(-1) }
+    : { uTime: { value: 0 }, uExcite: { value: 0 }, uCheer: { value: -1 } }
+  const material = realCrowdMaterial(uniforms, T)
+  const neutral = [0x1f2a44, 0x2b2b2e, 0x6b6f76, 0xe9e9e4, 0x8c2f2f, 0x2f5d46, 0xb9a68a, 0x3d5a80, 0x5c3b5e, 0xd9d4c7]
+  const pants = [0x2f4a6e, 0x3b5578, 0x23272e, 0x1d1d20, 0x4f535a, 0xa8977c, 0x1f2a44, 0x2f4a6e]
+  const hairs = [0x16110d, 0x2b1d14, 0x47301f, 0x6b4a2e, 0xa98455, 0x8f8a84, 0x6a3418, 0xc9c3b8]
+  // Which figures take each kind of place: sitting on the terraces, standing up top.
+  const groups = new Map<CrowdFigure, Fan[]>()
+  for (const f of fans) {
+    const pose = f.standing ? 'stand' : 'sit'
+    const options = figures.filter((g) => g.pose === pose)
+    const pick = options.length ? options[Math.floor(rand() * options.length)] : figures[0]
+    const list = groups.get(pick) ?? []
+    list.push(f)
+    groups.set(pick, list)
+  }
+  const color = new THREE.Color()
+  const dummy = new THREE.Object3D()
+  for (const [figure, list] of groups) {
+    const n = list.length
+    const geo = figure.geometry.clone()
+    // Everything per spectator in one buffer (WebGPU allows only 8 vertex buffers per mesh):
+    // shirt, trousers, skin, hair (rgb each), then phase, team, short sleeves, unused.
+    const buf = new THREE.InstancedInterleavedBuffer(new Float32Array(n * 16), 16, 1)
+    const at = (size: number, offset: number) => new THREE.InterleavedBufferAttribute(buf, size, offset)
+    const a = { shirt: at(3, 0), pants: at(3, 3), skin: at(3, 6), hair: at(3, 9), misc: at(4, 12) }
+    const set = (attr: THREE.InterleavedBufferAttribute, i: number, hex: number) => {
+      color.setHex(hex)
+      attr.setXYZ(i, color.r, color.g, color.b)
+    }
+    const mesh = new THREE.InstancedMesh(geo, material, n)
+    list.forEach((f, i) => {
+      // Supporters in their club's colour, the rest in everyday clothes.
+      set(a.shirt, i, rand() < 0.5 ? (f.team === 0 ? NORTH : OPP.shirt) : neutral[Math.floor(rand() * neutral.length)])
+      set(a.pants, i, pants[Math.floor(rand() * pants.length)])
+      set(a.skin, i, SKIN_TONES[Math.floor(rand() * SKIN_TONES.length)])
+      // Now and then a bald head (hair the colour of the skin).
+      const bald = figure.kind === 'male' && rand() < 0.12
+      set(a.hair, i, bald ? SKIN_TONES[Math.floor(rand() * SKIN_TONES.length)] : hairs[Math.floor(rand() * hairs.length)])
+      a.misc.setXYZW(i, f.phase, f.team, rand() < 0.4 ? 1 : 0, 0)
+      // Facing the pitch: the stands behind the goals look along the pitch, the others across it.
+      const face = f.end ? Math.atan2(-Math.sign(f.x), 0) : Math.atan2(0, -Math.sign(f.z))
+      const grow = 0.94 + rand() * 0.12
+      dummy.position.set(f.x, f.y, f.z)
+      dummy.rotation.set(0, face + (rand() - 0.5) * 0.5, 0)
+      dummy.scale.set(grow * (0.95 + rand() * 0.12), grow, grow * (0.95 + rand() * 0.12))
+      dummy.updateMatrix()
+      mesh.setMatrixAt(i, dummy.matrix)
+    })
+    geo.setAttribute('aShirt', a.shirt)
+    geo.setAttribute('aPants', a.pants)
+    geo.setAttribute('aSkin', a.skin)
+    geo.setAttribute('aHair', a.hair)
+    geo.setAttribute('aMisc', a.misc)
+    mesh.computeBoundingSphere()
+    mesh.userData.crowd = true
+    root.add(mesh)
+  }
+  let excite = 0
+  return {
+    update(dt, match) {
+      uniforms.uTime.value += dt
+      if (match.phase === 'goal') {
+        uniforms.uCheer.value = match.goalTeam
+        excite = Math.min(1, excite + dt * 4)
+      } else {
+        excite = Math.max(0, excite - dt * 0.8)
+        if (excite === 0) uniforms.uCheer.value = -1
+      }
+      uniforms.uExcite.value = excite
+    },
+  }
+}
+
+/** Shoes: mostly dark, some white trainers (chosen by the spectator's phase). */
+const SHOE_DARK = new THREE.Color(0x26262a)
+const SHOE_WHITE = new THREE.Color(0xe6e6e2)
+
+/**
+ * The spectators' material: each part (aPart.x: skin, shirt, forearm, trousers, shoes, hair) in
+ * the spectator's own colour, darkened in the folds (aPart.y). Cheering fans lift their arms
+ * (aCheer) and jump.
+ */
+function realCrowdMaterial(uniforms: CrowdUniforms, T: any): THREE.Material { // eslint-disable-line @typescript-eslint/no-explicit-any
+  if (T && GFX.gpu) {
+    const m = new GFX.gpu.MeshStandardNodeMaterial({ roughness: 0.88, metalness: 0 })
+    const part = T.attribute('aPart', 'vec4')
+    const code = part.x.mul(8)
+    const shirt = T.attribute('aShirt', 'vec3')
+    const skin = T.attribute('aSkin', 'vec3')
+    const misc = T.attribute('aMisc', 'vec4')
+    const phase = misc.x
+    const shoes = T.select(T.fract(phase.mul(3.7)).greaterThan(0.65), T.vec3(SHOE_WHITE.r, SHOE_WHITE.g, SHOE_WHITE.b), T.vec3(SHOE_DARK.r, SHOE_DARK.g, SHOE_DARK.b))
+    const sleeve = T.mix(shirt, skin, misc.z)
+    const c = T.select(code.lessThan(1), skin, T.select(code.lessThan(2), shirt, T.select(code.lessThan(3), sleeve, T.select(code.lessThan(4), T.attribute('aPants', 'vec3'), T.select(code.lessThan(5), shoes, T.attribute('aHair', 'vec3'))))))
+    m.colorNode = c.mul(part.y)
+    const cheering = T.abs(misc.y.sub(uniforms.uCheer)).lessThan(0.5)
+    const wave = T.max(0, T.sin(T.float(uniforms.uTime).mul(T.select(cheering, 9, 1.6)).add(phase)))
+    const lift = T.select(cheering, T.float(uniforms.uExcite).mul(T.float(0.8).add(wave.mul(0.2))), 0)
+    const bob = wave.mul(T.select(cheering, T.float(0.22).mul(uniforms.uExcite), 0.012))
+    m.positionNode = T.positionLocal.add(T.attribute('aCheer', 'vec3').mul(lift)).add(T.vec3(0, bob, 0))
+    return m
+  }
+  const m = std(0xffffff, 0.88)
+  m.onBeforeCompile = (shader) => {
+    Object.assign(shader.uniforms, uniforms, { uShoeDark: { value: SHOE_DARK }, uShoeWhite: { value: SHOE_WHITE } })
+    shader.vertexShader = shader.vertexShader
+      .replace(
+        '#include <common>',
+        `#include <common>
+        attribute vec4 aPart; attribute vec3 aCheer; attribute vec4 aMisc;
+        attribute vec3 aShirt; attribute vec3 aPants; attribute vec3 aSkin; attribute vec3 aHair;
+        uniform float uTime; uniform float uExcite; uniform float uCheer; uniform vec3 uShoeDark; uniform vec3 uShoeWhite;
+        varying vec3 vCrowd;`,
+      )
+      .replace(
+        '#include <begin_vertex>',
+        `#include <begin_vertex>
+        {
+          float code = aPart.x * 8.0;
+          float aPhase = aMisc.x;
+          vec3 shoes = fract(aPhase * 3.7) > 0.65 ? uShoeWhite : uShoeDark;
+          vec3 c = code < 1.0 ? aSkin : code < 2.0 ? aShirt : code < 3.0 ? mix(aShirt, aSkin, aMisc.z) : code < 4.0 ? aPants : code < 5.0 ? shoes : aHair;
+          vCrowd = c * aPart.y;
+          bool cheering = abs(aTeam - uCheer) < 0.5;
+          float wave = max(0.0, sin(uTime * (cheering ? 9.0 : 1.6) + aPhase));
+          float lift = cheering ? uExcite * (0.8 + 0.2 * wave) : 0.0;
+          transformed += aCheer * lift;
+          transformed.y += wave * (cheering ? 0.22 * uExcite : 0.012);
+        }`,
+      )
+    shader.fragmentShader = shader.fragmentShader
+      .replace('#include <common>', '#include <common>\nvarying vec3 vCrowd;')
+      .replace('#include <color_fragment>', '#include <color_fragment>\ndiffuseColor.rgb *= vCrowd;')
+  }
+  m.customProgramCacheKey = () => 'crowd-real-v1'
+  return m
 }

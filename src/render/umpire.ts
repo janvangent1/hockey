@@ -20,7 +20,11 @@ const SIGNAL_TIME = 1.9
  */
 export class Umpire {
   readonly root = new THREE.Group()
-  readonly body: ModelBody
+  body: ModelBody
+  /** The model the body is made of, and the bodies made so far per model (see `useTemplate`). */
+  private template: BodyTemplate
+  private readonly bodies = new Map<BodyTemplate, ModelBody>()
+  private readonly look: ConstructorParameters<typeof ModelBody>[1]
   x = 0
   private facing: number
   private gait = 0
@@ -55,7 +59,7 @@ export class Umpire {
     empty.width = empty.height = 4
     empty.getContext('2d')?.clearRect(0, 0, 4, 4)
     const blank = new THREE.CanvasTexture(empty)
-    this.body = new ModelBody(template, {
+    this.look = {
       shirt: 0xe2408a,
       shorts: 0x151515,
       socks: 0x151515,
@@ -66,11 +70,35 @@ export class Umpire {
       hair: side > 0 ? 'buzzed' : 'parted',
       hairColor: 0x2b211c,
       keeper: false,
-    })
+    }
+    this.template = template
+    this.body = new ModelBody(template, this.look)
+    this.bodies.set(template, this.body)
     this.facing = side > 0 ? -Math.PI / 2 : Math.PI / 2
     this.root.matrixAutoUpdate = false
     this.root.add(this.body.object)
     scene.add(this.root)
+  }
+
+  /** The model this umpire is drawn with. */
+  get model(): BodyTemplate {
+    return this.template
+  }
+
+  /** Draw this umpire with another model (see Rig.useTemplate). False when a new body was made. */
+  useTemplate(t: BodyTemplate): boolean {
+    if (t === this.template) return true
+    let body = this.bodies.get(t)
+    const made = !body
+    if (!body) {
+      body = new ModelBody(t, this.look)
+      this.bodies.set(t, body)
+    }
+    this.root.remove(this.body.object)
+    this.root.add(body.object)
+    this.body = body
+    this.template = t
+    return !made
   }
 
   whistle(e: SimEvent, match: Match): void {

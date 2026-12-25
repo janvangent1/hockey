@@ -8,6 +8,7 @@ import { MODE, PITCH } from '../sim/pitch'
 import type { OpponentTeam } from '../sim/teams'
 import { WEATHER } from '../sim/weather'
 import { Rain } from './rain'
+import { LAMBERT_LEVEL } from './quality'
 import { COURT_SPOTS, endGroup, mergeStatic, NORTH, OPP, std, VENUES, type CourtSpot, type Fan, type Updatable, type Venue } from './world-common'
 import { pitchTexture, turfNormalMap, turfSheenMap, skyDome } from './turf'
 import { addBoards, addCrowd } from './stands'
@@ -219,9 +220,9 @@ export function buildWorld(scene: THREE.Scene, opponent: OpponentTeam): World {
         sun.shadow.map = null
       }
       root.traverse((o) => {
-        if (o.userData.crowd) o.visible = level < 3
+        if (o.userData.crowd) o.visible = level < LAMBERT_LEVEL
       })
-      if (level < 4 || simple) return
+      if (level < LAMBERT_LEVEL || simple) return
       // Physically based materials cost a lot per pixel on old graphics chips; Lambert is cheap.
       simple = true
       root.traverse((o) => {

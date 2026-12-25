@@ -5,7 +5,8 @@ import { stickPoint } from '../sim/player'
 import { lookOf } from '../sim/looks'
 import type { Player } from '../sim/types'
 import type { OpponentTeam } from '../sim/teams'
-import type { BodyTemplate } from './body'
+import { loadBodyTemplate, type BodyTemplate } from './body'
+import { FAR_LITE_LEVEL, LITE_LEVEL } from './quality'
 import { blobTexture, identityOf, Rig } from './rig'
 import { FLUO, glowing } from './glow'
 import { Spray } from './spray'
@@ -18,6 +19,14 @@ import { Umpire } from './umpire'
  */
 
 const TRAIL = 14
+/**
+ * From FAR_LITE_LEVEL on, players further from the camera than this (m) are drawn as the older,
+ * lighter model, and back closer than LITE_NEAR (the gap keeps them from switching back and forth).
+ */
+const LITE_FAR = 32
+const LITE_NEAR = 27
+/** New bodies made per frame at most when switching models (the rest follow in the next frames). */
+const NEW_BODIES_PER_FRAME = 3
 
 export class Actors {
   private readonly rigs: Rig[]
@@ -28,6 +37,11 @@ export class Actors {
   /** The female model (girls and women), loaded when such a category is first played. */
   private female: BodyTemplate | null = null
   private umpires: Umpire[] = []
+  /** The older, lighter models (see `setLevel`), loaded when a slow device first needs them. */
+  private readonly lite: { male: BodyTemplate | null; female: BodyTemplate | null } = { male: null, female: null }
+  private liteLoading: { male: boolean; female: boolean } = { male: false, female: false }
+  private level = 0
+  private newBodies = 0
   /** The umpire nearest the ball when the whistle went: the camera zooms in on them. */
   private focus: Umpire | null = null
   private readonly ring: THREE.Mesh
@@ -190,6 +204,51 @@ export class Actors {
   /** Players closer to the camera than this (m) get their full detail (lowered on slow devices). */
   detailRange = 15
 
+  /**
+   * The automatic quality level (render/quality.ts): from FAR_LITE_LEVEL on, players and umpires
+   * far from the camera are drawn as the older, lighter model, from LITE_LEVEL on all of them.
+   */
+  setLevel(level: number): void {
+    this.level = level
+    if (level >= FAR_LITE_LEVEL && this.template?.real) this.loadLite('male')
+  }
+
+  private loadLite(kind: 'male' | 'female'): void {
+    if (this.lite[kind] || this.liteLoading[kind]) return
+    this.liteLoading[kind] = true
+    loadBodyTemplate(undefined, kind, true)
+      .then((t) => (this.lite[kind] = t))
+      .catch((err) => {
+        console.error('The lighter player model could not be loaded.', err)
+        this.liteLoading[kind] = false
+      })
+  }
+
+  /**
+   * The model a player or umpire at this squared distance from the camera should be drawn with:
+   * the realistic one, or the older one on slow devices and, from FAR_LITE_LEVEL on, far away.
+   * `now`: the model it has.
+   */
+  private modelFor(real: BodyTemplate | null, female: boolean, now: BodyTemplate | null, d2: number): BodyTemplate | null {
+    if (!real?.real) return real
+    if (this.level < FAR_LITE_LEVEL) return real
+    const kind = female ? 'female' : 'male'
+    const lite = this.lite[kind]
+    if (!lite) {
+      this.loadLite(kind)
+      return real
+    }
+    if (this.level >= LITE_LEVEL) return lite
+    const far = now === lite ? d2 > LITE_NEAR * LITE_NEAR : d2 > LITE_FAR * LITE_FAR
+    return far ? lite : real
+  }
+
+  /** Switch to `want` if it differs, within this frame's budget of new bodies. */
+  private switchModel(target: { model: BodyTemplate | null; useTemplate(t: BodyTemplate): boolean }, want: BodyTemplate | null): void {
+    if (!want || want === target.model || this.newBodies >= NEW_BODIES_PER_FRAME) return
+    if (!target.useTemplate(want)) this.newBodies++
+  }
+
   /** Tell the actors where the camera is, so far-away details can be skipped. */
   setCamera(pos: THREE.Vector3): void {
     this.camPos.copy(pos)
@@ -303,6 +362,7 @@ export class Actors {
 
   sync(match: Match, dt: number): void {
     this.t += dt
+    this.newBodies = 0
     this.dressBall()
     if (match.opponent !== this.opponent) {
       // A different opponent was picked: dress their players in the new kit.
@@ -331,9 +391,12 @@ export class Actors {
       this.ballLocal.set(bx * c + bz * s, 0, -bx * s + bz * c)
       rig.root.visible = !match.isParked(i)
       if (!rig.root.visible) return
+      const d2 = this.camPos.distanceToSquared(rig.root.position)
+      const female = lookOf(p).female === true
+      this.switchModel(rig, this.modelFor(female ? this.female : this.template, female, rig.model, d2))
       rig.update(p, match, dt, this.ballLocal)
       rig.setMask(match.isMasked(i))
-      rig.body?.setDetail(this.camPos.distanceToSquared(rig.root.position) < this.detailRange * this.detailRange)
+      rig.body?.setDetail(d2 < this.detailRange * this.detailRange)
 
       const isMe = p.index === match.controlled
       const charging = isMe && (match.charging || match.passCharging)
@@ -419,6 +482,7 @@ export class Actors {
     this.syncCones(match)
     for (const u of this.umpires) {
       u.root.visible = true
+      this.switchModel(u, this.modelFor(this.template, false, u.model, this.camPos.distanceToSquared(u.root.position)))
       u.update(dt, match)
       u.body.setDetail(this.camPos.distanceToSquared(u.root.position) < this.detailRange * this.detailRange)
     }

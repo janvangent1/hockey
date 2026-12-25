@@ -9,9 +9,10 @@ import type { Bindings } from './input/keymap'
 import { Hud, keyLetter, type MenuTab } from './render/hud'
 import { Actors } from './render/actors'
 import { buildWorld, type World } from './render/world'
-import { AutoQuality, ultraCost, ultraPixelRatio } from './render/quality'
+import { AutoQuality, LAMBERT_LEVEL, LITE_LEVEL, NO_SHADOW_LEVEL, ultraCost, ultraPixelRatio } from './render/quality'
+import { loadProps, setPropsLevel } from './render/props'
 import { Post } from './render/post'
-import { loadBodyTemplate, type BodyTemplate } from './render/body'
+import { loadBodyTemplate, REALISTIC, type BodyTemplate } from './render/body'
 import { Sound } from './render/audio'
 import { Replay } from './render/replay'
 import { Announcer } from './render/announcer'
@@ -251,6 +252,12 @@ if (!new URLSearchParams(location.search).has('simpel')) {
       warmUp()
       hud.setLoading(null)
       loadFemale()
+      // Then the realistic crowd and scenery (render/props.ts): the stadium is built again with them.
+      if (REALISTIC) {
+        loadProps()
+          .then(() => rebuildWorld(match.opponent))
+          .catch((err) => console.error('Realistic scenery could not be loaded, keeping the simple one.', err))
+      }
     })
     .catch((err) => {
       console.error('Player model could not be loaded, keeping simple players.', err)
@@ -824,7 +831,7 @@ function swallowButtons(actions: InputActions): InputActions {
 
 /** Automatic quality for slow computers and tablets: see render/quality.ts. */
 const basePixelRatio = renderer.getPixelRatio()
-const PIXEL_SCALE = [1, 1, 0.8, 0.8, 0.65, 0.5]
+const PIXEL_SCALE = [1, 1, 1, 1, 0.8, 0.65, 0.5]
 /** Ultra (strong graphics cards): a sharper picture within limits, see render/quality.ts. */
 const ultraRatio = () => ultraPixelRatio(basePixelRatio, window.devicePixelRatio, window.innerWidth, window.innerHeight)
 let appliedLevel = -1
@@ -836,7 +843,7 @@ const quality = new AutoQuality(
     apply(level) {
       const before = appliedLevel
       appliedLevel = level
-      const shadows = level < 1
+      const shadows = level < NO_SHADOW_LEVEL
       if (renderer.shadowMap.enabled !== shadows) {
         renderer.shadowMap.enabled = shadows
         scene.traverse((o) => {
@@ -846,10 +853,14 @@ const quality = new AutoQuality(
       }
       renderer.setPixelRatio(level < 0 ? ultraRatio() : basePixelRatio * PIXEL_SCALE[level])
       resize()
-      actors.detailRange = level >= 3 ? 7 : 15
-      vignette.style.display = level >= 3 ? 'none' : ''
-      // The cheaper stadium materials can't be switched back: build it again when going up.
-      if (before >= 4 && level < 4) rebuildWorld(match.opponent)
+      actors.detailRange = level >= LITE_LEVEL ? 7 : 15
+      actors.setLevel(level)
+      vignette.style.display = level >= LITE_LEVEL ? 'none' : ''
+      // The cheaper stadium materials can't be switched back, and the crowd, trees and cars are
+      // built as the realistic or the older ones: build the stadium again when that changes.
+      const crossed = (at: number) => before < at !== level < at
+      setPropsLevel(level)
+      if ((before >= LAMBERT_LEVEL && level < LAMBERT_LEVEL) || crossed(LITE_LEVEL)) rebuildWorld(match.opponent)
       else world.setDetail(level)
     },
     notify(text) {

@@ -75,7 +75,7 @@ export class Rain {
   }
 
   setDetail(level: number): void {
-    const n = level >= 4 ? COUNT / 4 : level >= 2 ? COUNT / 2 : COUNT
+    const n = level >= 5 ? COUNT / 4 : level >= 2 ? COUNT / 2 : COUNT
     this.object.geometry.setDrawRange(0, n * 2)
   }
 }
