@@ -165,8 +165,21 @@ function copyInto(out: Pose, src: Pose): Pose {
 
 const DOWN = new THREE.Vector3(0, -1, 0)
 
-const READY = pose({})
-const RUN = pose({ hx: 0.55, hy: 0.25, hz: 0.42, gx: 0.05, gy: 0.95, gz: 0.32, lean: 0.3, crouch: 0.04, rightT: 0.02, oneHand: 1, roll: 0.3 })
+/*
+ * The ready stance, as real field players stand: knees bent, the back inclined forward 35-40°,
+ * both arms in front of the body. The left hand at the top of the grip in front of the belly, a
+ * little left of centre; the right hand a hand's span lower; the stick sloping forward and down at
+ * about 50° to a blade flat on the turf some 0.85 m in front of and right of the feet.
+ */
+const READY = pose({ hx: 0.86, hy: 0.04, hz: 0.24, gx: 0.4, gy: 0.84, gz: -0.06, lean: 0.64, crouch: 0.17, rightT: 0.27 })
+/** Far from play: the same grip, standing taller, the blade a little closer. */
+const RELAXED = pose({ hx: 0.74, hy: 0.04, hz: 0.24, gx: 0.34, gy: 0.98, gz: -0.04, lean: 0.36, crouch: 0.06, rightT: 0.24 })
+/**
+ * Sprinting without the ball: the stick in the right hand just below the top, the hand at the
+ * hip and a little in front, the shaft pointing forward and down (the blade at knee height); the
+ * left arm pumps.
+ */
+const RUN = pose({ hx: 0.84, hy: 0.36, hz: 0.36, gx: 0.0, gy: 1.06, gz: 0.27, lean: 0.42, crouch: 0.06, rightT: 0.02, oneHand: 1, roll: 0.3 })
 const GK_READY = pose({ hx: 0.62, hy: 0.05, hz: 0.42, gx: 0.3, gy: 0.75, gz: 0.4, lean: 0.5, crouch: 0.26, rightT: 0.1, oneHand: 1 })
 const ADDRESS = pose({ hx: 0.62, hy: 0.05, hz: 0.22, gx: 0.32, gy: 0.85, gz: 0.32, lean: 0.52, crouch: 0.16, rightT: 0.1, yaw: -0.1 })
 const BACK_TOP = pose({ hx: -0.45, hy: 1.6, hz: 0.62, gx: 0.06, gy: 1.12, gz: 0.4, lean: 0.42, yaw: -0.7, crouch: 0.2, rightT: 0.08, roll: 0.2 })
@@ -789,7 +802,7 @@ export class Rig {
   }
 
   /** The pose the player holds when no action is playing. */
-  private basePose(p: Player, match: Match, speed: number, out: Pose): Pose {
+  private basePose(p: Player, match: Match, speed: number, ballLocal: THREE.Vector3, out: Pose): Pose {
     const isMe = p.index === match.controlled
     if (isMe && (match.charging || match.passCharging)) {
       // Backswing grows with the charge, whichever button is held.
@@ -818,24 +831,33 @@ export class Rig {
       // Indian dribble: the blade sweeps across the ball and flips between forehand and reverse.
       const s = Math.sin(this.dribble)
       // Written field by field: this runs every frame for every player, so no new objects.
+      // The top hand stays in front of the belly and turns the stick; the blade sweeps across in
+      // front and to the right of the feet, the body low over the ball.
       copyInto(out, READY)
-      out.hx = 0.66
+      out.hx = 0.74
       out.hy = 0.04
-      out.hz = s * 0.2
-      out.gx = 0.34
-      out.gy = 0.95
-      out.gz = 0.12 + s * 0.06
+      out.hz = 0.12 + s * 0.24
+      out.gx = 0.42
+      out.gy = 0.84
+      out.gz = -0.05 - s * 0.05
       out.roll = Math.tanh(Math.cos(this.dribble) * 3) * 1.25
-      out.lean = 0.5
-      out.crouch = 0.14
-      out.rightT = 0.3
+      out.lean = 0.68
+      out.crouch = 0.18
+      out.rightT = 0.27
       return out
     }
     if (this.gk) return copyInto(out, GK_READY)
     // Sprinting without the ball: stick in the right hand, left arm pumping.
+    // Close to the ball the stance is low and ready; far from play the player stands taller.
+    const near = Math.hypot(ballLocal.x, ballLocal.z)
+    const alert = Math.min(1, Math.max(0, 1 - (near - 8) / 18))
+    mix(RELAXED, READY, alert, out)
     const run = Math.min(1, Math.max(0, (speed - 4.5) / 2.5))
-    mix(READY, RUN, run, out)
+    mix(out, RUN, run, out)
     out.hz += Math.sin(this.gait) * 0.06 * (1 - run)
+    // The stick arm swings a little with the stride while sprinting.
+    out.hx += Math.sin(this.gait) * 0.1 * run
+    out.gx += Math.sin(this.gait) * 0.06 * run
     return out
   }
 
@@ -879,7 +901,7 @@ export class Rig {
     this.dribble += dt * (6 + speed * 0.9)
 
     // Choose the pose: an action timeline if one is playing, else the base pose.
-    const base = this.basePose(p, match, speed, this.baseBuf)
+    const base = this.basePose(p, match, speed, ballLocal, this.baseBuf)
     let target = base
     if (this.action) {
       const a = this.action
