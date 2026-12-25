@@ -1,10 +1,11 @@
 import * as THREE from 'three'
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js'
 import { LITE_LEVEL } from './quality'
+import { loadTrees, type TreeKit } from './trees'
 
 /*
- * The realistic scenery made in Blender: spectators (tools/blender/make_crowd.py), and more to come
- * in this file's loader. Each kind is drawn as instanced meshes, so hundreds of them cost a few
+ * The realistic scenery made in Blender: spectators (tools/blender/make_crowd.py), trees
+ * (tools/blender/make_trees.py, see trees.ts), and more to come in this file's loader. Each kind is drawn as instanced meshes, so hundreds of them cost a few
  * draw calls. They load after the players; until then, at quality levels from LITE_LEVEL on and
  * with ?simpel, the older, simpler versions are built instead (the stadium is built again when
  * that changes, see main.ts).
@@ -19,6 +20,7 @@ export interface CrowdFigure {
 
 export interface Props {
   crowd: CrowdFigure[]
+  trees: TreeKit
 }
 
 let loaded: Props | null = null
@@ -39,7 +41,7 @@ export async function loadProps(): Promise<void> {
   if (loaded) return
   const base = `${import.meta.env.BASE_URL}models/env/`
   const loader = new GLTFLoader()
-  const crowd = await loader.loadAsync(`${base}crowd.glb`)
+  const [crowd, trees] = await Promise.all([loader.loadAsync(`${base}crowd.glb`), loadTrees(loader, base)])
   const figures: CrowdFigure[] = []
   crowd.scene.traverse((o) => {
     const mesh = o as THREE.Mesh
@@ -48,7 +50,7 @@ export async function loadProps(): Promise<void> {
     figures.push({ geometry: crowdGeometry(mesh.geometry), kind: m[1] as 'male' | 'female', pose: m[2] as 'sit' | 'stand' })
   })
   if (!figures.length) throw new Error('crowd.glb has no figures')
-  loaded = { crowd: figures }
+  loaded = { crowd: figures, trees }
 }
 
 /**
