@@ -4,7 +4,8 @@ Run headless (Blender 4.5 LTS with MPFB and the MakeHuman system assets, CC0):
 
     blender.exe -b --factory-startup -P tools/blender/make_crowd.py -- --out public/models/env/crowd.glb [--render x.png]
 
-Each figure is the MakeHuman "proxy741" body (about 700 triangles after decimation), posed and
+Adults (a man, a woman with long hair, a woman with short hair) sit in two ways or stand; children
+(a boy, a girl with long hair) sit or stand. Each figure is the MakeHuman "proxy741" body (about 700 triangles after decimation), posed and
 frozen (no skeleton in the game). The raised-arms cheer is a morph target on the same mesh. The
 vertex colour says what each part is, so the game colours every spectator differently without
 textures:
@@ -33,6 +34,9 @@ PARTS = {"skin": 0, "shirt": 1, "sleeve": 2, "pants": 3, "shoes": 4, "hair": 5}
 FIGURES = {
     "male": {"gender": 1.0, "age": 0.55, "muscle": 0.5, "weight": 0.58, "height": 0.55, "proportions": 0.5},
     "female": {"gender": 0.0, "age": 0.5, "muscle": 0.45, "weight": 0.52, "height": 0.45, "proportions": 0.5},
+    # About eleven years old (MakeHuman's age 0.1875): the children at the front of the stand.
+    "kid": {"gender": 0.8, "age": 0.19, "muscle": 0.5, "weight": 0.5, "height": 0.5, "proportions": 0.5},
+    "kidgirl": {"gender": 0.15, "age": 0.19, "muscle": 0.45, "weight": 0.48, "height": 0.5, "proportions": 0.5},
 }
 TRIANGLES = 760
 
@@ -160,6 +164,13 @@ POSES = {
         "upperarm_l": (0.22, -0.35, -1), "upperarm_r": (-0.22, -0.35, -1),
         "lowerarm_l": (0.05, -1, -0.35), "lowerarm_r": (-0.05, -1, -0.35),
     },
+    # Sitting back with the arms folded and the knees apart: a second outline on the terraces.
+    "sit2": {
+        "spine_01": (0, 0.04, 1), "thigh_l": (0.32, -1, -0.02), "thigh_r": (-0.32, -1, -0.02),
+        "calf_l": (0.08, -0.08, -1), "calf_r": (-0.08, -0.08, -1),
+        "upperarm_l": (0.12, -0.32, -1), "upperarm_r": (-0.12, -0.32, -1),
+        "lowerarm_l": (-1, -0.3, 0.12), "lowerarm_r": (1, -0.42, 0.24),
+    },
     "stand": {
         "upperarm_l": (0.2, 0.02, -1), "upperarm_r": (-0.2, 0.02, -1),
         "lowerarm_l": (0.06, -0.25, -1), "lowerarm_r": (-0.06, -0.25, -1),
@@ -222,7 +233,7 @@ def figure(kind, pose_name, long_hair):
     cheer = posed(rig, body, cheer_pose)
     faces = [p.vertices[:] for p in body.data.polygons]
     # On the ground: standing on it, or sitting with the seat at 0 (the lowest point of the backside).
-    if pose_name == "sit":
+    if pose_name.startswith("sit"):
         pelvis = frame(rig, "pelvis")[0]
         own = owners(rig, body)
         seat = min(c.z for c, o in zip(base, own) if o in ("pelvis", "thigh_l", "thigh_r") and c.y > pelvis.y - 0.08)
@@ -256,13 +267,14 @@ def figure(kind, pose_name, long_hair):
 def main():
     a = args()
     built = []
-    for kind, long_hair in (("male", False), ("female", True), ("female", False)):
-        for pose_name in ("sit", "stand"):
-            ob = figure(kind, pose_name, long_hair)
-            # Each figure starts from a fresh scene: keep this one in a temporary library.
-            path = os.path.join(tempfile.gettempdir(), f"{ob.name}.blend")
-            bpy.data.libraries.write(path, {ob}, fake_user=True)
-            built.append((ob.name, path))
+    todo = [(k, h, p) for k, h in (("male", False), ("female", True), ("female", False)) for p in ("sit", "sit2", "stand")]
+    todo += [(k, h, p) for k, h in (("kid", False), ("kidgirl", True)) for p in ("sit", "stand")]
+    for kind, long_hair, pose_name in todo:
+        ob = figure(kind, pose_name, long_hair)
+        # Each figure starts from a fresh scene: keep this one in a temporary library.
+        path = os.path.join(tempfile.gettempdir(), f"{ob.name}.blend")
+        bpy.data.libraries.write(path, {ob}, fake_user=True)
+        built.append((ob.name, path))
     bpy.ops.wm.read_factory_settings(use_empty=True)
     for i, (name, path) in enumerate(built):
         with bpy.data.libraries.load(path) as (src, dst):
@@ -270,7 +282,7 @@ def main():
         ob = dst.objects[0]
         bpy.context.scene.collection.objects.link(ob)
         # Side by side for the preview render; the game ignores where they stand.
-        ob.location.x = (i - len(built) / 2) * 0.8
+        ob.location.x = (i - len(built) / 2) * 0.7
     for ob in bpy.context.scene.objects:
         ob.select_set(True)
     os.makedirs(os.path.dirname(os.path.abspath(a.out)), exist_ok=True)
@@ -294,7 +306,7 @@ def main():
         sun.rotation_euler = (math.radians(50), 0, math.radians(30))
         scene.collection.objects.link(sun)
         cam = bpy.data.objects.new("Cam", bpy.data.cameras.new("Cam"))
-        cam.location = (0.3, -6.5, 1.2)
+        cam.location = (0.3, -9.5, 1.2)
         cam.rotation_euler = (Vector((0, 0, 0.8)) - cam.location).to_track_quat("-Z", "Y").to_euler()
         cam.data.lens = 40
         scene.collection.objects.link(cam)

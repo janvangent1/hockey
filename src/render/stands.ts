@@ -1,5 +1,6 @@
 import * as THREE from 'three'
 import { GFX } from './gfx'
+import { WEATHER } from '../sim/weather'
 import { PITCH } from '../sim/pitch'
 import { css } from '../sim/teams'
 import { type Venue, NORTH, OPP, mulberry32, std, canvas2d, type Updatable, type Fan } from './world-common'
@@ -313,18 +314,42 @@ function addRealCrowd(root: THREE.Group, fans: Fan[], figures: CrowdFigure[]): U
     ? { uTime: T.uniform(0), uExcite: T.uniform(0), uCheer: T.uniform(-1) }
     : { uTime: { value: 0 }, uExcite: { value: 0 }, uCheer: { value: -1 } }
   const material = realCrowdMaterial(uniforms, T)
-  const neutral = [0x1f2a44, 0x2b2b2e, 0x6b6f76, 0xe9e9e4, 0x8c2f2f, 0x2f5d46, 0xb9a68a, 0x3d5a80, 0x5c3b5e, 0xd9d4c7]
-  const pants = [0x2f4a6e, 0x3b5578, 0x23272e, 0x1d1d20, 0x4f535a, 0xa8977c, 0x1f2a44, 0x2f4a6e]
+  // Clothes as on the club's match videos: a light crowd (white, light blue, beige) with the
+  // striped club shirt here and there, nearly everyone in it in the supporters' block. In rain and
+  // at night more dark jackets and no short sleeves.
+  const wet = WEATHER.rain || WEATHER.night
+  const whites = [0xf4f4f0, 0xecebe5, 0xe4e1d6, 0xf7f5ee]
+  const lights = [0xd8c9a8, 0xc9ccd1, 0xa9c8e4, 0xe6c9c6, 0xcfd8c4, 0xb8c4d6]
+  const darks = [0x1f2a44, 0x2b2b2e, 0x3a3f47, 0x1b1d22, 0x34443a, 0x4a3b33]
+  const pick = <T>(list: T[]) => list[Math.floor(rand() * list.length)]
+  /** Shirt colour and whether it has the club's white stripes. */
+  const homeShirt = (f: Fan): [number, boolean] => {
+    const u = rand()
+    if (f.ultra) return u < 0.72 ? [NORTH, true] : u < 0.86 ? [NORTH, false] : [pick(whites), false]
+    if (f.kid && u < 0.35) return [NORTH, true]
+    const dark = wet ? 0.45 : 0.18
+    if (u < 0.17) return [NORTH, true]
+    if (u < 0.3) return [NORTH, false]
+    if (u < 1 - dark - 0.2) return [pick(whites), false]
+    if (u < 1 - dark) return [pick(lights), false]
+    return [pick(darks), false]
+  }
+  const awayShirt = (): [number, boolean] => {
+    const u = rand()
+    return u < 0.5 ? [OPP.shirt, false] : u < 0.75 ? [pick(whites), false] : [pick(darks), false]
+  }
+  const pants = [0x7d9cc4, 0x6a8ab5, 0x4f6f9c, 0x3b5578, 0x23272e, 0x1d1d20, 0xc8b78f, 0xb8bcc2, 0x2f4a6e]
   const hairs = [0x16110d, 0x2b1d14, 0x47301f, 0x6b4a2e, 0xa98455, 0x8f8a84, 0x6a3418, 0xc9c3b8]
-  // Which figures take each kind of place: sitting on the terraces, standing up top.
+  // Which figures take each kind of place: adults or children, sitting or standing.
   const groups = new Map<CrowdFigure, Fan[]>()
   for (const f of fans) {
     const pose = f.standing ? 'stand' : 'sit'
-    const options = figures.filter((g) => g.pose === pose)
-    const pick = options.length ? options[Math.floor(rand() * options.length)] : figures[0]
-    const list = groups.get(pick) ?? []
+    const kid = !!f.kid && figures.some((g) => g.kid)
+    const options = figures.filter((g) => g.pose === pose && g.kid === kid)
+    const choice = options.length ? options[Math.floor(rand() * options.length)] : figures[0]
+    const list = groups.get(choice) ?? []
     list.push(f)
-    groups.set(pick, list)
+    groups.set(choice, list)
   }
   const color = new THREE.Color()
   const dummy = new THREE.Object3D()
@@ -332,7 +357,7 @@ function addRealCrowd(root: THREE.Group, fans: Fan[], figures: CrowdFigure[]): U
     const n = list.length
     const geo = figure.geometry.clone()
     // Everything per spectator in one buffer (WebGPU allows only 8 vertex buffers per mesh):
-    // shirt, trousers, skin, hair (rgb each), then phase, team, short sleeves, unused.
+    // shirt, trousers, skin, hair (rgb each), then phase, team, short sleeves, stripes.
     const buf = new THREE.InstancedInterleavedBuffer(new Float32Array(n * 16), 16, 1)
     const at = (size: number, offset: number) => new THREE.InterleavedBufferAttribute(buf, size, offset)
     const a = { shirt: at(3, 0), pants: at(3, 3), skin: at(3, 6), hair: at(3, 9), misc: at(4, 12) }
@@ -342,14 +367,17 @@ function addRealCrowd(root: THREE.Group, fans: Fan[], figures: CrowdFigure[]): U
     }
     const mesh = new THREE.InstancedMesh(geo, material, n)
     list.forEach((f, i) => {
-      // Supporters in their club's colour, the rest in everyday clothes.
-      set(a.shirt, i, rand() < 0.5 ? (f.team === 0 ? NORTH : OPP.shirt) : neutral[Math.floor(rand() * neutral.length)])
-      set(a.pants, i, pants[Math.floor(rand() * pants.length)])
+      const [shirt, striped] = f.team === 0 ? homeShirt(f) : awayShirt()
+      set(a.shirt, i, shirt)
+      // Children in the club shirt wear the white kit shorts (and socks) with it.
+      set(a.pants, i, f.kid && striped ? 0xf2f2f0 : pick(pants))
       set(a.skin, i, SKIN_TONES[Math.floor(rand() * SKIN_TONES.length)])
       // Now and then a bald head (hair the colour of the skin).
-      const bald = figure.kind === 'male' && rand() < 0.12
-      set(a.hair, i, bald ? SKIN_TONES[Math.floor(rand() * SKIN_TONES.length)] : hairs[Math.floor(rand() * hairs.length)])
-      a.misc.setXYZW(i, f.phase, f.team, rand() < 0.4 ? 1 : 0, 0)
+      const bald = figure.kind === 'male' && !figure.kid && rand() < 0.12
+      set(a.hair, i, bald ? SKIN_TONES[Math.floor(rand() * SKIN_TONES.length)] : hairs[Math.floor(rand() * (figure.kid ? 6 : hairs.length))])
+      // Club shirts have short sleeves; others now and then, never in the rain.
+      const short = striped || (!wet && rand() < 0.4)
+      a.misc.setXYZW(i, f.phase, f.team, short ? 1 : 0, striped ? 1 : 0)
       // Facing the pitch: the stands behind the goals look along the pitch, the others across it.
       const face = f.end ? Math.atan2(-Math.sign(f.x), 0) : Math.atan2(0, -Math.sign(f.z))
       const grow = 0.94 + rand() * 0.12
@@ -384,6 +412,9 @@ function addRealCrowd(root: THREE.Group, fans: Fan[], figures: CrowdFigure[]): U
   }
 }
 
+/** The club shirt's stripes: light blue and white pairs per metre across the body. */
+const STRIPES = 9
+
 /** Shoes: mostly dark, some white trainers (chosen by the spectator's phase). */
 const SHOE_DARK = new THREE.Color(0x26262a)
 const SHOE_WHITE = new THREE.Color(0xe6e6e2)
@@ -407,7 +438,17 @@ function realCrowdMaterial(uniforms: CrowdUniforms, T: any): THREE.Material { //
     const c = T.select(code.lessThan(1), skin, T.select(code.lessThan(2), shirt, T.select(code.lessThan(3), sleeve, T.select(code.lessThan(4), T.attribute('aPants', 'vec3'), T.select(code.lessThan(5), shoes, T.attribute('aHair', 'vec3'))))))
     // Chosen per vertex (a varying): per pixel the part number would blend between parts and
     // pick the wrong colours in between (a stripe where the hair meets the face).
-    m.colorNode = T.varying(c.mul(part.y))
+    const base = T.varying(c.mul(part.y))
+    // The club shirt's white stripes, about 5.5 cm wide, across the body's width; blended to
+    // their average where they get thinner than a pixel, so they never shimmer.
+    const isShirt = code.greaterThanEqual(1).and(code.lessThan(2))
+    const striped = T.varying(T.select(isShirt, misc.w, 0))
+    const ao = T.varying(part.y)
+    const k = T.varying(T.positionGeometry.x).mul(STRIPES)
+    const fw = T.fwidth(k)
+    const tri = T.abs(T.fract(k).sub(0.5)).mul(2)
+    const band = T.mix(T.smoothstep(T.float(0.5).sub(fw), T.float(0.5).add(fw), tri), 0.5, T.clamp(fw.mul(2).sub(0.5), 0, 1))
+    m.colorNode = T.mix(base, T.vec3(0.95, 0.95, 0.94).mul(ao), striped.mul(band))
     const cheering = T.abs(misc.y.sub(uniforms.uCheer)).lessThan(0.5)
     const wave = T.max(0, T.sin(T.float(uniforms.uTime).mul(T.select(cheering, 9, 1.6)).add(phase)))
     const lift = T.select(cheering, T.float(uniforms.uExcite).mul(T.float(0.8).add(wave.mul(0.2))), 0)
@@ -425,7 +466,7 @@ function realCrowdMaterial(uniforms: CrowdUniforms, T: any): THREE.Material { //
         attribute vec4 aPart; attribute vec3 aCheer; attribute vec4 aMisc;
         attribute vec3 aShirt; attribute vec3 aPants; attribute vec3 aSkin; attribute vec3 aHair;
         uniform float uTime; uniform float uExcite; uniform float uCheer; uniform vec3 uShoeDark; uniform vec3 uShoeWhite;
-        varying vec3 vCrowd;`,
+        varying vec3 vCrowd; varying vec3 vStripe;`,
       )
       .replace(
         '#include <begin_vertex>',
@@ -436,6 +477,7 @@ function realCrowdMaterial(uniforms: CrowdUniforms, T: any): THREE.Material { //
           vec3 shoes = fract(aPhase * 3.7) > 0.65 ? uShoeWhite : uShoeDark;
           vec3 c = code < 1.0 ? aSkin : code < 2.0 ? aShirt : code < 3.0 ? mix(aShirt, aSkin, aMisc.z) : code < 4.0 ? aPants : code < 5.0 ? shoes : aHair;
           vCrowd = c * aPart.y;
+          vStripe = vec3(code >= 1.0 && code < 2.0 ? aMisc.w : 0.0, aPart.y, position.x * ${STRIPES.toFixed(1)});
           bool cheering = abs(aMisc.y - uCheer) < 0.5;
           float wave = max(0.0, sin(uTime * (cheering ? 9.0 : 1.6) + aPhase));
           float lift = cheering ? uExcite * (0.8 + 0.2 * wave) : 0.0;
@@ -444,9 +486,18 @@ function realCrowdMaterial(uniforms: CrowdUniforms, T: any): THREE.Material { //
         }`,
       )
     shader.fragmentShader = shader.fragmentShader
-      .replace('#include <common>', '#include <common>\nvarying vec3 vCrowd;')
-      .replace('#include <color_fragment>', '#include <color_fragment>\ndiffuseColor.rgb *= vCrowd;')
+      .replace('#include <common>', '#include <common>\nvarying vec3 vCrowd; varying vec3 vStripe;')
+      .replace(
+        '#include <color_fragment>',
+        `#include <color_fragment>
+        {
+          float fw = fwidth(vStripe.z);
+          float tri = abs(fract(vStripe.z) - 0.5) * 2.0;
+          float band = mix(smoothstep(0.5 - fw, 0.5 + fw, tri), 0.5, clamp(fw * 2.0 - 0.5, 0.0, 1.0));
+          diffuseColor.rgb *= mix(vCrowd, vec3(0.95, 0.95, 0.94) * vStripe.y, vStripe.x * band);
+        }`,
+      )
   }
-  m.customProgramCacheKey = () => 'crowd-real-v1'
+  m.customProgramCacheKey = () => 'crowd-real-v2'
   return m
 }

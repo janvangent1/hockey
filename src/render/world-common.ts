@@ -155,6 +155,10 @@ export interface Fan {
   standing: boolean
   /** +1 / -1 for fans in the stand behind a goal. */
   end?: number
+  /** A child (the realistic crowd has child figures). */
+  kid?: boolean
+  /** In the supporters' club block (G-Force): nearly all in the striped club shirt. */
+  ultra?: boolean
 }
 /**
  * Merge every static mesh into one mesh per material: hundreds of trees, windows, poles and

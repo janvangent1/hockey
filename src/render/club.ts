@@ -895,22 +895,111 @@ export function buildGantoise(root: THREE.Group, fans: Fan[], sky: THREE.Texture
     box(0.06, 0.75, 0.06, tx, top + 0.37, back - 2.5, table)
   }
 
-  // Spectators on the terraces and a few on the terrace above.
+  // Spectators: on match days the home stand is nearly full (the club's match videos). They come
+  // in groups, with a gap here and there. Left of the first staircase stands the supporters' club
+  // (G-Force): everyone up, in the striped shirt, children in kit at the railing. Right of the
+  // second staircase sit the away fans. Children sit among the adults elsewhere.
   const v = new THREE.Vector3()
+  const ultraTo = stairs[0] - 1
+  const awayFrom = stairs[1] + 1
   for (let r = 0; r < rows; r++) {
     const seats = Math.round(len * 1.5)
+    let fill = 0.9
     for (let i = 0; i < seats; i++) {
-      if (rand() < 0.62) continue
+      // A new group every few seats, some fuller than others.
+      if (i % 5 === 0) fill = 0.72 + rand() * 0.28
+      const skip = rand() > fill
       const x = TC - len / 2 + 0.4 + i * (len / seats)
-      if (stairs.some((sx) => Math.abs(x - sx) < 1)) continue
-      v.set(x, rise * (r + 1), front - r * depth - depth / 2 + 0.1)
-      fans.push({ x: v.x + MAIN_X, y: v.y, z: v.z, rot: Math.PI, phase: rand() * 6, team: rand() < 0.75 ? 0 : 1, standing: false })
+      const roll = rand()
+      if (skip || stairs.some((sx) => Math.abs(x - sx) < 1)) continue
+      const ultra = x < ultraTo
+      const away = x > awayFrom
+      const kid = ultra ? r < 2 && roll < 0.7 : roll < 0.08
+      v.set(x, rise * (r + 1), front - r * depth - depth / 2 + (ultra ? 0.2 : 0.1))
+      fans.push({
+        x: v.x + MAIN_X, y: v.y, z: v.z, rot: Math.PI, phase: rand() * 6,
+        team: away ? (rand() < 0.85 ? 1 : 0) : rand() < 0.97 ? 0 : 1,
+        standing: ultra, ultra, kid,
+      })
     }
   }
-  for (let i = 0; i < 26; i++) {
-    fans.push({ x: houseX0 + MAIN_X + rand() * (hw - 2), y: top, z: back - 0.8 - rand() * 2, rot: Math.PI, phase: rand() * 6, team: 0, standing: true })
+  // People standing on the terrace in front of the clubhouse, looking over the stand.
+  for (let i = 0; i < 60; i++) {
+    fans.push({ x: houseX0 + MAIN_X + rand() * (hw - 2), y: top, z: back - 0.6 - rand() * 2.4, rot: Math.PI, phase: rand() * 6, team: 0, standing: true, kid: rand() < 0.1 })
   }
   into = root
+  if (realProps()) {
+    // The supporters' banner on the front railing, flags in the G-Force block, white party tents
+    // on the terrace right of the clubhouse and parasols over the terrace tables (match videos).
+    const [bc, bg] = canvas2d(1024, 144)
+    bg.fillStyle = '#ffffff'
+    bg.fillRect(0, 0, 1024, 144)
+    bg.strokeStyle = '#6cc0f0'
+    bg.lineWidth = 14
+    bg.strokeRect(10, 10, 1004, 124)
+    bg.fillStyle = '#1f4f96'
+    bg.font = 'italic 900 92px Arial, sans-serif'
+    bg.textAlign = 'center'
+    bg.textBaseline = 'middle'
+    bg.fillText('ALLEZ GANTOISE', 512, 78)
+    const bannerTex = new THREE.CanvasTexture(bc)
+    bannerTex.colorSpace = THREE.SRGBColorSpace
+    bannerTex.anisotropy = 4
+    const banner = new THREE.Mesh(new THREE.PlaneGeometry(8, 1.12), std(0xffffff, 0.9))
+    ;(banner.material as THREE.MeshStandardMaterial).map = bannerTex
+    // Tied to the railing, above the boards, as on the videos.
+    banner.position.set(MAIN_X + TC - 2, 1.12, front + 0.22)
+    root.add(banner)
+    // Flags: light blue and white stripes, on poles held up in the block.
+    const [fc, fg] = canvas2d(128, 64)
+    for (let k = 0; k < 8; k++) {
+      fg.fillStyle = k % 2 ? '#ffffff' : '#6cc0f0'
+      fg.fillRect(k * 16, 0, 16, 64)
+    }
+    const flagTex = new THREE.CanvasTexture(fc)
+    flagTex.colorSpace = THREE.SRGBColorSpace
+    const flagMat = new THREE.MeshStandardMaterial({ map: flagTex, roughness: 0.9, side: THREE.DoubleSide })
+    const poleMat = std(0x2a2a2a, 0.6)
+    const flagGeo = new THREE.PlaneGeometry(1.5, 0.95, 6, 1)
+    // A frozen ripple along the cloth.
+    const fp = flagGeo.attributes.position as THREE.BufferAttribute
+    for (let k = 0; k < fp.count; k++) fp.setZ(k, Math.sin(fp.getX(k) * 4) * 0.08)
+    flagGeo.computeVertexNormals()
+    for (const [fx, fr] of [[-11.5, 3], [-9, 5], [-6.4, 2], [-4, 6]] as const) {
+      const z = front - fr * depth - depth / 2
+      const y = rise * (fr + 1)
+      box(0.04, 3.2, 0.04, MAIN_X + fx, y + 1.6, z, poleMat)
+      const flag = new THREE.Mesh(flagGeo, flagMat)
+      flag.position.set(MAIN_X + fx + 0.75, y + 2.7, z)
+      flag.rotation.y = (fx * 0.37) % 0.8 - 0.4
+      root.add(flag)
+    }
+    // Party tents: square white pagodas on four legs.
+    const tentMat = std(0xf4f4f1, 0.75)
+    const roofGeo = new THREE.ConeGeometry(2.12, 1.1, 4, 1)
+    roofGeo.rotateY(Math.PI / 4)
+    for (const tx of [houseX1 + 4.2, houseX1 + 7.6]) {
+      const x = MAIN_X + tx
+      const z = back - 3.4
+      for (const [lx, lz] of [[-1.45, -1.45], [1.45, -1.45], [-1.45, 1.45], [1.45, 1.45]]) box(0.06, 2.3, 0.06, x + lx, top + 1.15, z + lz, tentMat)
+      box(3, 0.28, 3, x, top + 2.3, z, tentMat)
+      const roofMesh = new THREE.Mesh(roofGeo, tentMat)
+      roofMesh.position.set(x, top + 2.99, z)
+      roofMesh.castShadow = true
+      root.add(roofMesh)
+    }
+    // Parasols over every other terrace table.
+    const shadeMat = std(0xe9e6df, 0.85)
+    shadeMat.side = THREE.DoubleSide
+    const shadeGeo = new THREE.ConeGeometry(1.4, 0.45, 8, 1, true)
+    for (let i = 0; i < 8; i += 2) {
+      const x = MAIN_X + houseX0 + 1.5 + i * 4
+      box(0.05, 2.4, 0.05, x, top + 1.2, back - 2.5, black)
+      const shade = new THREE.Mesh(shadeGeo, shadeMat)
+      shade.position.set(x, top + 2.45, back - 2.5)
+      root.add(shade)
+    }
+  }
 
   // --- Opposite side (z > 0): black fence, dugouts, trees and houses.
   const far = PITCH.halfW + 5.2

@@ -17,6 +17,8 @@ import { loadCars, type CarShape } from './cars'
 export interface CrowdFigure {
   geometry: THREE.BufferGeometry
   kind: 'male' | 'female'
+  /** A child of about eleven. */
+  kid: boolean
   pose: 'sit' | 'stand'
 }
 
@@ -48,9 +50,12 @@ export async function loadProps(): Promise<void> {
   const figures: CrowdFigure[] = []
   crowd.scene.traverse((o) => {
     const mesh = o as THREE.Mesh
-    const m = /^crowd_(male|female)(?:_long)?_(sit|stand)/.exec(mesh.name)
+    // crowd_<male|female|kid|kidgirl>[_long]_<sit|sit2|stand>
+    const m = /^crowd_(male|female|kid|kidgirl)(?:_long)?_(sit|stand)/.exec(mesh.name)
     if (!mesh.isMesh || !m) return
-    figures.push({ geometry: crowdGeometry(mesh.geometry), kind: m[1] as 'male' | 'female', pose: m[2] as 'sit' | 'stand' })
+    const kid = m[1].startsWith('kid')
+    const kind = m[1] === 'female' || m[1] === 'kidgirl' ? 'female' : 'male'
+    figures.push({ geometry: crowdGeometry(mesh.geometry), kind, kid, pose: m[2] as 'sit' | 'stand' })
   })
   if (!figures.length) throw new Error('crowd.glb has no figures')
   loaded = { crowd: figures, trees, cars }
