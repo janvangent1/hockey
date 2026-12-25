@@ -10,7 +10,7 @@ import { FAR_LITE_LEVEL, LITE_LEVEL } from './quality'
 import { blobTexture, identityOf, Rig } from './rig'
 import { FLUO, glowing } from './glow'
 import { Spray } from './spray'
-import { BALL_EMISSIVE, ballMesh } from './ball'
+import { BALL_EMISSIVE, BALL_R, ballMesh } from './ball'
 import { Umpire } from './umpire'
 
 /*
@@ -20,6 +20,12 @@ import { Umpire } from './umpire'
  */
 
 const TRAIL = 14
+/**
+ * The ball is drawn at its real size (73 mm across) up close, and a little bigger the further the
+ * camera is, so it stays easy to follow from the wide cameras: radius = distance x BALL_GROWTH, at
+ * most the simulation's radius (0.12 m, which the gameplay is tuned on; see sim/ball.ts).
+ */
+const BALL_GROWTH = 0.0019
 /**
  * From FAR_LITE_LEVEL on, players further from the camera than this (m) are drawn as the older,
  * lighter model, and back closer than LITE_NEAR (the gap keeps them from switching back and forth).
@@ -60,7 +66,9 @@ export class Actors {
   private readonly carried = new THREE.Vector3()
   private readonly tmp = new THREE.Vector3()
   private readonly ballLocal = new THREE.Vector3()
+  /** The ball's turn round its axle so far (radians), and its drawn radius. */
   private spin = 0
+  private drawnR = BALL_R
   private t = 0
 
   constructor(scene: THREE.Scene, match: Match) {
@@ -113,7 +121,7 @@ export class Actors {
     this.five.position.y = 0.05
     scene.add(this.five)
 
-    this.ball = ballMesh(match.ball.radius)
+    this.ball = ballMesh(BALL_R)
     this.ball.castShadow = true
     scene.add(this.ball)
     this.blob = new THREE.Mesh(new THREE.PlaneGeometry(0.5, 0.5), contact.clone())
@@ -453,19 +461,22 @@ export class Actors {
       this.carried.x += (sp.x - this.carried.x) * 0.35
       this.carried.z += (sp.z - this.carried.z) * 0.12
       this.ball.position.copy(this.carried)
-      this.spin += Math.hypot(p.vx, p.vz) * dt
-      this.ball.rotation.z = -this.spin / ball.radius
+      this.spin += (Math.hypot(p.vx, p.vz) * dt) / this.drawnR
     } else {
       this.ball.position.set(ball.x, ball.y, ball.z)
-      const speed = Math.hypot(ball.vx, ball.vz)
-      this.spin += speed * dt
-      this.ball.rotation.z = -this.spin / ball.radius
+      this.spin += (Math.hypot(ball.vx, ball.vz) * dt) / this.drawnR
     }
+    this.ball.rotation.z = -this.spin
+    // Drawn at its real size near the camera, a little bigger far away (BALL_GROWTH); resting on
+    // the turf: the simulation keeps the centre at its own radius above the ground.
+    this.drawnR = Math.min(ball.radius, Math.max(BALL_R, this.camPos.distanceTo(this.ball.position) * BALL_GROWTH))
+    const air = Math.max(0, this.ball.position.y - ball.radius)
+    this.ball.position.y += this.drawnR - ball.radius
+    const size = this.drawnR / BALL_R
     this.blob.position.set(this.ball.position.x, 0.025, this.ball.position.z)
     // Height cues for the high camera: the ball grows a little in the air, its shadow shrinks and fades.
-    const air = Math.max(0, this.ball.position.y - 0.12)
-    this.ball.scale.setScalar(1 + Math.min(1.2, air * 0.3))
-    this.blob.scale.setScalar(Math.max(0.45, 1 - air * 0.12))
+    this.ball.scale.setScalar(size * (1 + Math.min(1.2, air * 0.3)))
+    this.blob.scale.setScalar((this.drawnR / ball.radius) * Math.max(0.45, 1 - air * 0.12))
     ;(this.blob.material as THREE.MeshBasicMaterial).opacity = Math.max(0.35, 1 - air * 0.15)
 
     const fast = ball.carrier === null && Math.hypot(ball.vx, ball.vz) > 13
@@ -474,6 +485,7 @@ export class Actors {
     this.trail.forEach((m, i) => {
       m.visible = fast && i > 0
       m.position.copy(this.trailPos[i])
+      m.scale.setScalar(this.drawnR / ball.radius)
       ;(m.material as THREE.MeshBasicMaterial).opacity = 0.45 * (1 - i / TRAIL)
     })
     this.spray.update(dt)

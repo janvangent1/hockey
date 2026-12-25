@@ -68,5 +68,8 @@ export function ballMesh(radius: number): THREE.Mesh {
   )
 }
 
+/** A real hockey ball's radius (73 mm across): the drawn size up close (see actors.ts). */
+export const BALL_R = 0.0365
+
 /** The ball's own light outside the fluo hall (see actors.ts). */
 export const BALL_EMISSIVE = 0x141414
