@@ -8,9 +8,12 @@ import { MODE, PITCH } from '../sim/pitch'
 import type { OpponentTeam } from '../sim/teams'
 import { WEATHER } from '../sim/weather'
 import { Rain } from './rain'
+import { realProps } from './props'
+import { goalNet } from './scenery'
 import { LAMBERT_LEVEL } from './quality'
 import { COURT_SPOTS, endGroup, mergeStatic, NORTH, OPP, std, VENUES, type CourtSpot, type Fan, type Updatable, type Venue } from './world-common'
-import { pitchTexture, turfNormalMap, turfSheenMap, skyDome } from './turf'
+import { pitchTexture, turfNormalMap, turfSheenMap } from './turf'
+import { skyDome, skyEnvironment, skyLook } from './sky'
 import { addBoards, addCrowd } from './stands'
 import { buildGantoise, waterX } from './club'
 import { addSideBoards, buildHall } from './hall'
@@ -98,7 +101,9 @@ export function buildWorld(scene: THREE.Scene, opponent: OpponentTeam): World {
   scene.background = new THREE.Color(v.skyHorizon)
   // Rain hangs in the air: the far side of the ground fades sooner.
   scene.fog = new THREE.Fog(v.fog, !MODE.indoor && WEATHER.rain ? 90 : 150, !MODE.indoor && WEATHER.rain ? 300 : 360)
-  root.add(skyDome(v))
+  // Clouds outdoors by day (sky.ts); none in the hall or in the dark.
+  const clouds = !MODE.indoor && !WEATHER.night ? skyLook(WEATHER.rain) : null
+  root.add(skyDome(v, clouds))
 
   // Light bouncing up from the blue turf tints the players' undersides blue, as on a real pitch.
   root.add(new THREE.HemisphereLight(v.hemi, 0x1d3f7c, v.hemiIntensity))
@@ -162,7 +167,8 @@ export function buildWorld(scene: THREE.Scene, opponent: OpponentTeam): World {
   pitch.receiveShadow = true
   root.add(pitch)
 
-  addGoals(root, glow)
+  // The realistic net (scenery.ts) with the realistic scenery; the fluo goals keep their glowing lines.
+  addGoals(root, glow, !glow && realProps() !== null)
   addCornerFlags(root)
   const fans: Fan[] = []
   const parts: Updatable[] = []
@@ -171,7 +177,8 @@ export function buildWorld(scene: THREE.Scene, opponent: OpponentTeam): World {
     buildHall(root, fans)
   } else {
     parts.push(addBoards(root, v))
-    parts.push(...buildGantoise(root, fans))
+    // The water mirrors the sky, and low above the horizon the trees round it (sky.ts).
+    parts.push(...buildGantoise(root, fans, realProps() ? skyEnvironment(v, clouds, 0.1) : null))
   }
   // Only the goals cast real shadows; stands, buildings, trees and fences don't need the
   // shadow pass (it was a large share of the drawing work).
@@ -353,7 +360,7 @@ function shadowFitter(sun: THREE.DirectionalLight, sunPos: [number, number, numb
   }
 }
 
-function addGoals(root: THREE.Group, glow = false): void {
+function addGoals(root: THREE.Group, glow = false, real = false): void {
   // Glow-in-the-dark: white posts glow violet under the blacklight.
   const white = glow ? fluoMat(FLUO.white, 0.55, 0.4) : std(0xf6f6f6, 0.4)
   const board = std(0x13233f, 0.7)
@@ -382,6 +389,12 @@ function addGoals(root: THREE.Group, glow = false): void {
     box(D, 0.46, 0.04, (sign * D) / 2, 0.23, PITCH.post, board)
     box(D, 0.46, 0.04, (sign * D) / 2, 0.23, -PITCH.post, board)
 
+    if (real) {
+      group.add(goalNet(sign, PITCH.post, H, D, H * 0.9, 0.46))
+      group.position.set(sign * PITCH.halfL, 0, 0)
+      root.add(group)
+      continue
+    }
     const pts: number[] = []
     const seg = (a: THREE.Vector3, b: THREE.Vector3) => pts.push(a.x, a.y, a.z, b.x, b.y, b.z)
     const step = 0.16

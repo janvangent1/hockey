@@ -1,8 +1,9 @@
 import * as THREE from 'three'
 import { PITCH } from '../sim/pitch'
-import { WEATHER } from '../sim/weather'
 import { endGroup, mulberry32, std, canvas2d, COURT_SPOTS, type Updatable, type Fan, house, chainLinkTexture } from './world-common'
 import { surface } from './surfaces'
+import { realProps } from './props'
+import { canalWater, dugout, facadeBox, facadeMaterial, floodlightMast, realHouse, STOREY, streetLight, wireMeshMaterial, wirePanel, type FacadeKind } from './scenery'
 
 /*
  * The Gantoise ground as on the aerial photos: the clubhouse and stand, the padel and tennis courts,
@@ -146,18 +147,18 @@ function farSpot(px: number, py: number): { d: number; s: number } {
  * the white school round a courtyard with a red roof; the long building with solar panels; the
  * white offices behind; Bleau, the climbing hall, and its low wing.
  */
-const FAR_BUILDINGS: { rect: [number, number, number, number]; h: number; wall: number; roof: number; turn?: number; windows?: number }[] = [
-  { rect: [115, 10, 330, 150], h: 15, wall: 0xd7dadd, roof: 0x8f969e, windows: 1 },
-  { rect: [330, 25, 540, 172], h: 12, wall: 0xcfd3d8, roof: 0x4d535b, windows: 1 },
-  { rect: [485, 0, 650, 85], h: 13, wall: 0xc9cdd2, roof: 0x474c54, windows: 2 },
-  { rect: [335, 150, 392, 190], h: 5, wall: 0xf0efe9, roof: 0x5a5f66, windows: 1 },
-  { rect: [555, 175, 700, 275], h: 7.5, wall: 0xf2f1ec, roof: 0x8c9198, windows: 2 },
-  { rect: [598, 192, 688, 240], h: 7.9, wall: 0xf2f1ec, roof: 0xa9523e },
-  { rect: [852, 70, 898, 260], h: 10, wall: 0xdfe0de, roof: 0x2b3545, turn: -0.86, windows: 3 },
-  { rect: [745, 0, 832, 60], h: 15, wall: 0xe6e6e2, roof: 0x5b6168, windows: 4 },
-  { rect: [832, 25, 1005, 95], h: 11, wall: 0xe6e6e2, roof: 0x5b6168, windows: 3 },
-  { rect: [1060, 100, 1150, 178], h: 16, wall: 0xeeeeec, roof: 0x2f3a4b, windows: 1 },
-  { rect: [1045, 178, 1150, 262], h: 6.5, wall: 0xd8dadb, roof: 0x8c9198, windows: 1 },
+const FAR_BUILDINGS: { rect: [number, number, number, number]; h: number; wall: number; roof: number; turn?: number; windows?: number; kind: FacadeKind }[] = [
+  { rect: [115, 10, 330, 150], h: 15, wall: 0xd7dadd, roof: 0x8f969e, windows: 1, kind: 'hall' },
+  { rect: [330, 25, 540, 172], h: 12, wall: 0xcfd3d8, roof: 0x4d535b, windows: 1, kind: 'hall' },
+  { rect: [485, 0, 650, 85], h: 13, wall: 0xc9cdd2, roof: 0x474c54, windows: 2, kind: 'grid' },
+  { rect: [335, 150, 392, 190], h: 5, wall: 0xf0efe9, roof: 0x5a5f66, windows: 1, kind: 'ribbon' },
+  { rect: [555, 175, 700, 275], h: 7.5, wall: 0xf2f1ec, roof: 0x8c9198, windows: 2, kind: 'school' },
+  { rect: [598, 192, 688, 240], h: 7.9, wall: 0xf2f1ec, roof: 0xa9523e, kind: 'school' },
+  { rect: [852, 70, 898, 260], h: 10, wall: 0xdfe0de, roof: 0x2b3545, turn: -0.86, windows: 3, kind: 'ribbon' },
+  { rect: [745, 0, 832, 60], h: 15, wall: 0xe6e6e2, roof: 0x5b6168, windows: 4, kind: 'offices' },
+  { rect: [832, 25, 1005, 95], h: 11, wall: 0xe6e6e2, roof: 0x5b6168, windows: 3, kind: 'offices' },
+  { rect: [1060, 100, 1150, 178], h: 16, wall: 0xeeeeec, roof: 0x2f3a4b, windows: 1, kind: 'hall' },
+  { rect: [1045, 178, 1150, 262], h: 6.5, wall: 0xd8dadb, roof: 0x8c9198, windows: 1, kind: 'ribbon' },
 ]
 
 /**
@@ -232,6 +233,12 @@ function addFarBank(root: THREE.Group, rand: () => number, bank: number, k: FarB
 
   // Buildings, square to the photo.
   const spots: { d: number; s: number; r: number }[] = []
+  const real = realProps() !== null
+  const facades = new Map<string, THREE.Material>()
+  const parapet = std(0xd9dad6, 0.85)
+  const rooftop = std(0x9ea3a8, 0.6, 0.4)
+  // Its own random numbers: the trees and cars below stay where they were.
+  const roofRand = mulberry32(9)
   for (const b of FAR_BUILDINGS) {
     const [x0, y0, x1, y1] = b.rect
     const c = farSpot((x0 + x1) / 2, (y0 + y1) / 2)
@@ -241,6 +248,30 @@ function addFarBank(root: THREE.Group, rand: () => number, bank: number, k: FarB
     const g = new THREE.Group()
     g.position.set(at(c.d), 0, c.s)
     g.rotation.y = FAR_TURN + (b.turn ?? 0)
+    if (real) {
+      // Realistic (scenery.ts): walls with storeys of windows, a flat roof behind a parapet with
+      // a few plant boxes on it. A hall's picture spans its whole height (high windows on top).
+      const wallMat = facades.get(`${b.kind}|${b.wall}`) ?? facadeMaterial(b.kind, b.wall)
+      facades.set(`${b.kind}|${b.wall}`, wallMat)
+      g.add(facadeBox(deep, b.h, long, wallMat, b.kind === 'hall' ? b.h : STOREY))
+      const roofMat = std(b.roof, 0.85)
+      const roof = new THREE.Mesh(new THREE.BoxGeometry(deep - 0.4, 0.2, long - 0.4), roofMat)
+      roof.position.y = b.h + 0.1
+      g.add(roof)
+      for (const [w, dd, x, z] of [[deep + 0.3, 0.3, 0, long / 2], [deep + 0.3, 0.3, 0, -long / 2], [0.3, long, deep / 2, 0], [0.3, long, -deep / 2, 0]]) {
+        const p = new THREE.Mesh(new THREE.BoxGeometry(w, 0.9, dd), parapet)
+        p.position.set(x, b.h + 0.45, z)
+        g.add(p)
+      }
+      for (let u = 0; u < Math.min(4, Math.floor(long / 15)); u++) {
+        const unit = new THREE.Mesh(new THREE.BoxGeometry(2.4, 1.4, 3.2), rooftop)
+        unit.position.set((roofRand() - 0.5) * (deep - 6), b.h + 0.8, (roofRand() - 0.5) * (long - 8))
+        g.add(unit)
+      }
+      root.add(g)
+      spots.push({ d: c.d, s: c.s, r: Math.hypot(long, deep) / 2 + 3 })
+      continue
+    }
     const body = new THREE.Mesh(new THREE.BoxGeometry(deep, b.h, long), std(b.wall, 0.85))
     body.position.y = b.h / 2
     const roof = new THREE.Mesh(new THREE.BoxGeometry(deep + 0.4, 0.5, long + 0.4), std(b.roof, 0.8))
@@ -366,15 +397,27 @@ function addSurroundings(
   flat(bike + 7.5, wx, z0, z1, verge)
   // Quay edges, and the Watersportbaan between them: a long, straight rowing canal.
   const bank = wx + WATER_WIDTH
-  box(0.8, 0.5, z1 - z0, wx, 0.05, 0, concrete)
-  box(0.8, 0.5, z1 - z0, bank, 0.05, 0, concrete)
-  const water = new THREE.Mesh(
-    new THREE.PlaneGeometry(WATER_WIDTH, 700),
-    new THREE.MeshStandardMaterial({ color: 0x2f5c63, roughness: 0.1, metalness: 0.15, envMapIntensity: 1.6 }),
-  )
-  water.rotation.x = -Math.PI / 2
-  water.position.set(wx + WATER_WIDTH / 2, -0.25, 0)
-  root.add(water)
+  if (realProps() !== null) {
+    // Realistic (scenery.ts): concrete quay walls with a coping, the water half a metre below
+    // the bank, mirroring the sky and the far bank, with drifting ripples.
+    for (const [x, dir] of [[wx, 1], [bank, -1]] as const) {
+      box(0.5, 1.2, z1 - z0, x + dir * 0.25, -0.5, 0, concreteDark)
+      box(0.7, 0.14, z1 - z0, x + dir * 0.3, 0.05, 0, concrete)
+    }
+    const water = canalWater(WATER_WIDTH, 700, waterSky)
+    water.position.set(wx + WATER_WIDTH / 2, -0.55, 0)
+    root.add(water)
+  } else {
+    box(0.8, 0.5, z1 - z0, wx, 0.05, 0, concrete)
+    box(0.8, 0.5, z1 - z0, bank, 0.05, 0, concrete)
+    const water = new THREE.Mesh(
+      new THREE.PlaneGeometry(WATER_WIDTH, 700),
+      new THREE.MeshStandardMaterial({ color: 0x2f5c63, roughness: 0.1, metalness: 0.15, envMapIntensity: 1.6 }),
+    )
+    water.rotation.x = -Math.PI / 2
+    water.position.set(wx + WATER_WIDTH / 2, -0.25, 0)
+    root.add(water)
+  }
   // The far bank: the Zuiderlaan with its trees and parked cars, Sport Vlaanderen, a school, Bleau
   // and the wood (see addFarBank).
   const farLand = new THREE.Mesh(new THREE.PlaneGeometry(420 - bank, 700), std(0x5b8a4a, 1))
@@ -383,8 +426,16 @@ function addSurroundings(
   farLand.receiveShadow = true
   root.add(farLand)
   addFarBank(root, rand, bank, { flat, ground, asphalt, paint, glass: m.glass, car: () => car(pick(), carGlass, under) })
-  // Street lights along the road.
+  // Street lights along the road. Realistic (scenery.ts): grey tapering poles with an LED head.
+  const lampPole = std(0x8d9196, 0.5, 0.6)
+  const lampFace = std(0xeef0f0, 0.3)
   for (let z = -150; z <= 150; z += 30) {
+    if (realProps() !== null) {
+      const l = streetLight(lampPole, lampFace)
+      l.position.set(lanesA + 8.2, 0, z)
+      root.add(l)
+      continue
+    }
     box(0.16, 8, 0.16, lanesA + 8.2, 4, z, black)
     box(1.6, 0.12, 0.3, lanesA + 7.5, 7.95, z, black)
   }
@@ -422,15 +473,43 @@ function addSurroundings(
     const h = 0.35 * (s + 1)
     box(84, h, 1, 0, h / 2, far + 0.6 + s, s % 2 ? concrete : concreteDark)
   }
-  const turfRoof = std(0x5c9d45, 0.95)
+  const realLook = realProps() !== null
+  // Realistic: the green roofs and banks in the lawn's photo surface (surfaces.ts).
+  const turfRoof = realLook ? surface('lawn', { color: 0x5f8f45, tile: 5, roughness: 1, normalScale: 0.6 }) : std(0x5c9d45, 0.95)
   const back = far + 3.6
   for (const px of [-32, -11, 11, 32]) {
     box(13, 3.2, 6, px, 1.6, back + 3, m.woodMat(13, 3.2))
     box(13.4, 0.3, 6.4, px, 3.35, back + 3, turfRoof)
+    if (realLook) {
+      // Fronts towards the pitch: a glazed door and windows in dark frames, a metal roof edge.
+      const fz = back - 0.02
+      box(13.5, 0.22, 0.08, px, 3.35, fz - 0.2, black)
+      for (const [wx, ww, wy, wh] of [[-4, 2.6, 1.7, 1.3], [0, 1.8, 1.2, 2.4], [4, 2.6, 1.7, 1.3]]) {
+        box(ww + 0.12, wh + 0.12, 0.05, px + wx, wy, fz, black)
+        box(ww - 0.04, wh - 0.04, 0.06, px + wx, wy, fz - 0.01, m.glass)
+      }
+    }
   }
-  // Grass banks between the pavilions, and a small white box on the halfway line.
-  for (const gx of [-21.5, 21.5]) box(8, 2.2, 6, gx, 1.1, back + 3, turfRoof)
-  box(8, 1.2, 6, 0, 0.6, back + 3, turfRoof)
+  // Grass banks between the pavilions, and a small white box on the halfway line. Realistic: banks
+  // that slope down towards the pitch.
+  const grassBank = (w: number, h: number, x: number) => {
+    if (!realLook) return box(w, h, 6, x, h / 2, back + 3, turfRoof)
+    const shape = new THREE.Shape()
+    shape.moveTo(0, 0)
+    shape.lineTo(6, 0)
+    shape.lineTo(6, h)
+    shape.lineTo(2.2, h)
+    shape.closePath()
+    const geo = new THREE.ExtrudeGeometry(shape, { depth: w, bevelEnabled: false })
+    // Shape x is the depth (away from the pitch, +z), extruded along x.
+    geo.rotateY(-Math.PI / 2)
+    geo.translate(x + w / 2, 0, back)
+    const mesh = new THREE.Mesh(geo, turfRoof)
+    root.add(mesh)
+    return mesh
+  }
+  for (const gx of [-21.5, 21.5]) grassBank(8, 2.2, gx)
+  grassBank(8, 1.2, 0)
   box(2.6, 2.4, 2.4, 0, 2.4, far + 1.8, std(0xf3f3f0, 0.6))
   box(2.2, 0.9, 0.06, 0, 2.6, far + 0.58, m.glass)
 
@@ -462,7 +541,24 @@ function addSurroundings(
     for (const pz of [-6.4, 6.4]) box(0.08, 1.07, 0.08, cx, 0.53, cz + pz, netPost)
   }
   /** A fenced block of courts: x0..x1, z0..z1. */
+  const wire = realProps() !== null ? wireMeshMaterial() : null
   const block = (x0: number, x1: number, z0: number, z1: number) => {
+    if (wire) {
+      // Realistic: green-coated wire mesh on round posts, with a rail along the top.
+      for (const [ax, az, bx, bz] of [[x0, z0, x1, z0], [x0, z1, x1, z1], [x0, z0, x0, z1], [x1, z0, x1, z1]]) {
+        root.add(wirePanel(ax, az, bx, bz, 3, wire))
+        const len = Math.hypot(bx - ax, bz - az)
+        const rail = box(ax === bx ? 0.05 : len, 0.05, ax === bx ? len : 0.05, (ax + bx) / 2, 3, (az + bz) / 2, fence)
+        rail.castShadow = false
+        const n = Math.max(1, Math.round(len / 3))
+        for (let k = 0; k <= n; k++) {
+          const p = new THREE.Mesh(new THREE.CylinderGeometry(0.03, 0.03, 3.05, 6), fence)
+          p.position.set(ax + ((bx - ax) * k) / n, 1.52, az + ((bz - az) * k) / n)
+          root.add(p)
+        }
+      }
+      return
+    }
     for (const [fx, fz, w, d] of [[(x0 + x1) / 2, z0, x1 - x0, 0.06], [(x0 + x1) / 2, z1, x1 - x0, 0.06], [x0, (z0 + z1) / 2, 0.06, z1 - z0], [x1, (z0 + z1) / 2, 0.06, z1 - z0]] as const) {
       box(w, 3, d, fx, 1.5, fz, fenceGlass)
     }
@@ -501,6 +597,15 @@ function addSurroundings(
     root.add(goal)
   }
   for (let fx = p2x - p2len / 2 - 2; fx <= p2x + p2len / 2 + 2.01; fx += 4) box(0.06, 3, 0.06, fx, 1.5, p2z + p2wid / 2 + 2, black)
+  if (wire) {
+    // Realistic: wire mesh between those posts, and tall ball-stop netting behind both goals.
+    root.add(wirePanel(p2x - p2len / 2 - 2, p2z + p2wid / 2 + 2, p2x + p2len / 2 + 2, p2z + p2wid / 2 + 2, 3, wire))
+    for (const sx of [-1, 1]) {
+      const x = p2x + sx * (p2len / 2 + 2)
+      root.add(wirePanel(x, p2z - p2wid / 2 - 2, x, p2z + p2wid / 2 + 2, 5, wire))
+      for (let fz = p2z - p2wid / 2 - 2; fz <= p2z + p2wid / 2 + 2.01; fz += (p2wid + 4) / 8) box(0.08, 5, 0.08, x, 2.5, fz, black)
+    }
+  }
   // Below it, a row of two more courts.
   const rowZ = p2z + p2wid / 2 + 13
   court(p2x - 18, rowZ)
@@ -556,8 +661,15 @@ function addSurroundings(
   }
 }
 
-export function buildGantoise(root: THREE.Group, fans: Fan[]): Updatable[] {
+/** What the water mirrors (see `buildGantoise`). */
+let waterSky: THREE.Texture | null = null
+
+/** `sky`: the sky as a panorama (sky.ts), for the water to mirror. */
+export function buildGantoise(root: THREE.Group, fans: Fan[], sky: THREE.Texture | null = null): Updatable[] {
+  waterSky = sky
   const rand = mulberry32(21)
+  /** The realistic scenery (scenery.ts) or the older, simpler one (quality levels 3 and up). */
+  const real = realProps() !== null
   // Cast concrete, timber cladding and precast walls as photo surfaces (surfaces.ts).
   const concrete = surface('concrete', { color: 0xd8d5cf, tile: 2.5 })
   const concreteDark = surface('concrete', { color: 0xbdb9b2, tile: 2.5 })
@@ -690,7 +802,16 @@ export function buildGantoise(root: THREE.Group, fans: Fan[]): Updatable[] {
   // --- Opposite side (z > 0): black fence, dugouts, trees and houses.
   const far = PITCH.halfW + 5.2
   rail(-PITCH.halfL - 4, PITCH.halfL + 4, far, 0)
+  const shell = new THREE.MeshStandardMaterial({ color: 0xdcebf2, roughness: 0.08, metalness: 0.1, transparent: true, opacity: 0.3, side: THREE.DoubleSide, depthWrite: false })
   for (const dx of [-9, 9]) {
+    if (real) {
+      // A curved polycarbonate shelter with bucket seats (scenery.ts), open to the pitch (-z).
+      const d = dugout(6, std(0x2a2d32, 0.5, 0.6), shell, std(0x1f4f9a, 0.55))
+      d.rotation.y = Math.PI
+      d.position.set(dx, 0, far - 1.5)
+      root.add(d)
+      continue
+    }
     const g = new THREE.Group()
     box(5, 0.08, 1.6, 0, 2.2, 0, new THREE.MeshStandardMaterial({ color: 0xcfe6f2, transparent: true, opacity: 0.45 }), g)
     for (const px of [-2.4, 2.4]) box(0.08, 2.2, 0.08, px, 1.1, 0.7, black, g)
@@ -708,12 +829,19 @@ export function buildGantoise(root: THREE.Group, fans: Fan[]): Updatable[] {
     root.add(t)
   }
   // The red-brick house with white trim, and neighbours, further back.
-  const brick = house(9, 8, 7.5, 0xa4523a, 0x3b2f2c)
+  // Realistic (scenery.ts): brick and rendered walls, tiled roofs, chimneys, framed windows.
+  const brick = real ? realHouse(9, 8, 6.2, { wall: 0x9a4a35, roof: 0x3b2f2c, brick: true, whiteTrim: true }, mulberry32(3)) : house(9, 8, 7.5, 0xa4523a, 0x3b2f2c)
   brick.position.set(-100, 0, far + 30)
   brick.rotation.y = Math.PI
   root.add(brick)
+  const styles = [
+    { wall: 0xe9e3d6, roof: 0x34383e, brick: false, whiteTrim: false },
+    { wall: 0xa85a40, roof: 0x5a3a30, brick: true, whiteTrim: true },
+    { wall: 0xd9d4c8, roof: 0x8a4a35, brick: false, whiteTrim: true },
+  ]
   for (let i = 0; i < 4; i++) {
-    const h = house(8, 7, 6 + rand() * 2, [0xe9e3d6, 0xd7e3ea, 0xb35a42][i % 3], 0x2f3640)
+    const hh = 6 + rand() * 2
+    const h = real ? realHouse(8, 7, hh - 0.8, styles[i % 3], mulberry32(4 + i)) : house(8, 7, hh, [0xe9e3d6, 0xd7e3ea, 0xb35a42][i % 3], 0x2f3640)
     h.position.set(-75 + i * 13, 0, far + 75 + rand() * 4)
     h.rotation.y = Math.PI
     root.add(h)
@@ -833,16 +961,21 @@ export function buildGantoise(root: THREE.Group, fans: Fan[]): Updatable[] {
 
   // --- Slim floodlight masts along both sides.
   const lampMat = new THREE.MeshBasicMaterial({ color: new THREE.Color(0xfff6dc).multiplyScalar(3), toneMapped: false })
+  const steel = std(0x9aa3ad, 0.45, 0.7)
+  const lampHousing = std(0x3a3f46, 0.55, 0.5)
   for (const [i, mx] of [-40, 0, 40].entries()) {
     for (const sz of [1, -1]) {
-      const g = new THREE.Group()
-      box(0.25, 22, 0.25, 0, 11, 0, std(0x9aa3ad, 0.5, 0.6), g)
-      box(2.6, 1.2, 0.3, 0, 22.4, 0, std(0x9aa3ad, 0.5, 0.6), g)
-      for (let r = 0; r < 2; r++) for (let c = 0; c < 4; c++) {
-        const l = new THREE.Mesh(new THREE.CircleGeometry(0.22, 10), lampMat)
-        l.position.set(-0.9 + c * 0.6, 22.1 + r * 0.55, -sz * 0.16)
-        l.rotation.y = sz > 0 ? Math.PI : 0
-        g.add(l)
+      // Realistic (scenery.ts): a tapering pole and a head of tipped LED floodlights.
+      const g = real ? floodlightMast(-sz, lampMat, steel, lampHousing) : new THREE.Group()
+      if (!real) {
+        box(0.25, 22, 0.25, 0, 11, 0, std(0x9aa3ad, 0.5, 0.6), g)
+        box(2.6, 1.2, 0.3, 0, 22.4, 0, std(0x9aa3ad, 0.5, 0.6), g)
+        for (let r = 0; r < 2; r++) for (let c = 0; c < 4; c++) {
+          const l = new THREE.Mesh(new THREE.CircleGeometry(0.22, 10), lampMat)
+          l.position.set(-0.9 + c * 0.6, 22.1 + r * 0.55, -sz * 0.16)
+          l.rotation.y = sz > 0 ? Math.PI : 0
+          g.add(l)
+        }
       }
       // On the far side the masts stand well back, behind the side-line camera.
       // On the far side they stand between the tennis courts and the second pitch, and at its edges.
@@ -857,23 +990,6 @@ export function buildGantoise(root: THREE.Group, fans: Fan[]): Updatable[] {
     houseLeft: MAIN_X - 14,
   })
 
-  // --- Big white clouds in the sky (as in the photos); grey rain clouds, none in the dark.
-  const cloudMat = WEATHER.rain
-    ? new THREE.MeshStandardMaterial({ color: 0x8d96a0, roughness: 1, emissive: 0x3a424b, fog: false })
-    : new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 1, emissive: 0x8a99aa, fog: false })
-  const blob = new THREE.IcosahedronGeometry(1, 1)
-  for (let i = 0; i < (WEATHER.night ? 0 : WEATHER.rain ? 14 : 9); i++) {
-    const a = rand() * Math.PI * 2
-    const cx = Math.cos(a) * (250 + rand() * 50)
-    const cz = Math.sin(a) * (240 + rand() * 50)
-    const cy = 90 + rand() * 30
-    for (let k = 0; k < 6; k++) {
-      const m = new THREE.Mesh(blob, cloudMat)
-      const s = 9 + rand() * 9
-      m.scale.set(s * 1.4, s * 0.8, s)
-      m.position.set(cx + (rand() - 0.5) * 30, cy + rand() * 8, cz + (rand() - 0.5) * 20)
-      root.add(m)
-    }
-  }
+  // The clouds are part of the sky (sky.ts).
   return [roadCars]
 }
