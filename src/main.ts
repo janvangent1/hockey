@@ -870,6 +870,7 @@ const quality = new AutoQuality(
   {
     apply(level) {
       appliedLevel = level
+      post.level = level
       const shadows = level < NO_SHADOW_LEVEL
       if (renderer.shadowMap.enabled !== shadows) {
         renderer.shadowMap.enabled = shadows
@@ -912,7 +913,7 @@ window.addEventListener('resize', () => {
   resize()
 })
 
-const perf = new PerfMeter(app, renderer, () => quality, () => post.gpu, () => online.networkLine() + inputLine() + announcer.statusLine())
+const perf = new PerfMeter(app, renderer, () => quality, () => post.gpu, () => online.networkLine() + inputLine() + announcer.statusLine() + `\nnabewerking: ${post.summary}`)
 adviseGpu(hud, () => perf.gpuName())
 
 /** The input line under F: which device plays, and whether mouse movements arrive while running. */
@@ -1101,6 +1102,7 @@ function frame(now: number): void {
   if (racket.active) {
     // Tennis or padel: its own little loop; the hockey match waits.
     racket.frame(dt, actions)
+    post.focus = null
     hud.showTip(null, controls.lastDevice)
     leaveLesson()
     hud.showLearn('')
@@ -1225,9 +1227,12 @@ function frame(now: number): void {
   actors.knocks.length = 0
   const playersMs = performance.now() - ta
   zoneView.update(match, dt, role === null && g.menuMode === null && !replay.playing && match.introAt < 0 && !match.celebrating)
+  // Close cameras (replay, line-up, celebration) keep their subject sharp and soften the rest.
+  let closeCamera = false
   if (replay.playing) {
     camera.replay(shown, dt, replay.spot, replayJustStarted)
     replayJustStarted = false
+    closeCamera = true
   } else if (debug.cam) {
     const [x, y, z, tx, ty, tz] = debug.cam
     const p = match.players[match.controlled]
@@ -1236,9 +1241,14 @@ function frame(now: number): void {
   } else if (g.menuMode === 'start' && !role) {
     // Start menu: a drone flying round the ground behind the menu (it stops on slow computers).
     camera.overview(dt, frameMs)
-  } else if (match.introAt >= 0 && match.introAt < INTRO.lineTo) camera.intro(match, dt)
-  else if (match.celebrating && match.scorerIndex >= 0) camera.celebrate(match, dt)
-  else camera.update(match, dt, actors.umpireFocus())
+  } else if (match.introAt >= 0 && match.introAt < INTRO.lineTo) {
+    camera.intro(match, dt)
+    closeCamera = match.introAt >= INTRO.walkTo
+  } else if (match.celebrating && match.scorerIndex >= 0) {
+    camera.celebrate(match, dt)
+    closeCamera = true
+  } else camera.update(match, dt, actors.umpireFocus())
+  post.focus = closeCamera ? camera.focusDistance() : null
   actors.setCamera(camera.camera.position)
   world.update(dt, shown, camera.camera)
   hud.update(match, controls.lastDevice, controls.padConnected)
