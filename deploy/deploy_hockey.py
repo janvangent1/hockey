@@ -5,7 +5,7 @@ The match is built on this PC (Vite). The Pi only serves the files,
 on 127.0.0.1:8766 via systemd.
 
 Two targets: Live (hockey.jbouquet.be, service "hockey") and Test
-(devhockey.jbouquet.be, service "hockey-dev" on 127.0.0.1:8767). Each has
+(devhockey.jbouquet.be, service "hockey-dev" on 127.0.0.1:8768). Each has
 its own folder, port, admin password and data, so a test deploy (for
 example of the "realistic" branch) never touches the live site.
 
@@ -71,7 +71,7 @@ TARGETS = {
     "test": {
         "label": "Test",
         "service": "hockey-dev",
-        "port": 8767,
+        "port": 8768,  # (8767 is taken by another program on the Pi)
         "domain": "devhockey.jbouquet.be",
         "remote_dir": "/home/pi/hockey-dev",
         "env_file": "/etc/hockey-dev.env",

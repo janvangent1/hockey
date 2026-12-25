@@ -84,13 +84,13 @@ At the top of the window, **Target** picks where a deploy goes:
 |---|---|---|
 | Public name | `hockey.jbouquet.be` | `devhockey.jbouquet.be` |
 | Service | `hockey` | `hockey-dev` |
-| Port on the Pi | `8766` | `8767` |
+| Port on the Pi | `8766` | `8768` |
 | Folder | `/home/pi/hockey` | `/home/pi/hockey-dev` |
 | Admin password | `/etc/hockey.env` | `/etc/hockey-dev.env` |
 
 Each target keeps its own folder, port, admin password and data (statistics, leaderboard), so a test deploy never touches the live site. The window refuses to give both targets the same folder or port, and it watches the live service during a test deploy (and the other way round). The site is built from the branch checked out on this PC; the window shows it. To try a branch such as `realistic`, check it out, pick **Test**, and press **Deploy and start**. Deploying a branch other than `main` to **Live** asks for confirmation first.
 
-The test hostname is added once in Cloudflare, the same way as the live one (see above), with **Subdomain** `devhockey` and **URL** `localhost:8767`.
+The test hostname is added once in Cloudflare, the same way as the live one (see above), with **Subdomain** `devhockey` and **URL** `localhost:8768`.
 
 The window remembers the last settings in `deploy/deploy_config.json`, including the SSH and admin passwords. That file is gitignored.
 
