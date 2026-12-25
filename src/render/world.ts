@@ -18,6 +18,10 @@ import { addBoards, addCrowd } from './stands'
 import { buildGantoise, waterX } from './club'
 import { addSideBoards, buildHall } from './hall'
 import { FLUO, fluoMat, glowing } from './glow'
+import { useEnvironment } from './envlight'
+
+/** How much of the venue's hemisphere light stays while the environment lights the scene. */
+const HEMI_WITH_ENV = 0.1
 
 /*
  * The world round the match: the pitch, the goals, the light and the weather, and the venue,
@@ -53,15 +57,17 @@ function weatherVenue(v: Venue): Venue {
       skyHorizon: WEATHER.rain ? 0x1d2536 : 0x18233d,
       fog: WEATHER.rain ? 0x161d2b : 0x0f1729,
       sun: 0xf2f5ff,
-      sunIntensity: WEATHER.rain ? 2.2 : 2.6,
+      sunIntensity: WEATHER.rain ? 1.9 : 2.2,
       // The floodlights stand along both sides; together they light from high above.
       sunPos: [6, 78, -20],
       hemi: 0x9db0dc,
       hemiIntensity: 0.34,
+      env: 0.6,
+      fill: 1.0,
       surround: 0x2c3d2a,
     }
   }
-  return { ...v, skyTop: 0x5d6875, skyHorizon: 0xaab3bc, fog: 0x9fa8b1, sun: 0xe6ecf2, sunIntensity: 1.15, hemi: 0xd0d8e2, hemiIntensity: 0.95 }
+  return { ...v, skyTop: 0x5d6875, skyHorizon: 0xaab3bc, fog: 0x9fa8b1, sun: 0xe6ecf2, sunIntensity: 1.0, hemi: 0xd0d8e2, hemiIntensity: 0.95, env: 0.75, fill: 0 }
 }
 
 /**
@@ -82,6 +88,9 @@ function glowVenue(v: Venue): Venue {
     sunIntensity: 0.75,
     hemi: 0x6a45ff,
     hemiIntensity: 0.45,
+    // Only the ring of blacklight tubes (envlight.ts).
+    env: 1,
+    fill: 0.25,
     lines: '#f2ff4a',
   }
 }
@@ -89,8 +98,10 @@ function glowVenue(v: Venue): Venue {
 export function buildWorld(scene: THREE.Scene, opponent: OpponentTeam): World {
   const glow = glowing()
   const v = MODE.indoor ? (glow ? glowVenue(VENUES.hall) : VENUES.hall) : weatherVenue(VENUES.gantoise)
-  // The soft studio light everything gets (post.ts): almost none in the dark hall.
-  scene.environmentIntensity = glow ? 0.03 : 0.2
+  // The light from the sky and its reflections (envlight.ts): a real sky by day, an overcast in
+  // the rain, the floodlights in the evening, the lamps of the hall (almost none in the dark one).
+  useEnvironment(scene, glow ? 'glow' : MODE.indoor ? 'hall' : WEATHER.night ? 'night' : WEATHER.rain ? 'rain' : 'day')
+  scene.environmentIntensity = v.env
   OPP.shirt = opponent.shirt
   OPP.text = opponent.name.toUpperCase()
   OPP.fg = opponent.number
@@ -105,8 +116,11 @@ export function buildWorld(scene: THREE.Scene, opponent: OpponentTeam): World {
   const clouds = !MODE.indoor && !WEATHER.night ? skyLook(WEATHER.rain) : null
   root.add(skyDome(v, clouds))
 
-  // Light bouncing up from the blue turf tints the players' undersides blue, as on a real pitch.
-  root.add(new THREE.HemisphereLight(v.hemi, 0x1d3f7c, v.hemiIntensity))
+  // The sky's light now comes from the environment (whose ground is the blue turf, so the players'
+  // undersides still turn a little blue). The hemisphere light stays for the cheap stadium
+  // materials from LAMBERT_LEVEL, which don't take the environment (see setDetail).
+  const hemi = new THREE.HemisphereLight(v.hemi, 0x1d3f7c, v.hemiIntensity * HEMI_WITH_ENV)
+  root.add(hemi)
   const sun = new THREE.DirectionalLight(v.sun, v.sunIntensity)
   sun.position.set(...v.sunPos)
   sun.castShadow = true
@@ -123,8 +137,10 @@ export function buildWorld(scene: THREE.Scene, opponent: OpponentTeam): World {
   root.add(sun)
   root.add(sun.target)
   const fitShadow = shadowFitter(sun, v.sunPos)
-  const fill = new THREE.DirectionalLight(glow ? 0x8a5cff : 0xbcd4ff, glow ? 0.25 : !MODE.indoor && WEATHER.night ? 0.22 : 0.5)
-  fill.position.set(40, 30, -30)
+  const fill = new THREE.DirectionalLight(glow ? 0x8a5cff : !MODE.indoor && WEATHER.night ? 0xf2f5ff : 0xbcd4ff, v.fill)
+  // In the evening it is the floodlights on the far side (the sun stands for the near ones).
+  if (!MODE.indoor && WEATHER.night) fill.position.set(-8, 45, 75)
+  else fill.position.set(40, 30, -30)
   root.add(fill)
 
   // Outdoors the land ends at the quay of the Watersportbaan, east of the pitch; the water starts there.
@@ -150,10 +166,11 @@ export function buildWorld(scene: THREE.Scene, opponent: OpponentTeam): World {
       map: pitchTexture(v),
       // Water-based hockey turf has a soft sheen where the sun catches it; in the rain it shines.
       // Outdoors on computers the sheen comes in patches (turfSheenMap: 0.7 to 1, 0.85 on average).
-      roughness: (MODE.indoor ? 0.6 : WEATHER.rain ? 0.3 : 0.66) / (sheen ? 0.85 : 1),
+      // The hall's floor is a smooth sheet with a satin shine: the lamps show in it.
+      roughness: (MODE.indoor ? 0.42 : WEATHER.rain ? 0.3 : 0.66) / (sheen ? 0.85 : 1),
       roughnessMap: sheen,
       normalMap: turfNormalMap(),
-      normalScale: new THREE.Vector2(0.45, 0.45),
+      normalScale: new THREE.Vector2(0.32, 0.32),
     }),
   )
   if (glow) {
@@ -210,7 +227,7 @@ export function buildWorld(scene: THREE.Scene, opponent: OpponentTeam): World {
     const id = o.userData.bake
     if (typeof id === 'string') void applyBake(o as THREE.Group, id, shadeStrength).then((ok) => (baked[id] = ok))
   })
-  if (import.meta.env.DEV) Object.assign(window, { bakeExport: () => exportBakeGroups(root), baked, worldRoot: root })
+  if (import.meta.env.DEV) Object.assign(window, { bakeExport: () => exportBakeGroups(root), baked, worldRoot: root, lights: { sun, hemi, fill } })
 
   let simple = false
   return {
@@ -218,6 +235,11 @@ export function buildWorld(scene: THREE.Scene, opponent: OpponentTeam): World {
     courts: { tennis: [...COURT_SPOTS.tennis], padel: [...COURT_SPOTS.padel] },
     setDetail(level) {
       for (const p of parts) p.setDetail?.(level)
+      // The cheap materials take no light from the environment: the hemisphere light takes over
+      // (the players keep theirs, so the environment only gets weaker).
+      const cheap = level >= LAMBERT_LEVEL
+      hemi.intensity = v.hemiIntensity * (cheap ? 0.85 : HEMI_WITH_ENV)
+      scene.environmentIntensity = v.env * (cheap ? 0.4 : 1)
       // Sharper shadows at ultra; the shadow map is made again at the new size. 3072 (2.25 times
       // the texels) rather than 4096 (4 times): most of the gain for about half the extra work.
       const shadowSize = level < 0 ? 3072 : 2048

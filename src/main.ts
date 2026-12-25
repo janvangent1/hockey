@@ -170,7 +170,7 @@ const rendererReady: Promise<unknown> = GFX.webgpu ? (renderer as unknown as { i
 // Tablets have very sharp screens but modest graphics chips: draw at 1:1 there.
 renderer.setPixelRatio(isTouchDevice() ? 1 : Math.min(window.devicePixelRatio, 1.25))
 renderer.outputColorSpace = THREE.SRGBColorSpace
-renderer.toneMapping = THREE.ACESFilmicToneMapping
+renderer.toneMapping = THREE.NeutralToneMapping
 renderer.toneMappingExposure = 0.92
 renderer.shadowMap.enabled = true
 renderer.shadowMap.type = THREE.PCFShadowMap
@@ -458,6 +458,8 @@ if (import.meta.env.DEV) {
   Object.defineProperty(window, 'racket', { get: () => racket.current })
   ;(window as unknown as { sound?: Sound; replay?: Replay }).sound = sound
   ;(window as unknown as { replay?: Replay }).replay = replay
+  // For tuning the light and the tone mapping from the console.
+  Object.assign(window, { renderer, scene })
 }
 
 /** Development, with ?tests: the rule checks, once the menu is on screen. */
