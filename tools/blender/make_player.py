@@ -50,7 +50,7 @@ KINDS = {
         "skin": "skins/young_caucasian_female/young_caucasian_female.mhmat",
         # Buns are the slicked-back cap with a knot (see `add_knots`).
         "hair": {"ponytail": "ponytail01", "long": "long01", "bun": "short04"},
-        "eyebrows": "eyebrows/eyebrow010/eyebrow010.mhclo",
+        "eyebrows": "eyebrows/eyebrow008/eyebrow008.mhclo",  # full and arched (the thin 010 vanished)
         "leg": 0.3,  # under the skirt (src/render/body.ts) the shorts stop high on the thigh
     },
 }
@@ -704,7 +704,7 @@ def skin_base(rig, body):
 
 
 def add_knots(rig):
-    """Buns: a knot of hair at the back of the head on the slicked-back cap (one, or two side by
+    """Buns: a knot of hair high on the crown (as the club's players wear it) on the slicked-back cap (one, or two side by
     side), carried by the head. Plain meshes: the game colours them like the hair."""
     cap = bpy.data.objects.get("hair_bun")
     if not cap:
@@ -712,7 +712,7 @@ def add_knots(rig):
     cw = [cap.matrix_world @ v.co for v in cap.data.vertices]
     top = max(c.z for c in cw)
     back = max(c.y for c in cw)
-    for name, spots, r in (("hair_bun_knot", [(0.0, back - 0.03, top - 0.07)], 0.042), ("hair_buns_knots", [(-0.05, back - 0.045, top - 0.045), (0.05, back - 0.045, top - 0.045)], 0.034)):
+    for name, spots, r in (("hair_bun_knot", [(0.0, back - 0.07, top - 0.012)], 0.042), ("hair_buns_knots", [(-0.05, back - 0.045, top - 0.045), (0.05, back - 0.045, top - 0.045)], 0.034)):
         bm = bmesh.new()
         for x, y, z in spots:
             geom = bmesh.ops.create_uvsphere(bm, u_segments=14, v_segments=9, radius=r)
@@ -1301,6 +1301,8 @@ def main():
             o.parent = rig
     grey_hair(rig)
     skin_base(rig, body)
+    # Colour in the cheeks; the skin base from the face alone (faces.py).
+    faces.warm_skin(rig, body, colour_images, pixels, replace_image)
     add_knots(rig)
     if a.kind == "male":
         add_beards(rig, body)

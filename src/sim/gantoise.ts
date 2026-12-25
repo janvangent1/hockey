@@ -1,4 +1,4 @@
-import type { Face, Look } from './looks'
+import type { EyeColor, Face, Look } from './looks'
 
 /*
  * The real first teams of Gantoise, Heren 1 and Dames 1, as on the Carlsberg 0.0 Hockey League
@@ -20,6 +20,8 @@ export interface SquadMember {
   look?: Look
   /** The face shape for the realistic model, matched to the photo by eye (see looks.ts FACE_AXES). */
   face?: Face
+  /** Iris colour, from the photo. */
+  eyes?: EyeColor
 }
 
 const look = (skin: number, hair: Look['hair'], hairColor: number, beard?: Look['beard']): Look => (beard ? { skin, hair, hairColor, beard } : { skin, hair, hairColor })
@@ -51,25 +53,25 @@ export const HEREN_1: SquadMember[] = [
 
 /** Dames 1. */
 export const DAMES_1: SquadMember[] = [
-  { name: 'De Ryck', full: 'Pauline De Ryck', number: 1, line: 'GK', look: look(0xe8ac8a, 'ponytail', 0x412a22) },
-  { name: 'Asselman', full: 'Anouck Asselman', number: 31, line: 'GK', look: look(0xe6b18f, 'long', 0x3a2518) },
-  { name: 'Brasseur', full: 'Hélène Brasseur', number: 19, line: 'D', look: look(0xfbd6b1, 'bun', 0x422d1f) },
-  { name: 'Cuffez', full: 'Ilke Cuffez', number: 5, line: 'D', look: look(0xe9b69a, 'ponytail', 0xc6a06c) },
-  { name: 'A. Vanden Borre', full: 'Anne-Sophie Vanden Borre', number: 15, line: 'D', look: look(0xebbc9e, 'bun', 0x8c6446) },
-  { name: 'S. Vanden Borre', full: 'Stephanie Vanden Borre', number: 22, line: 'D', look: look(0xf5c59a, 'ponytail', 0x5a3c22) },
-  { name: 'Fernandez', full: 'Guadelupe Fernandez Lacort', number: 14, line: 'M', look: look(0xe5ab83, 'ponytail', 0x271c18) },
-  { name: 'Gerniers', full: 'Alix Gerniers', number: 13, line: 'M', look: look(0xe1a07e, 'ponytail', 0x593c2e) },
-  { name: 'Van den Abeele', full: 'Fee Van den Abeele', number: 7, line: 'M', look: look(0xe7a786, 'ponytail', 0x31231e) },
-  { name: 'Vizcaino', full: 'Meritxell Vizcaino', number: 21, line: 'M', look: look(0xe3ae84, 'ponytail', 0x2d211c) },
-  { name: 'Toccalino', full: 'Sofia Poy Toccalino', number: 99, line: 'M', look: look(0xf6c697, 'ponytail', 0x4a3424) },
-  { name: 'Van Hecke', full: 'Louise Van Hecke', number: 32, line: 'M', look: look(0xe7a984, 'bun', 0xc4a27a) },
-  { name: 'Ballenghien', full: 'Ambre Ballenghien', number: 30, line: 'A', look: look(0xc68c58, 'bun', 0x2a1a10) },
-  { name: 'Granatto', full: 'Vicky Granatto', number: 8, line: 'A', look: look(0xe3a47c, 'bun', 0x120d0c) },
-  { name: 'Matthysen', full: 'Alexine Matthysen', number: 16, line: 'A', look: look(0xe7ab82, 'ponytail', 0x664232) },
-  { name: 'Steenbeke', full: 'Roseline Steenbeke', number: 4, line: 'A', look: look(0xeec3a8, 'ponytail', 0x8a5034) },
-  { name: 'Van de Velde', full: 'Lies Van de Velde', number: 26, line: 'A', look: look(0xf1bf9d, 'ponytail', 0xc29660) },
-  { name: 'Van Remortel', full: 'Alexi Van Remortel', number: 20, line: 'A', look: look(0xedb18f, 'ponytail', 0x4c3329) },
-  { name: 'Verbeerst', full: 'Charlotte Verbeerst', number: 18, line: 'A', look: look(0xeab698, 'ponytail', 0x452d24) },
-  { name: 'Verhaeghe', full: 'Romanie Verhaeghe', number: 17, line: 'A', look: look(0xe8b49a, 'ponytail', 0x9a6a4a) },
-  { name: 'Verhees', full: 'Emilie Verhees', number: 12, line: 'A', look: look(0xebb79e, 'ponytail', 0x3c2b26) },
+  { name: 'De Ryck', full: 'Pauline De Ryck', number: 1, line: 'GK', look: look(0xe8ac8a, 'ponytail', 0x412a22), face: { full: -0.2, jaw: -0.2, cheeks: 0.2, nose: 0.2, lips: -0.4, brows: -0.3, smile: 0.25 }, eyes: 'hazel' },
+  { name: 'Asselman', full: 'Anouck Asselman', number: 31, line: 'GK', look: look(0xe6b18f, 'long', 0x3a2518), face: { full: 0.8, jaw: 0.4, chin: -0.6, cheeks: 0.6, nose: -0.2, lips: 0.2, mouth: 0.5, eyes: 0.2, smile: 0.8 }, eyes: 'blue' },
+  { name: 'Brasseur', full: 'Hélène Brasseur', number: 19, line: 'D', look: look(0xeebc98, 'bun', 0x422d1f), face: { full: 0.2, jaw: 0.6, chin: -0.2, nose: 0.1, lips: 0.4, brows: -0.4, smile: 0.25 }, eyes: 'brown' },
+  { name: 'Cuffez', full: 'Ilke Cuffez', number: 5, line: 'D', look: { ...look(0xe9b69a, 'ponytail', 0xc6a06c), brows: 0x9a7a58 }, face: { full: 0.7, jaw: 0.5, chin: -0.4, cheeks: 0.4, nose: -0.2, eyes: -0.4, brows: 0.2, smile: 0.25 }, eyes: 'blue' },
+  { name: 'A. Vanden Borre', full: 'Anne-Sophie Vanden Borre', number: 15, line: 'D', look: look(0xebbc9e, 'bun', 0x8c6446), face: { full: 0.5, jaw: 0.2, chin: -0.5, cheeks: 0.6, nose: -0.2, mouth: 0.6, smile: 0.9 }, eyes: 'blue' },
+  { name: 'S. Vanden Borre', full: 'Stephanie Vanden Borre', number: 22, line: 'D', look: look(0xf5c59a, 'ponytail', 0x5a3c22), face: { full: -0.8, jaw: -0.4, chin: 0.5, cheeks: -0.4, nose: 0.4, lips: -0.5, eyes: -0.2, smile: 0.25 }, eyes: 'hazel' },
+  { name: 'Fernandez', full: 'Guadelupe Fernandez Lacort', number: 14, line: 'M', look: look(0xe5ab83, 'ponytail', 0x271c18), face: { chin: -0.2, cheeks: 0.5, lips: 0.3, mouth: 0.5, brows: -0.2, smile: 0.9 }, eyes: 'brown' },
+  { name: 'Gerniers', full: 'Alix Gerniers', number: 13, line: 'M', look: look(0xe1a07e, 'ponytail', 0x7a5a40), face: { full: 0.4, jaw: 0.5, chin: -0.3, cheeks: 0.7, nose: 0.1, mouth: 0.6, smile: 0.8 }, eyes: 'grey' },
+  { name: 'Van den Abeele', full: 'Fee Van den Abeele', number: 7, line: 'M', look: look(0xe7a786, 'ponytail', 0x31231e), face: { jaw: -0.4, chin: 0.2, cheeks: 0.5, brows: -0.2, smile: 0.25 }, eyes: 'green' },
+  { name: 'Vizcaino', full: 'Meritxell Vizcaino', number: 21, line: 'M', look: look(0xe3ae84, 'ponytail', 0x2d211c), face: { full: -0.7, jaw: -0.2, chin: 0.4, cheeks: 0.6, nose: 0.5, bridge: 0.4, lips: -0.3, brows: -0.3, smile: 0.25 }, eyes: 'brown' },
+  { name: 'Toccalino', full: 'Sofia Poy Toccalino', number: 99, line: 'M', look: look(0xf6c697, 'ponytail', 0x4a3424), face: { full: -0.6, jaw: -0.5, chin: 0.5, nose: 0.4, bridge: 0.2, lips: -0.2, eyes: -0.1, smile: 0.25 }, eyes: 'hazel' },
+  { name: 'Van Hecke', full: 'Louise Van Hecke', number: 32, line: 'M', look: { ...look(0xe7a984, 'bun', 0xc4a27a), brows: 0x9c7c5c }, face: { full: 0.4, jaw: 0.2, chin: -0.3, nose: -0.2, mouth: -0.3, eyes: 0.1, brows: 0.1, smile: 0.25 }, eyes: 'blue' },
+  { name: 'Ballenghien', full: 'Ambre Ballenghien', number: 30, line: 'A', look: look(0xb9804f, 'bun', 0x1a120c), face: { chin: -0.1, cheeks: 0.4, bridge: -0.4, nostrils: 0.7, lips: 0.8, brows: -0.1, smile: 0.25 }, eyes: 'brown' },
+  { name: 'Granatto', full: 'Vicky Granatto', number: 8, line: 'A', look: look(0xe3a47c, 'bun', 0x120d0c), face: { full: -0.1, cheeks: 0.5, nose: 0.2, lips: 0.3, mouth: 0.4, brows: 0.3, smile: 0.6 }, eyes: 'brown' },
+  { name: 'Matthysen', full: 'Alexine Matthysen', number: 16, line: 'A', look: look(0xe7ab82, 'ponytail', 0x3a2820), face: { jaw: -0.4, chin: 0.1, cheeks: 0.5, lips: 0.4, eyes: 0.2, brows: -0.3, smile: 0.25 }, eyes: 'hazel' },
+  { name: 'Steenbeke', full: 'Roseline Steenbeke', number: 4, line: 'A', look: look(0xeec3a8, 'ponytail', 0x8a5034), face: { full: 0.6, jaw: 0.1, chin: -0.4, cheeks: 0.3, nose: -0.4, mouth: -0.2, smile: 0.25 }, eyes: 'blue' },
+  { name: 'Van de Velde', full: 'Lies Van de Velde', number: 26, line: 'A', look: { ...look(0xf1bf9d, 'ponytail', 0xc29660), brows: 0x8a6a48 }, face: { full: 0.6, jaw: 0.7, chin: -0.1, cheeks: 0.3, eyes: -0.3, smile: 0.25 }, eyes: 'blue' },
+  { name: 'Van Remortel', full: 'Alexi Van Remortel', number: 20, line: 'A', look: look(0xedb18f, 'ponytail', 0x4c3329), face: { full: -0.3, jaw: -0.3, chin: -0.2, cheeks: 0.2, eyes: 0.1, brows: -0.2, smile: 0.25 }, eyes: 'green' },
+  { name: 'Verbeerst', full: 'Charlotte Verbeerst', number: 18, line: 'A', look: look(0xeab698, 'ponytail', 0x452d24), face: { full: 0.6, jaw: 0.3, chin: -0.3, cheeks: 0.4, nose: -0.2, eyes: -0.1, brows: -0.5, smile: 0.25 }, eyes: 'grey' },
+  { name: 'Verhaeghe', full: 'Romanie Verhaeghe', number: 17, line: 'A', look: look(0xe8b49a, 'ponytail', 0x9a6a4a), face: { full: 0.5, jaw: 0.2, chin: -0.3, nose: -0.2, eyes: 0.3, smile: 0.25 }, eyes: 'blue' },
+  { name: 'Verhees', full: 'Emilie Verhees', number: 12, line: 'A', look: look(0xebb79e, 'ponytail', 0x3c2b26), face: { full: -0.2, jaw: -0.1, chin: 0.1, nose: 0.1, eyes: 0.2, brows: -0.4, smile: 0.25 }, eyes: 'grey' },
 ]

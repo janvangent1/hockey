@@ -2,7 +2,7 @@ import * as THREE from 'three'
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js'
 import { GFX } from './gfx'
 import { drawShirt, drawShorts, gantoiseKit, type KitDesign } from './kit'
-import { FACE_AXES, type Face, type HairStyle } from '../sim/looks'
+import { EYE_COLORS, FACE_AXES, type EyeColor, type Face, type HairStyle } from '../sim/looks'
 
 /*
  * The realistic players: MakeHuman bodies built in Blender (tools/blender/make_player.py) with a
@@ -35,6 +35,8 @@ export interface RealLook {
   face?: Face
   /** Eyebrow colour (default: the hair colour). */
   brows?: number
+  /** The colour of the irises (default: the model's own red-brown map). */
+  eyes?: EyeColor
   keeper: boolean
   /** Keeper only: the colour of the pads (leg guards, kickers, gloves, blocker). */
   gear?: number
@@ -47,6 +49,9 @@ export interface RealLook {
 
 /** The grey hair textures average 0.75 (sRGB) where there is hair: in linear light this. */
 const HAIR_GREY = 0.522
+
+/** How much the skin lights itself, as a fraction of its colour (warm: red scatters furthest). */
+const SKIN_GLOW: [number, number, number] = [0.07, 0.035, 0.025]
 
 /** Which hair mesh shows each style, per body; knots are added on top for buns. */
 const HAIR_MESH: Record<'male' | 'female', Record<HairStyle, string>> = {
@@ -87,14 +92,21 @@ function prepare(scene: THREE.Object3D): { bodyName: string; skin: THREE.Texture
       bodyName = mesh.name
       skin = m.map
     }
-    // MakeHuman exports every material as blended. Only hair, brows and lashes need their alpha,
-    // and those as a cut-off: blending sorts badly (the hair vanished behind the head).
+    // MakeHuman exports every material as blended. Only hair, brows and lashes need their alpha.
+    // The hair as a cut-off: blending sorts badly (the hair vanished behind the head). Brows and
+    // lashes lie on the face, in front of everything they could sort against: blended, with
+    // soft edges (cut off, the lashes stood out as hard black spikes, the brows as painted).
     const strands = /^hair_(?!.*knot)|eyebrow|eyelash/.test(mesh.name)
-    m.transparent = false
-    m.depthWrite = true
-    m.alphaTest = strands ? 0.5 : 0
+    const fine = /eyebrow|eyelash/.test(mesh.name)
+    m.transparent = fine
+    m.depthWrite = !fine
+    m.alphaTest = fine ? 0.04 : strands ? 0.5 : 0
+    if (fine) {
+      m.opacity = /eyelash/.test(mesh.name) ? 0.75 : 0.9
+      mesh.renderOrder = 1
+    }
     if (strands) m.side = THREE.DoubleSide
-    m.roughness = Math.max(m.roughness, strands ? 0.7 : 0.55)
+    m.roughness = Math.max(m.roughness, strands ? 0.7 : 0.6)
     m.metalness = 0
   })
   return { bodyName, skin, skinBase }
@@ -199,6 +211,12 @@ export function dressReal(t: RealTemplate, kind: 'male' | 'female', look: RealLo
   if (n === bodyName) {
     const m = mat.clone()
     m.color.setRGB(...tone)
+    // Light scattered under the skin: shadowed parts (eye sockets, under the chin) stay warm
+    // instead of taking the blue of the sky and the turf. Not in the dark hall.
+    if (!look.glow) {
+      m.emissiveMap = m.map
+      m.emissive.setRGB(tone[0] * SKIN_GLOW[0], tone[1] * SKIN_GLOW[1], tone[2] * SKIN_GLOW[2])
+    }
     mesh.material = m
     mesh.castShadow = true
     return 'body'
@@ -273,7 +291,53 @@ export function dressReal(t: RealTemplate, kind: 'male' | 'female', look: RealLo
     m.color.set(look.brows ?? look.hairColor).multiplyScalar(1 / HAIR_GREY)
     mesh.material = m
   }
+  if (/low-poly|high-poly/.test(n) && look.eyes) mesh.material = eyeMaterial(mat, EYE_COLORS[look.eyes])
   return 'detail'
+}
+
+/**
+ * The eyes with irises of another colour. The model's eye map has a brown iris and a black pupil
+ * on a white eyeball: what is dark (the iris, by its brightness) takes the colour, keeping its
+ * pattern; the white and the pupil stay. One material per colour.
+ */
+const eyeMaterials = new Map<number, THREE.Material>()
+function eyeMaterial(src: THREE.MeshStandardMaterial, iris: number): THREE.Material {
+  let m = eyeMaterials.get(iris)
+  if (m) return m
+  const c = new THREE.Color(iris)
+  // How bright the brown iris of the map is on average (linear), to keep its pattern.
+  const IRIS = 0.06
+  if (GFX.webgpu && GFX.gpu && GFX.tsl) {
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    const T = GFX.tsl as any
+    const n = new GFX.gpu.MeshStandardNodeMaterial({ roughness: 0.25, metalness: 0 })
+    const tex = T.texture(src.map, T.uv()).rgb
+    const lum = T.dot(tex, T.vec3(0.2126, 0.7152, 0.0722))
+    const mask = T.smoothstep(0.35, 0.12, lum)
+    n.colorNode = T.mix(tex, T.vec3(c.r, c.g, c.b).mul(lum.div(IRIS).min(1.6)), mask)
+    m = n
+  } else {
+    const s = src.clone()
+    s.roughness = 0.25
+    s.onBeforeCompile = (shader) => {
+      shader.uniforms.uIris = { value: c }
+      shader.fragmentShader = shader.fragmentShader
+        .replace('#include <common>', '#include <common>\nuniform vec3 uIris;')
+        .replace(
+          '#include <map_fragment>',
+          `#include <map_fragment>
+          {
+            float lum = dot(diffuseColor.rgb, vec3(0.2126, 0.7152, 0.0722));
+            float mask = smoothstep(0.35, 0.12, lum);
+            diffuseColor.rgb = mix(diffuseColor.rgb, uIris * min(lum / ${IRIS.toFixed(3)}, 1.6), mask);
+          }`,
+        )
+    }
+    s.customProgramCacheKey = () => 'real-eye-v1'
+    m = s
+  }
+  eyeMaterials.set(iris, m)
+  return m
 }
 
 /**
@@ -286,6 +350,6 @@ function shapeFace(mesh: THREE.Mesh, face: Face | undefined): void {
   if (!names || !weights) return
   for (const axis of FACE_AXES) {
     const i = names[`face_${axis}`]
-    if (i !== undefined) weights[i] = Math.max(-1, Math.min(1, face?.[axis] ?? 0))
+    if (i !== undefined) weights[i] = Math.max(-1.5, Math.min(1.5, face?.[axis] ?? 0))
   }
 }

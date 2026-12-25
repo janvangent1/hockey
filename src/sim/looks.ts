@@ -12,14 +12,20 @@ export type HairStyle = 'buzzed' | 'parted' | 'long' | 'ponytail' | 'bun' | 'bun
 export type Beard = 'stubble' | 'mustache' | 'beard'
 
 /**
- * The face shapes of the realistic model (tools/blender/faces.py), each from -1 to 1 (0: the base
- * face): jaw narrow..square, chin short..long and prominent, cheeks flat..high and full, full lean..
+ * The face shapes of the realistic model (tools/blender/faces.py), each about -1 to 1 (0: the base
+ * face; at most 1.5 either way): jaw narrow..square, chin short..long and prominent, cheeks flat..high and full, full lean..
  * round face, nose small..big, bridge snub..hooked, nostrils narrow..wide, lips thin..full, mouth
- * narrow..wide, eyes small..big and open, brows low and straight..high and arched.
+ * narrow..wide, eyes small..big and open, brows low and straight..high and arched, smile mouth
+ * corners down..a closed-lipped smile.
  */
-export const FACE_AXES = ['jaw', 'chin', 'cheeks', 'full', 'nose', 'bridge', 'nostrils', 'lips', 'mouth', 'eyes', 'brows'] as const
+export const FACE_AXES = ['jaw', 'chin', 'cheeks', 'full', 'nose', 'bridge', 'nostrils', 'lips', 'mouth', 'eyes', 'brows', 'smile'] as const
 export type FaceAxis = (typeof FACE_AXES)[number]
 export type Face = Partial<Record<FaceAxis, number>>
+
+/** Iris colours: the realistic model's own brown, or one of these (linear-ish albedo, hex). */
+export type EyeColor = 'brown' | 'hazel' | 'green' | 'grey' | 'blue'
+export const EYE_COLORS: Record<EyeColor, number> = { brown: 0x4a2c18, hazel: 0x7a5a30, green: 0x5f7148, grey: 0x7c8a94, blue: 0x5a82ad }
+const EYE_MIX: EyeColor[] = ['brown', 'brown', 'brown', 'hazel', 'blue', 'grey', 'green', 'brown', 'blue', 'hazel']
 
 export interface Look {
   /** Skin colour as it should look on the field (hex). */
@@ -31,6 +37,8 @@ export interface Look {
   face?: Face
   /** Eyebrow colour, when it differs from the hair (e.g. blond hair, darker brows). */
   brows?: number
+  /** Iris colour (realistic model; default brown). */
+  eyes?: EyeColor
 }
 
 /** Skin tones for players without their own look: light, light-medium, medium, dark, fair. */
@@ -49,6 +57,8 @@ export function defaultLook(p: Pick<Player, 'number' | 'team' | 'skin'>, female:
     hair: styles[(p.number * 3 + p.team) % styles.length],
     hairColor: HAIR_COLORS[(p.number + p.team * 3) % HAIR_COLORS.length],
     face: defaultFace(p.number * 7 + p.team * 131 + p.skin * 17),
+    // Dark skin: brown eyes.
+    eyes: SKIN_TONES[p.skin % SKIN_TONES.length] === 0x7a4b2e ? 'brown' : EYE_MIX[(p.number * 5 + p.team * 3) % EYE_MIX.length],
   }
 }
 
@@ -70,6 +80,6 @@ function defaultFace(seed: number): Face {
 export function lookOf(p: Pick<Player, 'number' | 'team' | 'skin' | 'name'>): Look & { female: boolean } {
   const c = category()
   const member = p.team === 0 ? c.members.find((m) => m.name === p.name) : undefined
-  const own = member?.look ? { ...member.look, face: member.face ?? member.look.face } : undefined
+  const own = member?.look ? { ...member.look, face: member.face ?? member.look.face, eyes: member.eyes ?? member.look.eyes } : undefined
   return { ...(own ?? defaultLook(p, c.girls)), female: c.girls }
 }

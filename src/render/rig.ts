@@ -679,6 +679,7 @@ export class Rig {
         beard: look.beard,
         face: look.face,
         brows: look.brows,
+        eyes: look.eyes,
         keeper: gk,
       }
       this.template = template

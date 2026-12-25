@@ -18,7 +18,7 @@
 
     /tools/faces.html?team=women        Dames 1 (default)     ?team=men    Heren 1
     &only=8,15                          only these numbers    &size=200    cell size in px
-    &view=side                          three-quarter view    &glove       gripped left hand instead
+    &view=side                          three-quarter view    &light=studio  portrait light (default: the game's daylight)    &glove       gripped left hand instead
 
   In the page, `window.faces([{ n: 8, face: { jaw: 0.5 } , label: 'try' }, ...])` renders variants
   (the photo of player n next to the model with the given face).
@@ -26,8 +26,11 @@
 <div id="grid"></div>
 <script type="module">
 import * as THREE from 'three'
+window.__T = THREE
 import { loadBodyTemplate, ModelBody } from '/src/render/body.ts'
 import { DAMES_1, HEREN_1 } from '/src/sim/gantoise.ts'
+import { initEnvironment, useEnvironment } from '/src/render/envlight.ts'
+import { VENUES } from '/src/render/world-common.ts'
 
 const q = new URLSearchParams(location.search)
 const men = q.get('team') === 'men'
@@ -40,19 +43,38 @@ const template = await loadBodyTemplate(undefined, men ? 'male' : 'female')
 const renderer = new THREE.WebGLRenderer({ antialias: true, preserveDrawingBuffer: true })
 renderer.setPixelRatio(1)
 renderer.setSize(size * 2, size * 2)
-renderer.toneMapping = THREE.ACESFilmicToneMapping
 renderer.outputColorSpace = THREE.SRGBColorSpace
-renderer.toneMappingExposure = Number(q.get("exposure") ?? 0.8)
 const scene = new THREE.Scene()
 scene.background = new THREE.Color(0xf2f0ee)
-// A bright, soft studio light like the club's portraits: from the front, a little from above.
-scene.add(new THREE.HemisphereLight(0xffffff, 0xb9b0a8, 1.0))
-const key = new THREE.DirectionalLight(0xffffff, 1.6)
-key.position.set(2, 1.2, 0.6)
-scene.add(key)
-const fill = new THREE.DirectionalLight(0xffffff, 0.6)
-fill.position.set(1, 0.3, -1.5)
-scene.add(fill)
+if (q.get('light') === 'flat') {
+  // The colours themselves (albedo): an even white light, no tone mapping.
+  scene.add(new THREE.AmbientLight(0xffffff, 1))
+} else if (q.get('light') === 'studio') {
+  // A bright, soft studio light like the club's portraits: from the front, a little from above.
+  renderer.toneMapping = THREE.ACESFilmicToneMapping
+  renderer.toneMappingExposure = Number(q.get('exposure') ?? 0.8)
+  scene.add(new THREE.HemisphereLight(0xffffff, 0xb9b0a8, 1.0))
+  const key = new THREE.DirectionalLight(0xffffff, 1.6)
+  key.position.set(2, 1.2, 0.6)
+  const fill = new THREE.DirectionalLight(0xffffff, 0.6)
+  fill.position.set(1, 0.3, -1.5)
+  scene.add(key, fill)
+} else {
+  // The game's daylight at Gantoise (world.ts, world-common.ts): the sky HDRI, a little hemisphere
+  // light and the sun high up (54 degrees), here in front of the face and a little to its left.
+  renderer.toneMapping = THREE.NeutralToneMapping
+  renderer.toneMappingExposure = Number(q.get('exposure') ?? 0.92)
+  const v = VENUES.gantoise
+  initEnvironment(renderer)
+  useEnvironment(scene, 'day')
+  scene.environmentIntensity = v.env
+  scene.add(new THREE.HemisphereLight(v.hemi, 0x1d3f7c, v.hemiIntensity * 0.1))
+  const sun = new THREE.DirectionalLight(v.sun, v.sunIntensity)
+  sun.position.set(Math.cos(0.5) * 0.6, 0.81, Math.sin(0.5) * 0.6)
+  scene.add(sun)
+  scene.background = new THREE.Color(0x1764c5)
+  await new Promise((r) => setTimeout(r, 3000))
+}
 const camera = new THREE.PerspectiveCamera(16, 1, 0.05, 10)
 const blank = new THREE.CanvasTexture(document.createElement('canvas'))
 
@@ -60,17 +82,25 @@ function shoot(member, face) {
   const l = member.look
   const look = {
     shirt: 0x9cc3e6, shorts: 0x1f3a66, socks: 0x1f3a66, shoes: 0xffffff, club: 'gantoise', numberTex: blank, numberColor: '#000',
-    skin: l.skin, hair: l.hair, hairColor: l.hairColor, beard: l.beard, brows: l.brows,
-    face: face ?? member.face ?? l.face, keeper: false,
+    skin: l.skin, hair: l.hair, hairColor: l.hairColor, beard: l.beard, brows: l.brows, eyes: l.eyes,
+    face: face ?? member.face ?? l.face, eyes: member.eyes ?? l.eyes, keeper: false,
   }
   const body = new ModelBody(template, look)
+  if (q.has('basic')) {
+    // Debug: the skin's colour without any light (map times tint).
+    body.object.traverse((o) => {
+      if (o.isMesh && o.name === template.bodyName) o.material = new THREE.MeshBasicMaterial({ map: o.material.map, color: q.get('basic') === 'raw' ? 0xffffff : o.material.color })
+    })
+  }
+  // Debug: hide meshes by name (a regular expression).
+  if (q.get('hide')) body.object.traverse((o) => { if (o.isMesh && new RegExp(q.get('hide')).test(o.name)) o.visible = false })
   scene.add(body.object)
   body.object.updateMatrixWorld(true)
   const head = body.object.getObjectByName('Head').getWorldPosition(new THREE.Vector3())
   const at = head.clone().add(new THREE.Vector3(0.03, 0.055, 0))
   // The model looks along +X.
   const dir = side ? new THREE.Vector3(0.85, 0.05, 0.55).normalize() : new THREE.Vector3(1, 0.03, 0).normalize()
-  camera.position.copy(at).addScaledVector(dir, 0.75)
+  camera.position.copy(at).addScaledVector(dir, Number(q.get('dist') ?? 0.75))
   camera.lookAt(at)
   renderer.render(scene, camera)
   scene.remove(body.object)
