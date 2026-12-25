@@ -52,6 +52,25 @@ export interface World {
  * flat light. Evening: a dark sky; the floodlights high above the pitch light the players.
  */
 function weatherVenue(v: Venue): Venue {
+  if (WEATHER.dusk) {
+    // Late afternoon: a low sun behind the main camera's left shoulder (about 18 degrees high),
+    // warm orange; long shadows; a blue sky overhead running to peach at the horizon. The sky
+    // colours show darker than written (about #2f5a9e and #f2a870), see the night sky below.
+    return {
+      ...v,
+      skyTop: 0x77a0cf,
+      skyHorizon: 0xf9d4b1,
+      fog: 0xd9b9a0,
+      sun: 0xffc083,
+      sunIntensity: 4.4,
+      sunPos: [-62, 26, -52],
+      hemi: 0xc9c0dc,
+      hemiIntensity: 0.7,
+      env: 0.17,
+      fill: 0.18,
+      surround: 0x5a7c40,
+    }
+  }
   if (!WEATHER.night && !WEATHER.rain) return v
   // Wet turf is darker and more saturated, as a wet cloth (photos of rain matches).
   const wet = WEATHER.rain ? { turfA: '#0f50ad', turfB: '#0e4da7', runoff: 0x0e4ca3 } : {}
@@ -145,7 +164,7 @@ export function buildWorld(scene: THREE.Scene, opponent: OpponentTeam): World {
   const [fogNear, fogFar] = MODE.indoor ? [150, 360] : WEATHER.night ? (WEATHER.rain ? [35, 200] : [45, 240]) : WEATHER.rain ? [55, 250] : [150, 360]
   scene.fog = new THREE.Fog(v.fog, fogNear, fogFar)
   // Clouds outdoors (sky.ts), at night a dim deck lit from below by the town; none in the hall.
-  const clouds = !MODE.indoor ? skyLook(WEATHER.rain, WEATHER.night) : null
+  const clouds = !MODE.indoor ? skyLook(WEATHER.rain, WEATHER.night, WEATHER.dusk) : null
   root.add(skyDome(v, clouds))
 
   // The sky's light now comes from the environment (whose ground is the blue turf, so the players'
@@ -174,6 +193,8 @@ export function buildWorld(scene: THREE.Scene, opponent: OpponentTeam): World {
   const fill = new THREE.DirectionalLight(glow ? 0x8a5cff : !MODE.indoor && WEATHER.night ? 0xf2f5ff : 0xbcd4ff, v.fill)
   // In the evening it is the floodlights on the far side (the sun stands for the near ones).
   if (!MODE.indoor && WEATHER.night) fill.position.set(-8, 45, 75)
+  // A low sun: the blue sky opposite it lights the shaded sides.
+  else if (!MODE.indoor && WEATHER.dusk) fill.position.set(55, 35, 50)
   else fill.position.set(40, 30, -30)
   root.add(fill)
 
