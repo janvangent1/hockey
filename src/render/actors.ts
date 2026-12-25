@@ -10,6 +10,7 @@ import { FAR_LITE_LEVEL, LITE_LEVEL } from './quality'
 import { blobTexture, identityOf, Rig } from './rig'
 import { FLUO, glowing } from './glow'
 import { Spray } from './spray'
+import { BALL_EMISSIVE, ballMesh } from './ball'
 import { Umpire } from './umpire'
 
 /*
@@ -112,10 +113,7 @@ export class Actors {
     this.five.position.y = 0.05
     scene.add(this.five)
 
-    this.ball = new THREE.Mesh(
-      new THREE.SphereGeometry(match.ball.radius, 16, 12),
-      new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.35, emissive: 0x222222 }),
-    )
+    this.ball = ballMesh(match.ball.radius)
     this.ball.castShadow = true
     scene.add(this.ball)
     this.blob = new THREE.Mesh(new THREE.PlaneGeometry(0.5, 0.5), contact.clone())
@@ -334,8 +332,8 @@ export class Actors {
     if (glow === this.ballGlow) return
     this.ballGlow = glow
     const m = this.ball.material as THREE.MeshStandardMaterial
-    m.color.set(glow ? FLUO.yellow : 0xffffff)
-    m.emissive.set(glow ? FLUO.yellow : 0x222222)
+    m.color.set(glow ? FLUO.yellow : 0xf6f6f3)
+    m.emissive.set(glow ? FLUO.yellow : BALL_EMISSIVE)
     m.emissiveIntensity = glow ? 1.1 : 1
     for (const t of this.trail) (t.material as THREE.MeshBasicMaterial).color.set(glow ? FLUO.yellow : 0xffffff)
   }
