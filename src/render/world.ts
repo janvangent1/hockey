@@ -1,6 +1,6 @@
 import * as THREE from 'three'
 import { applyBake, exportBakeGroups } from './baked'
-import { followSurface } from './surfaces'
+import { followSurface, surface } from './surfaces'
 import { GFX } from './gfx'
 import { isTouchDevice } from '../input/touch'
 import type { Match } from '../sim/match'
@@ -123,7 +123,9 @@ export function buildWorld(scene: THREE.Scene, opponent: OpponentTeam): World {
 
   // Outdoors the land ends at the quay of the Watersportbaan, east of the pitch; the water starts there.
   const landEast = MODE.indoor ? 350 : waterX()
-  const ground = new THREE.Mesh(new THREE.PlaneGeometry(350 + landEast, 700), std(v.surround, 1))
+  // Outdoors a real lawn (a CC0 photo texture, surfaces.ts) in the colour the venue asks for.
+  const groundMat = MODE.indoor ? std(v.surround, 1) : surface('lawn', { color: v.surround, tile: 5, roughness: 1, normalScale: 0.6 })
+  const ground = new THREE.Mesh(new THREE.PlaneGeometry(350 + landEast, 700), groundMat)
   ground.rotation.x = -Math.PI / 2
   ground.position.set((landEast - 350) / 2, -0.05, 0)
   ground.receiveShadow = true
