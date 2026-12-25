@@ -77,6 +77,10 @@ function weatherVenue(v: Venue): Venue {
   if (WEATHER.night) {
     return {
       ...v,
+      // Under white LED floodlights the turf looks a little paler and greyer than in the sun
+      // (frames of evening matches), and wet it is darker again.
+      turfA: '#2862b4',
+      turfB: '#265fb0',
       ...wet,
       // Not black: a deep blue sky, paler towards the horizon where the town's light glows. (The
       // sky shader shows these darker than written, as if they were linear: they show as about
@@ -87,7 +91,7 @@ function weatherVenue(v: Venue): Venue {
       // in the colour the sky shows at the horizon.
       fog: WEATHER.rain ? 0x30374a : 0x232d48,
       sun: 0xf2f5ff,
-      sunIntensity: WEATHER.rain ? 2.1 : 2.4,
+      sunIntensity: WEATHER.rain ? 2.0 : 2.2,
       // The floodlights stand along both sides; together they light from high above.
       sunPos: [6, 78, -20],
       hemi: 0x9db0dc,
