@@ -216,10 +216,8 @@ export class Actors {
     this.lodLoading[kind] = true
     loadBodyLod(full)
       .then((t) => (this.lod[kind] = t))
-      .catch((err) => {
-        console.error('The low-poly player model could not be loaded.', err)
-        this.lodLoading[kind] = false
-      })
+      // (Not tried again: the full model is drawn instead.)
+      .catch((err) => console.error('The low-poly player model could not be loaded.', err))
   }
 
   /**

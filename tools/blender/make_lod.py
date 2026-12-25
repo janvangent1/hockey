@@ -1,18 +1,25 @@
 """The low-poly version (LOD) of a realistic player, made from the same build as the full model.
 
-make_player.py calls `make(rig, out)` after it has written the full model when it gets --lod:
+make_player.py calls `make(rig, out)` after it has written the full model when it gets --lod. Build
+the full model and its LOD together, always (from the repository root):
 
-    blender.exe -b --factory-startup -P tools/blender/make_player.py -- --out public/models/mh/male.glb --lod public/models/mh/male_lod.glb
+    blender.exe -b --factory-startup -P tools/blender/make_player.py -- --kind male --out public/models/mh/male.glb --lod public/models/mh/male_lod.glb
+    blender.exe -b --factory-startup -P tools/blender/make_player.py -- --kind female --out public/models/mh/female.glb --lod public/models/mh/female_lod.glb
+    blender.exe -b --factory-startup -P tools/blender/make_player.py -- --kind male --keeper --out public/models/mh/keeper_male.glb --lod public/models/mh/keeper_male_lod.glb
+    blender.exe -b --factory-startup -P tools/blender/make_player.py -- --kind female --keeper --out public/models/mh/keeper_female.glb --lod public/models/mh/keeper_female_lod.glb
 
-So the low-poly model has exactly the same skeleton (bones, rest pose, names), the same mesh names
-and the same UV layout as the full one: the game draws it with the full model's own materials and
-textures (src/render/realbody.ts), so switching between the two changes nothing in colour, kit or
-size, only the number of triangles. The file holds geometry only (its images are a few pixels).
+(about 10 s each). So the low-poly model has exactly the same skeleton (bones, rest pose, names),
+the same mesh names and the same UV layout as the full one: the game draws it with the full model's
+own materials and textures (src/render/realbody.ts `loadRealLod`), so switching between the two
+changes nothing in colour, kit or size, only the number of triangles. The file holds geometry
+only (its images are a few pixels). The game checks that the two still match (skeleton and mesh
+names) and keeps drawing the full model if they don't: after changing make_player.py, rebuild both.
 
 Every mesh is decimated (edge collapse, symmetric about the body's middle) to its own share of the
-triangles; the edges where the kit meets the skin (sleeves, collar, hem, sock tops) are kept where they
-are, so no gaps open between the pieces. The face details
-(eyes, eyebrows, eyelashes) are drawn only up close and stay as they are.
+triangles (RATIO; a new mesh gets DEFAULT_RATIO); the open edges where the kit meets the skin
+(sleeves, collar, hem, sock tops) are held where they are, so no gaps open between the pieces. The
+face details (eyes, eyebrows, eyelashes) are drawn only up close and stay as they are. Shape keys
+are dropped (the game uses none on the players; if that changes, the LOD needs them too).
 """
 
 import os
@@ -36,6 +43,8 @@ RATIO = (
     ("helmet_cage", 0.35),
     ("helmet_shell", 0.3),
 )
+# Share kept by a mesh not named in RATIO.
+DEFAULT_RATIO = 0.3
 # Drawn only up close (src/render/body.ts `setDetail`), or already tiny: left as they are.
 KEEP = ("eyebrow", "eyelash", "low-poly", "gear_blocker", "helmet_throat", "knot")
 # How strongly the kept edges resist collapsing (the decimate modifier's vertex group factor).
@@ -45,7 +54,7 @@ EDGE_HOLD = 50.0
 def ratio_of(name):
     if any(k in name for k in KEEP):
         return 1.0
-    return next((r for key, r in RATIO if key in name), 0.3)
+    return next((r for key, r in RATIO if key in name), DEFAULT_RATIO)
 
 
 def triangles(o):

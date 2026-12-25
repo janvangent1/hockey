@@ -79,9 +79,42 @@ export async function loadRealLod(kind: 'male' | 'female', full: THREE.Object3D,
   const base = import.meta.env.BASE_URL
   const loader = new GLTFLoader()
   const [gltf, keeper] = await Promise.all([loader.loadAsync(`${base}models/mh/${kind}_lod.glb`), loader.loadAsync(`${base}models/mh/keeper_${kind}_lod.glb`)])
+  checkLod(gltf.scene, full, `${kind}_lod.glb`)
+  checkLod(keeper.scene, fullKeeper, `keeper_${kind}_lod.glb`)
   borrowMaterials(gltf.scene, full)
   borrowMaterials(keeper.scene, fullKeeper)
   return { scene: gltf.scene, keeper: keeper.scene }
+}
+
+/**
+ * The low-poly model must come from the same build as the full one: the same meshes and the same
+ * skeleton (names and bind pose). One left over from an older build would show a player without a
+ * new piece, or bent wrongly: refused, so the full model is drawn instead.
+ */
+function checkLod(lod: THREE.Object3D, full: THREE.Object3D, file: string): void {
+  const meshes = (root: THREE.Object3D) => {
+    const names: string[] = []
+    let skeleton: THREE.Skeleton | null = null
+    root.traverse((o) => {
+      const mesh = o as THREE.SkinnedMesh
+      if (!mesh.isMesh) return
+      names.push(mesh.name)
+      if (mesh.isSkinnedMesh) skeleton ??= mesh.skeleton
+    })
+    return { names: names.sort().join(','), skeleton: skeleton as THREE.Skeleton | null }
+  }
+  const a = meshes(lod)
+  const b = meshes(full)
+  const sa = a.skeleton
+  const sb = b.skeleton
+  const sameBones =
+    !!sa &&
+    !!sb &&
+    sa.bones.length === sb.bones.length &&
+    sa.bones.every((bone, i) => bone.name === sb.bones[i].name && sa.boneInverses[i].elements.every((v, k) => Math.abs(v - sb.boneInverses[i].elements[k]) < 1e-4))
+  if (a.names !== b.names || !sameBones) {
+    throw new Error(`${file} does not match the full model (other meshes or skeleton): build both again with tools/blender/make_player.py --lod`)
+  }
 }
 
 /** Give each mesh of `lod` the material of the mesh with the same name in `full`. */
