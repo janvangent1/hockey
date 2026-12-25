@@ -161,7 +161,7 @@ function roomScene(kind: EnvKind): THREE.Scene {
     // caller, which turns this almost off).
     const floor = rgb(0xcfc8b8, 0.35)
     scene.add(gradientBall(floor, rgb(0xe8ecef, 0.75), rgb(0xf4f6f8, 1.0)))
-    const pitch = new THREE.Mesh(new THREE.PlaneGeometry(PITCH.length, PITCH.width), new THREE.MeshBasicMaterial({ color: new THREE.Color(...rgb(0x2f7ad9, 0.3)) }))
+    const pitch = new THREE.Mesh(new THREE.PlaneGeometry(PITCH.length, PITCH.width), new THREE.MeshBasicMaterial({ color: new THREE.Color(...rgb(0x356ea8, 0.3)) }))
     pitch.rotation.x = -Math.PI / 2
     pitch.position.y = -1
     scene.add(pitch)

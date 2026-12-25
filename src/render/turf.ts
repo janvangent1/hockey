@@ -2,6 +2,7 @@ import * as THREE from 'three'
 import { GFX } from './gfx'
 import { MODE, PITCH } from '../sim/pitch'
 import { type Venue, mulberry32, canvas2d, noisePattern } from './world-common'
+import { glowing } from './glow'
 
 /* The playing surface (lines, circles and the turf texture) and the sky. */
 
@@ -10,30 +11,15 @@ export function pitchTexture(v: Venue): THREE.CanvasTexture {
   const height = Math.round((width * PITCH.width) / PITCH.length)
   const [canvas, ctx] = canvas2d(width, height)
 
-  if (MODE.indoor) {
-    // Indoor sports floor: interlocking tiles.
-    ctx.fillStyle = v.turfA
-    ctx.fillRect(0, 0, width, height)
-    const tile = (width / PITCH.length) * 0.5
-    ctx.strokeStyle = 'rgba(0,0,40,0.16)'
-    ctx.lineWidth = 2
-    ctx.beginPath()
-    for (let x = 0; x < width; x += tile) {
-      ctx.moveTo(x, 0)
-      ctx.lineTo(x, height)
-    }
-    for (let y = 0; y < height; y += tile) {
-      ctx.moveTo(0, y)
-      ctx.lineTo(width, y)
-    }
-    ctx.stroke()
-  }
-  // Bands across the pitch, then a fine grain so the turf isn't flat.
-  const bands = 16
+  // Outdoors: bands across the pitch (the turf's rolls); indoors one colour.
+  const bands = MODE.indoor ? 1 : 16
   for (let i = 0; i < bands; i++) {
     ctx.fillStyle = i % 2 === 0 ? v.turfA : v.turfB
     ctx.fillRect(Math.floor((i * width) / bands), 0, Math.ceil(width / bands) + 1, height)
   }
+  // Indoors (with the lights on): the seams of the floor's sheets and the scuffs of a season.
+  if (MODE.indoor && !glowing()) hallFloor(ctx, width, height)
+  // A fine grain so the surface isn't flat.
   ctx.globalAlpha = 0.06
   ctx.globalCompositeOperation = 'overlay'
   ctx.fillStyle = noisePattern(ctx, 3)
@@ -151,6 +137,45 @@ function wear(ctx: CanvasRenderingContext2D, width: number, height: number): voi
   ctx.globalCompositeOperation = 'source-over'
 }
 
+/**
+ * The synthetic floor of a sports hall: sheets 2 m wide with faint seams, and the marks of play,
+ * as in photos of indoor matches: pale streaks where balls and shoes rubbed, and a few dark ones
+ * from rubber soles, most of them round the circles and the middle.
+ */
+function hallFloor(ctx: CanvasRenderingContext2D, width: number, height: number): void {
+  const rand = mulberry32(41)
+  const ppm = width / PITCH.length
+  ctx.strokeStyle = 'rgba(0,10,40,0.1)'
+  ctx.lineWidth = 2
+  ctx.beginPath()
+  for (let y = 0; y < height; y += 2 * ppm) {
+    ctx.moveTo(0, y)
+    ctx.lineTo(width, y)
+  }
+  ctx.stroke()
+  ctx.lineCap = 'round'
+  // Where the marks gather: mostly the circles, then the middle.
+  const spot = (): [number, number] => {
+    const r = rand()
+    const cx = r < 0.35 ? 0.08 * width : r < 0.7 ? 0.92 * width : rand() * width
+    const spread = r < 0.7 ? 0.12 * width : 0.25 * width
+    return [cx + (rand() - 0.5) * spread, height / 2 + (rand() - 0.5) * height * 0.9]
+  }
+  for (let i = 0; i < 1400; i++) {
+    const [x, y] = spot()
+    const dark = rand() < 0.18
+    const len = (0.2 + rand() * 0.9) * ppm
+    const a = rand() * Math.PI * 2
+    const bend = (rand() - 0.5) * len * 0.4
+    ctx.strokeStyle = dark ? `rgba(20,25,40,${0.08 + rand() * 0.12})` : `rgba(225,235,245,${0.04 + rand() * 0.08})`
+    ctx.lineWidth = (dark ? 0.012 : 0.02 + rand() * 0.03) * ppm
+    ctx.beginPath()
+    ctx.moveTo(x, y)
+    ctx.quadraticCurveTo(x + Math.cos(a) * len * 0.5 - Math.sin(a) * bend, y + Math.sin(a) * len * 0.5 + Math.cos(a) * bend, x + Math.cos(a) * len, y + Math.sin(a) * len)
+    ctx.stroke()
+  }
+}
+
 /** White paint with the wear of a season: most of it solid, some grains thinner, a few gone. */
 function wornPaint(ctx: CanvasRenderingContext2D): CanvasPattern {
   const n = 256
@@ -222,7 +247,7 @@ export function turfNormalMap(): THREE.CanvasTexture {
   const tex = new THREE.CanvasTexture(c)
   tex.wrapS = THREE.RepeatWrapping
   tex.wrapT = THREE.RepeatWrapping
-  tex.repeat.set(PITCH.length / 2, PITCH.width / 2)
+  tex.repeat.set(PITCH.length / 1.25, PITCH.width / 1.25)
   tex.anisotropy = 8
   return tex
 }

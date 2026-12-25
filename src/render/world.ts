@@ -54,13 +54,13 @@ function weatherVenue(v: Venue): Venue {
       skyHorizon: WEATHER.rain ? 0x1d2536 : 0x18233d,
       fog: WEATHER.rain ? 0x161d2b : 0x0f1729,
       sun: 0xf2f5ff,
-      sunIntensity: WEATHER.rain ? 2.2 : 2.6,
+      sunIntensity: WEATHER.rain ? 1.9 : 2.2,
       // The floodlights stand along both sides; together they light from high above.
       sunPos: [6, 78, -20],
       hemi: 0x9db0dc,
       hemiIntensity: 0.34,
-      env: 1.5,
-      fill: 1.1,
+      env: 0.6,
+      fill: 1.0,
       surround: 0x2c3d2a,
     }
   }
@@ -161,10 +161,11 @@ export function buildWorld(scene: THREE.Scene, opponent: OpponentTeam): World {
       map: pitchTexture(v),
       // Water-based hockey turf has a soft sheen where the sun catches it; in the rain it shines.
       // Outdoors on computers the sheen comes in patches (turfSheenMap: 0.7 to 1, 0.85 on average).
-      roughness: (MODE.indoor ? 0.6 : WEATHER.rain ? 0.3 : 0.66) / (sheen ? 0.85 : 1),
+      // The hall's floor is a smooth sheet with a satin shine: the lamps show in it.
+      roughness: (MODE.indoor ? 0.42 : WEATHER.rain ? 0.3 : 0.66) / (sheen ? 0.85 : 1),
       roughnessMap: sheen,
       normalMap: turfNormalMap(),
-      normalScale: new THREE.Vector2(0.45, 0.45),
+      normalScale: new THREE.Vector2(0.32, 0.32),
     }),
   )
   if (glow) {
