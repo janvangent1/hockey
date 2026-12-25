@@ -97,7 +97,7 @@ export class Spray {
   }
 
   /** A splash all round (a lifted ball landing, a stick sweeping the turf). `power` 0..1. */
-  splash(x: number, z: number, vx: number, vz: number, power: number): void {
+  splash(x: number, z: number, vx: number, vz: number, power: number, y = 0.03): void {
     if (this.wet <= 0) return
     const n = this.count(5 + 14 * power)
     for (let i = 0; i < n; i++) {
@@ -105,7 +105,7 @@ export class Spray {
       const h = rand(0.4, 1.6) * (0.6 + power)
       this.drops.throw({
         x,
-        y: 0.03,
+        y,
         z,
         vx: Math.cos(a) * h + vx * rand(0.1, 0.4),
         vy: rand(0.8, 2.4) * (0.6 + power * 0.6),
@@ -120,7 +120,7 @@ export class Spray {
     if (power > 0.4) {
       const m = this.count(3)
       for (let i = 0; i < m; i++) {
-        this.drops.throw({ x, y: 0.05, z, vx: vx * 0.12 + rand(-0.4, 0.4), vy: rand(0.2, 0.5), vz: vz * 0.12 + rand(-0.4, 0.4), life: rand(0.5, 0.9), size: 0.07, drag: 3, grow: 0.6, opacity: 0.14 })
+        this.drops.throw({ x, y: y + 0.02, z, vx: vx * 0.12 + rand(-0.4, 0.4), vy: rand(0.2, 0.5), vz: vz * 0.12 + rand(-0.4, 0.4), life: rand(0.5, 0.9), size: 0.07, drag: 3, grow: 0.6, opacity: 0.14 })
       }
     }
   }

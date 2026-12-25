@@ -10,6 +10,7 @@ import { FAR_LITE_LEVEL, LITE_LEVEL } from './quality'
 import { blobTexture, identityOf, Rig } from './rig'
 import { FLUO, glowing } from './glow'
 import { Spray } from './spray'
+import { GoalFx } from './goalfx'
 import { BALL_EMISSIVE, BALL_R, ballMesh } from './ball'
 import { Umpire } from './umpire'
 
@@ -61,6 +62,9 @@ export class Actors {
   private readonly ball: THREE.Mesh
   private readonly blob: THREE.Mesh
   private readonly spray: Spray
+  private readonly goal = new GoalFx()
+  /** The ball hit a goal's back- or side-board this frame (strength 0..1), for the knock sound. */
+  readonly knocks: number[] = []
   private readonly trail: THREE.Mesh[] = []
   private readonly trailPos: THREE.Vector3[] = []
   private readonly carried = new THREE.Vector3()
@@ -466,6 +470,17 @@ export class Actors {
       this.ball.position.set(ball.x, ball.y, ball.z)
       this.spin += (Math.hypot(ball.vx, ball.vz) * dt) / this.drawnR
     }
+    // After a goal the drawn ball flies on into the net (goalfx.ts).
+    const inGoal = this.goal.update(match, dt)
+    if (inGoal) {
+      this.ball.position.copy(inGoal)
+      this.spin += this.goal.rolled / this.drawnR
+    }
+    for (const h of this.goal.hits) {
+      this.spray.splash(h.x, h.z, 0, 0, h.power, h.y)
+      if (h.board) this.knocks.push(h.power)
+    }
+    this.goal.hits.length = 0
     this.ball.rotation.z = -this.spin
     // Drawn at its real size near the camera, a little bigger far away (BALL_GROWTH); resting on
     // the turf: the simulation keeps the centre at its own radius above the ground.

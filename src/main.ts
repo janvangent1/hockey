@@ -1190,6 +1190,9 @@ function frame(now: number): void {
   else match.beginRender(g.menuMode !== null && !role ? 1 : acc / STEP)
   const ta = performance.now()
   actors.sync(shown, replay.playing ? dt * replay.speed : dt)
+  // The ball cracked against a goal's back-board.
+  for (const k of actors.knocks) sound.onEvent({ kind: 'board', player: -1, power: k })
+  actors.knocks.length = 0
   const playersMs = performance.now() - ta
   zoneView.update(match, dt, role === null && g.menuMode === null && !replay.playing && match.introAt < 0 && !match.celebrating)
   if (replay.playing) {
