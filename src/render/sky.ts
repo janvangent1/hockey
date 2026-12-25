@@ -26,10 +26,16 @@ export interface SkyLook {
   /** Colour of the lit, thin parts and of the shaded undersides. */
   lit: number
   shade: number
+  /** Strength of the glow round the sun (none at night: the "sun" is the floodlights). */
+  glow?: number
 }
 
-/** The clouds for the weather: fair-weather cumulus by day, a low grey deck in the rain. */
-export function skyLook(rain: boolean): SkyLook {
+/**
+ * The clouds for the weather: fair-weather cumulus by day, a low grey deck in the rain. At night
+ * the clouds are dim, lit from below by the town and the floodlights (a dull grey-violet).
+ */
+export function skyLook(rain: boolean, night = false): SkyLook {
+  if (night) return rain ? { cover: 0.9, lit: 0x3a3f4e, shade: 0x1d2230, glow: 0 } : { cover: 0.45, lit: 0x343a52, shade: 0x161c30, glow: 0 }
   return rain ? { cover: 0.82, lit: 0xb9c1ca, shade: 0x6d7782 } : { cover: 0.36, lit: 0xffffff, shade: 0xa9b4c2 }
 }
 
@@ -144,7 +150,7 @@ function skyColour(v: Venue, d: THREE.Vector3, sun: THREE.Vector3, clouds: Cloud
   const top = new THREE.Color(v.skyTop)
   out.set(v.skyHorizon).lerp(top, Math.pow(Math.min(1, Math.max(0, h)), 0.55))
   const s = Math.max(0, d.dot(sun))
-  const glow = Math.pow(s, 8) * 0.12
+  const glow = Math.pow(s, 8) * 0.12 * (look.glow ?? 1)
   out.r += glow
   out.g += glow * 0.95
   out.b += glow * 0.85
@@ -195,7 +201,7 @@ export function skyDome(v: Venue, clouds: SkyLook | null): THREE.Mesh {
     const h = d.y
     let col = T.mix(T.uniform(new THREE.Color(v.skyHorizon)), T.uniform(new THREE.Color(v.skyTop)), T.pow(T.clamp(h, 0, 1), 0.55))
     const s = T.max(T.dot(d, T.uniform(sun)), 0)
-    col = col.add(T.vec3(1, 0.95, 0.85).mul(T.pow(s, 8).mul(0.12)))
+    col = col.add(T.vec3(1, 0.95, 0.85).mul(T.pow(s, 8).mul(0.12 * (look.glow ?? 1))))
     if (map) {
       const drift = T.vec2(WIND[0], WIND[1]).mul(T.time)
       const uv = d.xz.div(T.max(h, 0).add(0.12)).div(SPAN).add(drift)
@@ -242,7 +248,7 @@ export function skyDome(v: Venue, clouds: SkyLook | null): THREE.Mesh {
         float h = d.y;
         vec3 col = mix(horizon, top, pow(clamp(h, 0.0, 1.0), 0.55));
         float s = max(dot(d, sunDir), 0.0);
-        col += vec3(1.0, 0.95, 0.85) * pow(s, 8.0) * 0.12;
+        col += vec3(1.0, 0.95, 0.85) * pow(s, 8.0) * ${(0.12 * (look.glow ?? 1)).toFixed(3)};
         #ifdef CLOUDS
           vec2 uv = d.xz / (max(h, 0.0) + 0.12) / ${SPAN.toFixed(1)} + drift;
           vec4 tex = texture2D(clouds, uv);
