@@ -695,13 +695,13 @@ export class Rig {
     this.hipH = this.body ? this.body.hipHeight : HIP_H
   }
 
-  /** The model this player is drawn with (the realistic or the older one), or null for the simple shapes. */
+  /** The model this player is drawn with (the realistic one or its low-poly version), or null for the simple shapes. */
   get model(): BodyTemplate | null {
     return this.template
   }
 
   /**
-   * Draw this player with another model (the realistic one or the older, lighter one). The body
+   * Draw this player with another model (the realistic one or its low-poly version). The body
    * made for each model is kept, so switching back and forth costs nothing after the first time.
    * Returns false when a new body had to be made (callers limit how many per frame).
    */
