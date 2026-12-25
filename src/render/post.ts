@@ -78,6 +78,9 @@ export const LOOK = {
   dof: { range: 30, bokeh: 1.0 },
 }
 
+/** Bloom for compiling ahead in daylight: only the lamps are this bright, so nothing shows. */
+const WARM_BLOOM: BloomLook = { strength: 0.35, radius: 0.45, threshold: 1.6 }
+
 /** The venue now on screen (decides on bloom). */
 export function currentVenue(): Venue {
   if (MODE.indoor) return glowing() ? 'fluo' : 'hall'
@@ -149,6 +152,17 @@ export class Post {
   level = 0
   /** Distance to keep sharp in a close camera (replay, celebration), or null during play. */
   focus: number | null = null
+  /**
+   * A menu is open: a good moment to compile the passes not used yet. Switching on depth of field
+   * for the first time took a quarter of a second, which froze the picture right at the goal.
+   */
+  idle = false
+  /** Combinations of passes still to compile (bloom, depth of field), one per menu frame. */
+  private toWarm: Array<[bloom: boolean, dof: boolean]> = [
+    [true, false],
+    [false, true],
+    [true, true],
+  ]
   private chain: PostChain | null = null
   private chainLoading = false
   private readonly grade: boolean
@@ -191,7 +205,10 @@ export class Post {
     // has its final pass (tone mapping); the chain only replaces it.
     const needsChain = webgpu && (c.grade || !!c.bloom || c.dof)
     this.gpu.begin()
-    if (needsChain && this.chain) this.chain.render(c, this.focus ?? 10)
+    const warm = this.chain && this.idle && c.grade && this.level <= Math.min(BLOOM_LEVEL, DOF_LEVEL) ? this.toWarm.pop() : undefined
+    // One frame behind the menu with the extra passes: their programs are ready when needed.
+    if (warm) this.chain!.render({ ...c, bloom: warm[0] ? (c.bloom ?? WARM_BLOOM) : null, dof: warm[1] }, this.focus ?? 10)
+    else if (needsChain && this.chain) this.chain.render(c, this.focus ?? 10)
     else {
       if (needsChain) this.loadChain()
       this.renderer.render(this.scene, this.camera)

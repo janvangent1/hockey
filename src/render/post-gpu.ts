@@ -14,9 +14,6 @@ export function makeGpuChain(renderer: THREE.WebGLRenderer, scene: THREE.Scene, 
   const gpu = GFX.gpu as any
   const T = GFX.tsl as any
   const r = renderer as any
-  const pipeline = new gpu.RenderPipeline(r)
-  pipeline.outputColorTransform = false
-
   const scenePass = T.pass(scene, camera)
   const focus = T.uniform(10)
   const range = T.uniform(LOOK.dof.range)
@@ -34,8 +31,9 @@ export function makeGpuChain(renderer: THREE.WebGLRenderer, scene: THREE.Scene, 
   })
 
   const drawing = new gpu.Vector2()
-  const outputs = new Map<string, any>()
-  let shown = ''
+  // One pipeline per combination, each with its own final material: switching between them (on
+  // at a goal, off after the replay) then needs no new program.
+  const pipelines = new Map<string, any>()
   const build = (c: PostConfig): any => {
     let color: any = scenePass.getTextureNode('output')
     if (c.dof) {
@@ -57,12 +55,11 @@ export function makeGpuChain(renderer: THREE.WebGLRenderer, scene: THREE.Scene, 
   return {
     render(c: PostConfig, distance: number) {
       const key = [c.grade, !!c.bloom, c.dof, r.toneMapping, r.outputColorSpace].join()
-      if (key !== shown) {
-        let out = outputs.get(key)
-        if (!out) outputs.set(key, (out = build(c)))
-        pipeline.outputNode = out
-        pipeline.needsUpdate = true
-        shown = key
+      let pipeline = pipelines.get(key)
+      if (!pipeline) {
+        pipeline = new gpu.RenderPipeline(r, build(c))
+        pipeline.outputColorTransform = false
+        pipelines.set(key, pipeline)
       }
       if (c.bloom && bloomNode) {
         bloomNode.strength.value = c.bloom.strength
@@ -76,7 +73,8 @@ export function makeGpuChain(renderer: THREE.WebGLRenderer, scene: THREE.Scene, 
       pipeline.render()
     },
     dispose() {
-      pipeline.dispose()
+      for (const p of pipelines.values()) p.dispose()
+      pipelines.clear()
     },
   }
 }

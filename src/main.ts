@@ -1249,6 +1249,7 @@ function frame(now: number): void {
     closeCamera = true
   } else camera.update(match, dt, actors.umpireFocus())
   post.focus = closeCamera ? camera.focusDistance() : null
+  post.idle = g.menuMode !== null
   actors.setCamera(camera.camera.position)
   world.update(dt, shown, camera.camera)
   hud.update(match, controls.lastDevice, controls.padConnected)
