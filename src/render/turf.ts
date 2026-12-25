@@ -156,8 +156,23 @@ export function turfNormalMap(): THREE.CanvasTexture {
   return tex
 }
 
+/**
+ * The sky: a gradient on the inside of a ball round the camera. It moves with the camera, so it
+ * always lies inside the camera's far plane (400 m); fixed at the centre of the pitch, a camera
+ * more than 40 m away cut a piece out of it and the pale background showed as a "mountain".
+ */
 export function skyDome(v: Venue): THREE.Mesh {
   const geo = new THREE.SphereGeometry(360, 32, 16)
+  const follow = (mesh: THREE.Mesh): THREE.Mesh => {
+    mesh.frustumCulled = false
+    // Not merged into the static ground (mergeStatic): it moves.
+    mesh.userData.dynamic = true
+    mesh.onBeforeRender = (_r, _s, camera) => {
+      mesh.position.setFromMatrixPosition(camera.matrixWorld)
+      mesh.updateMatrixWorld()
+    }
+    return mesh
+  }
   if (GFX.webgpu && GFX.gpu && GFX.tsl) {
     // WebGPU: the same gradient as nodes. The GLSL version writes its mix to the screen as it is;
     // here the renderer converts colours for the screen, so the mix is converted back first.
@@ -165,9 +180,9 @@ export function skyDome(v: Venue): THREE.Mesh {
     const T = GFX.tsl as any
     const m = new GFX.gpu.MeshBasicNodeMaterial({ side: THREE.BackSide, depthWrite: false, fog: false })
     m.toneMapped = false
-    const h = T.normalize(T.positionWorld).y
+    const h = T.normalize(T.positionLocal).y
     m.colorNode = T.sRGBTransferEOTF(T.mix(T.uniform(new THREE.Color(v.skyHorizon)), T.uniform(new THREE.Color(v.skyTop)), T.pow(T.clamp(h, 0, 1), 0.55)))
-    return new THREE.Mesh(geo, m)
+    return follow(new THREE.Mesh(geo, m))
   }
   const mat = new THREE.ShaderMaterial({
     side: THREE.BackSide,
@@ -180,7 +195,7 @@ export function skyDome(v: Venue): THREE.Mesh {
     vertexShader: `
       varying vec3 vPos;
       void main() {
-        vPos = (modelMatrix * vec4(position, 1.0)).xyz;
+        vPos = position;
         gl_Position = projectionMatrix * viewMatrix * modelMatrix * vec4(position, 1.0);
       }`,
     fragmentShader: `
@@ -193,5 +208,5 @@ export function skyDome(v: Venue): THREE.Mesh {
         gl_FragColor = vec4(mix(horizon, top, t), 1.0);
       }`,
   })
-  return new THREE.Mesh(geo, mat)
+  return follow(new THREE.Mesh(geo, mat))
 }
