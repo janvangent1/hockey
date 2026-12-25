@@ -26,11 +26,23 @@ export interface SkyLook {
   /** Colour of the lit, thin parts and of the shaded undersides. */
   lit: number
   shade: number
+  /** Strength of the glow round the sun (none at night: the "sun" is the floodlights). */
+  glow?: number
+  /** Colour of that glow (a pale yellow by default, orange for a low sun). */
+  glowColor?: number
+  /** Sharpness of the glow (a higher power: a smaller glow). */
+  glowPower?: number
 }
 
-/** The clouds for the weather: fair-weather cumulus by day, a low grey deck in the rain. */
-export function skyLook(rain: boolean): SkyLook {
-  return rain ? { cover: 0.82, lit: 0xb9c1ca, shade: 0x6d7782 } : { cover: 0.36, lit: 0xffffff, shade: 0xa9b4c2 }
+/**
+ * The clouds for the weather: fair-weather cumulus by day, a low grey deck in the rain. At night
+ * the clouds are dim, lit from below by the town and the floodlights (a dull grey-violet).
+ */
+export function skyLook(rain: boolean, night = false, dusk = false): SkyLook {
+  // A low sun: few clouds, their sunny sides warm, their shaded sides a grey violet; a wide orange glow.
+  if (dusk) return { cover: 0.3, lit: 0xffe5cc, shade: 0xb0a8b6, glow: 0.9, glowColor: 0xffa04a, glowPower: 3 }
+  if (night) return rain ? { cover: 0.9, lit: 0x9397a2, shade: 0x6c7281, glow: 0 } : { cover: 0.45, lit: 0x83889a, shade: 0x535d78, glow: 0 }
+  return rain ? { cover: 0.85, lit: 0xd5d8dd, shade: 0xa9afb7 } : { cover: 0.36, lit: 0xffffff, shade: 0xa9b4c2 }
 }
 
 /**
@@ -131,6 +143,13 @@ function cloudMap(look: SkyLook, sunDir: THREE.Vector3): CloudMap {
   return map
 }
 
+/** The glow's colour as plain numbers (as written, like the rest of the sky's sum). */
+function glowColour(look: SkyLook): [number, number, number] {
+  if (look.glowColor === undefined) return [1, 0.95, 0.85]
+  const c = new THREE.Color().setHex(look.glowColor, THREE.LinearSRGBColorSpace)
+  return [c.r, c.g, c.b]
+}
+
 function sunDirection(v: Venue): THREE.Vector3 {
   return new THREE.Vector3(...v.sunPos).normalize()
 }
@@ -144,10 +163,11 @@ function skyColour(v: Venue, d: THREE.Vector3, sun: THREE.Vector3, clouds: Cloud
   const top = new THREE.Color(v.skyTop)
   out.set(v.skyHorizon).lerp(top, Math.pow(Math.min(1, Math.max(0, h)), 0.55))
   const s = Math.max(0, d.dot(sun))
-  const glow = Math.pow(s, 8) * 0.12
-  out.r += glow
-  out.g += glow * 0.95
-  out.b += glow * 0.85
+  const glow = Math.pow(s, look.glowPower ?? 8) * 0.12 * (look.glow ?? 1)
+  const gc = glowColour(look)
+  out.r += glow * gc[0]
+  out.g += glow * gc[1]
+  out.b += glow * gc[2]
   if (clouds && h > 0) {
     const u = ((d.x / (h + 0.12)) / SPAN) % 1
     const w = ((d.z / (h + 0.12)) / SPAN) % 1
@@ -195,7 +215,7 @@ export function skyDome(v: Venue, clouds: SkyLook | null): THREE.Mesh {
     const h = d.y
     let col = T.mix(T.uniform(new THREE.Color(v.skyHorizon)), T.uniform(new THREE.Color(v.skyTop)), T.pow(T.clamp(h, 0, 1), 0.55))
     const s = T.max(T.dot(d, T.uniform(sun)), 0)
-    col = col.add(T.vec3(1, 0.95, 0.85).mul(T.pow(s, 8).mul(0.12)))
+    col = col.add(T.vec3(...glowColour(look)).mul(T.pow(s, look.glowPower ?? 8).mul(0.12 * (look.glow ?? 1))))
     if (map) {
       const drift = T.vec2(WIND[0], WIND[1]).mul(T.time)
       const uv = d.xz.div(T.max(h, 0).add(0.12)).div(SPAN).add(drift)
@@ -242,7 +262,7 @@ export function skyDome(v: Venue, clouds: SkyLook | null): THREE.Mesh {
         float h = d.y;
         vec3 col = mix(horizon, top, pow(clamp(h, 0.0, 1.0), 0.55));
         float s = max(dot(d, sunDir), 0.0);
-        col += vec3(1.0, 0.95, 0.85) * pow(s, 8.0) * 0.12;
+        col += vec3(${glowColour(look).map((c) => c.toFixed(3)).join(', ')}) * pow(s, ${(look.glowPower ?? 8).toFixed(1)}) * ${(0.12 * (look.glow ?? 1)).toFixed(3)};
         #ifdef CLOUDS
           vec2 uv = d.xz / (max(h, 0.0) + 0.12) / ${SPAN.toFixed(1)} + drift;
           vec4 tex = texture2D(clouds, uv);
