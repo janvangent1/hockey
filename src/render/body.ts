@@ -6,7 +6,7 @@ import { mergeParts } from './merge'
 import { RoundedBoxGeometry } from 'three/examples/jsm/geometries/RoundedBoxGeometry.js'
 import type { Beard, HairStyle } from '../sim/looks'
 import { glowing } from './glow'
-import { dressReal, loadReal, type RealPart, type RealTemplate } from './realbody'
+import { dressReal, loadReal, loadRealLod, type RealPart, type RealTemplate } from './realbody'
 
 /** How strongly a fluo kit gives its own light (glow-in-the-dark). */
 const GLOW_KIT = 0.85
@@ -41,6 +41,8 @@ export interface BodyTemplate {
   skinBase: number
   /** A realistic body (realbody.ts): own kit meshes, hair and beards in the model. */
   real?: RealTemplate
+  /** The low-poly version of a realistic body (see `loadBodyLod`). */
+  lod?: boolean
 }
 
 /**
@@ -184,6 +186,16 @@ export async function loadBodyTemplate(onProgress?: (fraction: number) => void, 
   })
   if (!skin) throw new Error('player model has no skin texture')
   return { kind, scene: body.scene, bodyName, hair, beard, moustache: beard ? moustacheOf(beard) : null, skin, normal, skinBase: SKIN_BASE[kind] }
+}
+
+/**
+ * The low-poly version of a realistic template (about a quarter of the triangles, same skeleton,
+ * kit and textures): for players far from the camera and for slower devices (render/quality.ts).
+ */
+export async function loadBodyLod(full: BodyTemplate): Promise<BodyTemplate> {
+  if (!full.real) throw new Error('only a realistic body has a low-poly version')
+  const r = await loadRealLod(full.kind, full.scene, full.real.keeper.scene)
+  return { ...full, scene: r.scene, real: { ...full.real, keeper: { scene: r.keeper, bodyName: full.real.keeper.bodyName } }, lod: true }
 }
 
 /**

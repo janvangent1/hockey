@@ -12,9 +12,10 @@
  *      for that extra work, and left again when that room is gone; a browser that can't measure
  *      the card stays at level 0
  *   0  everything
- *   1  players far from the camera (about 30 m and more) as the older, lighter model
+ *   1  players and umpires far from the camera (about 30 m and more) as the low-poly version of
+ *      the realistic model (same kit, colours and moves, a quarter of the triangles)
  *   2  no real-time shadows (the soft blob shadows under players and ball stay)
- *   3  every player and umpire as the older model; the older, simpler crowd, trees and cars;
+ *   3  every player and umpire as the low-poly model; the older, simpler crowd, trees and cars;
  *      face details only close to the camera
  *   4  a little lower resolution (80%)
  *   5  simpler lighting on the stadium, no crowd; resolution 65%
@@ -43,12 +44,19 @@
  * The current level is remembered on the device, so the next visit starts where it ended.
  */
 export const MAX_QUALITY_LEVEL = 6
-/** From this level, players far from the camera are drawn as the older, lighter model. */
-export const FAR_LITE_LEVEL = 1
+/** From this level, players far from the camera are drawn as the low-poly realistic model. */
+export const FAR_LOD_LEVEL = 1
 /** From this level, no real-time shadows. */
 export const NO_SHADOW_LEVEL = 2
-/** From this level, every player and umpire is the older model, and the crowd, trees and cars the older, simpler ones. */
+/** From this level, the crowd, trees and cars are the older, simpler ones. */
 export const LITE_LEVEL = 3
+/** From this level, every player and umpire is the low-poly realistic model. */
+export const LOD_LEVEL = 3
+/**
+ * From this level, the players and umpires are the older Quaternius models (UBC). Beyond the
+ * ladder: the low-poly realistic model is about as light (see the LOD notes in render/body.ts).
+ */
+export const UBC_LEVEL = MAX_QUALITY_LEVEL + 1
 /** From this level, simpler lighting on the stadium and no crowd. */
 export const LAMBERT_LEVEL = 5
 /** The extra level above "everything" for strong graphics cards. */

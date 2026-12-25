@@ -5,8 +5,8 @@ import { stickPoint } from '../sim/player'
 import { lookOf } from '../sim/looks'
 import type { Player } from '../sim/types'
 import type { OpponentTeam } from '../sim/teams'
-import { loadBodyTemplate, type BodyTemplate } from './body'
-import { FAR_LITE_LEVEL, LITE_LEVEL } from './quality'
+import { loadBodyLod, loadBodyTemplate, type BodyTemplate } from './body'
+import { FAR_LOD_LEVEL, LOD_LEVEL, UBC_LEVEL } from './quality'
 import { blobTexture, identityOf, Rig } from './rig'
 import { FLUO, glowing } from './glow'
 import { Spray } from './spray'
@@ -20,11 +20,11 @@ import { Umpire } from './umpire'
 
 const TRAIL = 14
 /**
- * From FAR_LITE_LEVEL on, players further from the camera than this (m) are drawn as the older,
- * lighter model, and back closer than LITE_NEAR (the gap keeps them from switching back and forth).
+ * From FAR_LOD_LEVEL on, players further from the camera than this (m) are drawn as the low-poly
+ * model, and back closer than LOD_NEAR (the gap keeps them from switching back and forth).
  */
-const LITE_FAR = 32
-const LITE_NEAR = 27
+const LOD_FAR = 32
+const LOD_NEAR = 27
 /** New bodies made per frame at most when switching models (the rest follow in the next frames). */
 const NEW_BODIES_PER_FRAME = 3
 
@@ -37,9 +37,12 @@ export class Actors {
   /** The female model (girls and women), loaded when such a category is first played. */
   private female: BodyTemplate | null = null
   private umpires: Umpire[] = []
-  /** The older, lighter models (see `setLevel`), loaded when a slow device first needs them. */
-  private readonly lite: { male: BodyTemplate | null; female: BodyTemplate | null } = { male: null, female: null }
-  private liteLoading: { male: boolean; female: boolean } = { male: false, female: false }
+  /** The low-poly realistic models (see `setLevel`), loaded when a device first needs them. */
+  private readonly lod: { male: BodyTemplate | null; female: BodyTemplate | null } = { male: null, female: null }
+  private readonly lodLoading = { male: false, female: false }
+  /** The older Quaternius models, for the lowest levels only (if any, see UBC_LEVEL). */
+  private readonly ubc: { male: BodyTemplate | null; female: BodyTemplate | null } = { male: null, female: null }
+  private readonly ubcLoading = { male: false, female: false }
   private level = 0
   private newBodies = 0
   /** The umpire nearest the ball when the whistle went: the camera zooms in on them. */
@@ -205,42 +208,59 @@ export class Actors {
   detailRange = 15
 
   /**
-   * The automatic quality level (render/quality.ts): from FAR_LITE_LEVEL on, players and umpires
-   * far from the camera are drawn as the older, lighter model, from LITE_LEVEL on all of them.
+   * The automatic quality level (render/quality.ts): from FAR_LOD_LEVEL on, players and umpires
+   * far from the camera are drawn as the low-poly model, from LOD_LEVEL on all of them.
    */
   setLevel(level: number): void {
     this.level = level
-    if (level >= FAR_LITE_LEVEL && this.template?.real) this.loadLite('male')
+    if (level >= FAR_LOD_LEVEL && this.template?.real) this.loadLod(this.template)
   }
 
-  private loadLite(kind: 'male' | 'female'): void {
-    if (this.lite[kind] || this.liteLoading[kind]) return
-    this.liteLoading[kind] = true
-    loadBodyTemplate(undefined, kind, true)
-      .then((t) => (this.lite[kind] = t))
+  private loadLod(full: BodyTemplate): void {
+    const kind = full.kind
+    if (this.lod[kind] || this.lodLoading[kind]) return
+    this.lodLoading[kind] = true
+    loadBodyLod(full)
+      .then((t) => (this.lod[kind] = t))
       .catch((err) => {
-        console.error('The lighter player model could not be loaded.', err)
-        this.liteLoading[kind] = false
+        console.error('The low-poly player model could not be loaded.', err)
+        this.lodLoading[kind] = false
+      })
+  }
+
+  private loadUbc(kind: 'male' | 'female'): void {
+    if (this.ubc[kind] || this.ubcLoading[kind]) return
+    this.ubcLoading[kind] = true
+    loadBodyTemplate(undefined, kind, true)
+      .then((t) => (this.ubc[kind] = t))
+      .catch((err) => {
+        console.error('The older player model could not be loaded.', err)
+        this.ubcLoading[kind] = false
       })
   }
 
   /**
    * The model a player or umpire at this squared distance from the camera should be drawn with:
-   * the realistic one, or the older one on slow devices and, from FAR_LITE_LEVEL on, far away.
-   * `now`: the model it has.
+   * the realistic one, its low-poly version far away (from FAR_LOD_LEVEL on) or everywhere (from
+   * LOD_LEVEL on), or the older model at the lowest levels. `now`: the model it has.
    */
   private modelFor(real: BodyTemplate | null, female: boolean, now: BodyTemplate | null, d2: number): BodyTemplate | null {
     if (!real?.real) return real
-    if (this.level < FAR_LITE_LEVEL) return real
+    if (this.level < FAR_LOD_LEVEL) return real
     const kind = female ? 'female' : 'male'
-    const lite = this.lite[kind]
-    if (!lite) {
-      this.loadLite(kind)
+    const lod = this.lod[kind]
+    if (this.level >= UBC_LEVEL) {
+      const ubc = this.ubc[kind]
+      if (ubc) return ubc
+      this.loadUbc(kind)
+    }
+    if (!lod) {
+      this.loadLod(real)
       return real
     }
-    if (this.level >= LITE_LEVEL) return lite
-    const far = now === lite ? d2 > LITE_NEAR * LITE_NEAR : d2 > LITE_FAR * LITE_FAR
-    return far ? lite : real
+    if (this.level >= LOD_LEVEL) return lod
+    const far = now === lod ? d2 > LOD_NEAR * LOD_NEAR : d2 > LOD_FAR * LOD_FAR
+    return far ? lod : real
   }
 
   /** Switch to `want` if it differs, within this frame's budget of new bodies. */

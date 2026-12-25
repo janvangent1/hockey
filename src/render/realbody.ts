@@ -68,6 +68,41 @@ export async function loadReal(kind: 'male' | 'female', onProgress?: (fraction: 
   return { scene: gltf.scene, bodyName: r.bodyName, skin: r.skin, skinBase: r.skinBase, real: { gantoise, keeper: { scene: keeper.scene, bodyName: keeperBody.bodyName } } }
 }
 
+/**
+ * The low-poly version of a realistic body (`public/models/mh/<kind>_lod.glb` and its keeper),
+ * made from the same build in Blender (tools/blender/make_lod.py): the same skeleton, mesh names
+ * and UVs at about a quarter of the triangles. Its file holds geometry only: every mesh takes the
+ * material of its namesake in the full model (`full`, `fullKeeper`), so the two look the same in
+ * colour, kit and size and share their textures.
+ */
+export async function loadRealLod(kind: 'male' | 'female', full: THREE.Object3D, fullKeeper: THREE.Object3D): Promise<{ scene: THREE.Object3D; keeper: THREE.Object3D }> {
+  const base = import.meta.env.BASE_URL
+  const loader = new GLTFLoader()
+  const [gltf, keeper] = await Promise.all([loader.loadAsync(`${base}models/mh/${kind}_lod.glb`), loader.loadAsync(`${base}models/mh/keeper_${kind}_lod.glb`)])
+  borrowMaterials(gltf.scene, full)
+  borrowMaterials(keeper.scene, fullKeeper)
+  return { scene: gltf.scene, keeper: keeper.scene }
+}
+
+/** Give each mesh of `lod` the material of the mesh with the same name in `full`. */
+function borrowMaterials(lod: THREE.Object3D, full: THREE.Object3D): void {
+  const byName = new Map<string, THREE.Material | THREE.Material[]>()
+  full.traverse((o) => {
+    const mesh = o as THREE.Mesh
+    if (mesh.isMesh) byName.set(mesh.name, mesh.material)
+  })
+  lod.traverse((o) => {
+    const mesh = o as THREE.Mesh
+    if (!mesh.isMesh) return
+    const m = byName.get(mesh.name)
+    if (!m) throw new Error(`low-poly model has a mesh the full one lacks: ${mesh.name}`)
+    const own = mesh.material as THREE.MeshStandardMaterial
+    own.map?.dispose()
+    own.dispose()
+    mesh.material = m
+  })
+}
+
 /** Fix up a loaded model's materials; find its body, skin map and skin colour. */
 function prepare(scene: THREE.Object3D): { bodyName: string; skin: THREE.Texture | null; skinBase: number } {
   let bodyName = ''
