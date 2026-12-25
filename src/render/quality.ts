@@ -10,10 +10,13 @@
  *      (up to 1.5 times the pixels of level 0, at most a 4K picture) and sharper shadows. It is
  *      only tried when the graphics card's own time per picture (render/gputimer.ts) shows room
  *      for that extra work, and left again when that room is gone; a browser that can't measure
- *      the card stays at level 0
- *   0  everything
- *   1  players and umpires far from the camera (about 30 m and more) as the low-poly version of
- *      the realistic model (same kit, colours and moves, a quarter of the triangles)
+ *      the card stays at level 0. Also depth of field in replays, the line-up and the goal
+ *      celebration (WebGPU): it costs a few percent in exactly the moments the controller samples,
+ *      so on a card without room it would push level 0 down to 1
+ *   0  everything: on WebGPU also bloom on bright lights (at night and in the fluo hall, see
+ *      render/post.ts)
+ *   1  no bloom; players and umpires far from the camera (about 30 m and more) as the low-poly
+ *      version of the realistic model (same kit, colours and moves, a quarter of the triangles)
  *   2  no real-time shadows (the soft blob shadows under players and ball stay)
  *   3  every player and umpire as the low-poly model; the older, simpler crowd, trees and cars;
  *      face details only close to the camera
@@ -80,6 +83,10 @@ export function bodyDetail(level: number, d2: number, lodNow: boolean): 'full' |
 }
 /** From this level, simpler lighting on the stadium and no crowd. */
 export const LAMBERT_LEVEL = 5
+/** Up to this level: bloom (WebGPU, at night and in the fluo hall), see render/post.ts. */
+export const BLOOM_LEVEL = 0
+/** Up to this level: depth of field (WebGPU) in replays and close-ups, see render/post.ts. */
+export const DOF_LEVEL = -1
 /** The extra level above "everything" for strong graphics cards. */
 export const ULTRA_LEVEL = -1
 

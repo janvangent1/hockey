@@ -117,6 +117,11 @@ export class MatchCamera {
     this.extract()
   }
 
+  /** Distance from the camera to the point it looks at (m): what a close camera keeps sharp. */
+  focusDistance(): number {
+    return this.camera.position.distanceTo(this.target)
+  }
+
   /**
    * Replay camera: close to the action from the side-line, low enough to see sticks and feet.
    * For a foul it frames both the ball and the spot of the foul. `snap` jumps there at once.
