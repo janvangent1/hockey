@@ -653,6 +653,8 @@ export class Rig {
         hair: look.hair,
         hairColor: look.hairColor,
         beard: look.beard,
+        face: look.face,
+        brows: look.brows,
         keeper: gk,
       }
       this.template = template

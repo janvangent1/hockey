@@ -1,4 +1,4 @@
-import type { Look } from './looks'
+import type { Face, Look } from './looks'
 
 /*
  * The real first teams of Gantoise, Heren 1 and Dames 1, as on the Carlsberg 0.0 Hockey League
@@ -18,6 +18,8 @@ export interface SquadMember {
   number: number
   line?: Line
   look?: Look
+  /** The face shape for the realistic model, matched to the photo by eye (see looks.ts FACE_AXES). */
+  face?: Face
 }
 
 const look = (skin: number, hair: Look['hair'], hairColor: number, beard?: Look['beard']): Look => (beard ? { skin, hair, hairColor, beard } : { skin, hair, hairColor })

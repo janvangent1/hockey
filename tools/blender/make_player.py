@@ -31,6 +31,9 @@ from bl_ext.user_default.mpfb.services.humanservice import HumanService  # noqa:
 from bl_ext.user_default.mpfb.services.locationservice import LocationService  # noqa: E402
 from bl_ext.user_default.mpfb.services.targetservice import TargetService  # noqa: E402
 
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import faces  # noqa: E402  (per-player face shapes, see faces.py)
+
 KINDS = {
     "male": {
         "macro": {"gender": 1.0, "age": 0.5, "muscle": 0.72, "weight": 0.5, "height": 0.62, "proportions": 0.7},
@@ -116,6 +119,8 @@ def build(kind):
         for m in [m for m in o.modifiers if m.type == "MASK" and m.name != "Hide helpers"]:
             o.modifiers.remove(m)
     marks = face_marks(basemesh)
+    global FACE_SHAPES
+    FACE_SHAPES = faces.record(basemesh)
     ExportService.bake_modifiers_remove_helpers(basemesh, bake_masks=True, bake_subdiv=False, remove_helpers=True, also_proxy=True)
     rig = basemesh.parent
     rig["face"] = {k: list(v) for k, v in marks.items()}
@@ -144,6 +149,7 @@ KEEPER_KIT = {
     # Both hands: the stick glove on the right, the left one inside the blocker (see add_blocker).
     "glove": tuple(f"{b}_{s}" for s in "lr" for b in ("hand", "lowerarm", "thumb_01", "thumb_02", "thumb_03") + tuple(f"{f}_0{j}" for f in ("index", "middle", "ring", "pinky") for j in (1, 2, 3))),
 }
+FACE_SHAPES = None  # the face shapes recorded in `build`, added as morph targets before the export
 KEEPER = False  # --keeper: the goalkeeper's smock, pads, gloves and helmet instead of the field kit
 SLEEVE = 0.42  # short sleeves end this far down the upper arm
 KEEPER_CUFF = 0.88  # the smock's long sleeves end this far down the forearm
@@ -1228,7 +1234,12 @@ def export(rig, out):
         export_format="GLB",
         use_selection=True,
         export_skins=True,
-        export_morph=False,
+        # Only the face shapes (faces.py); sparse, so only the moved vertices are stored.
+        export_morph=True,
+        export_morph_normal=False,  # small shapes: the base normals do (half the size)
+        export_morph_tangent=False,
+        export_try_sparse_sk=True,
+        export_morph_animation=False,
         export_animations=False,
         export_apply=False,
         export_yup=True,
@@ -1304,6 +1315,8 @@ def main():
         add_blocker(rig)
         add_helmet(rig, body)
     shrink_textures(rig, body)
+    if FACE_SHAPES and not KEEPER:  # the face behind the cage: not worth the download
+        faces.apply(rig, FACE_SHAPES)
     stats(rig)
     export(rig, a.out)
     if a.render:

@@ -2,7 +2,7 @@ import * as THREE from 'three'
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js'
 import { GFX } from './gfx'
 import { drawShirt, drawShorts, gantoiseKit, type KitDesign } from './kit'
-import type { HairStyle } from '../sim/looks'
+import { FACE_AXES, type Face, type HairStyle } from '../sim/looks'
 
 /*
  * The realistic players: MakeHuman bodies built in Blender (tools/blender/make_player.py) with a
@@ -31,6 +31,10 @@ export interface RealLook {
   hair: HairStyle
   hairColor: number
   beard?: 'stubble' | 'mustache' | 'beard'
+  /** The face shape: weights of the model's face morphs (see looks.ts FACE_AXES). */
+  face?: Face
+  /** Eyebrow colour (default: the hair colour). */
+  brows?: number
   keeper: boolean
   /** Keeper only: the colour of the pads (leg guards, kickers, gloves, blocker). */
   gear?: number
@@ -189,6 +193,7 @@ export type RealPart = 'body' | 'kit' | 'detail' | 'drop'
  */
 export function dressReal(t: RealTemplate, kind: 'male' | 'female', look: RealLook, mesh: THREE.Mesh, bodyName: string, tone: [number, number, number]): RealPart {
   const n = mesh.name
+  shapeFace(mesh, look.face)
   const hairColor = new THREE.Color(look.hairColor)
   const mat = mesh.material as THREE.MeshStandardMaterial
   if (n === bodyName) {
@@ -265,8 +270,22 @@ export function dressReal(t: RealTemplate, kind: 'male' | 'female', look: RealLo
   }
   if (/eyebrow/.test(n)) {
     const m = mat.clone()
-    m.color.copy(hairColor).multiplyScalar(1 / HAIR_GREY)
+    m.color.set(look.brows ?? look.hairColor).multiplyScalar(1 / HAIR_GREY)
     mesh.material = m
   }
   return 'detail'
+}
+
+/**
+ * Give a mesh of the face (skin, brows, lashes, hair, beard, collar) the player's face shape: the
+ * weights of its face morphs (tools/blender/faces.py; morph `face_<axis>`).
+ */
+function shapeFace(mesh: THREE.Mesh, face: Face | undefined): void {
+  const names = mesh.morphTargetDictionary
+  const weights = mesh.morphTargetInfluences
+  if (!names || !weights) return
+  for (const axis of FACE_AXES) {
+    const i = names[`face_${axis}`]
+    if (i !== undefined) weights[i] = Math.max(-1, Math.min(1, face?.[axis] ?? 0))
+  }
 }

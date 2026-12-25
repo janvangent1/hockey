@@ -11,12 +11,26 @@ import { category } from './category'
 export type HairStyle = 'buzzed' | 'parted' | 'long' | 'ponytail' | 'bun' | 'buns'
 export type Beard = 'stubble' | 'mustache' | 'beard'
 
+/**
+ * The face shapes of the realistic model (tools/blender/faces.py), each from -1 to 1 (0: the base
+ * face): jaw narrow..square, chin short..long and prominent, cheeks flat..high and full, full lean..
+ * round face, nose small..big, bridge snub..hooked, nostrils narrow..wide, lips thin..full, mouth
+ * narrow..wide, eyes small..big and open, brows low and straight..high and arched.
+ */
+export const FACE_AXES = ['jaw', 'chin', 'cheeks', 'full', 'nose', 'bridge', 'nostrils', 'lips', 'mouth', 'eyes', 'brows'] as const
+export type FaceAxis = (typeof FACE_AXES)[number]
+export type Face = Partial<Record<FaceAxis, number>>
+
 export interface Look {
   /** Skin colour as it should look on the field (hex). */
   skin: number
   hair: HairStyle
   hairColor: number
   beard?: Beard
+  /** The face shape (realistic model only); missing axes are 0. */
+  face?: Face
+  /** Eyebrow colour, when it differs from the hair (e.g. blond hair, darker brows). */
+  brows?: number
 }
 
 /** Skin tones for players without their own look: light, light-medium, medium, dark, fair. */
@@ -34,7 +48,19 @@ export function defaultLook(p: Pick<Player, 'number' | 'team' | 'skin'>, female:
     skin: SKIN_TONES[p.skin % SKIN_TONES.length],
     hair: styles[(p.number * 3 + p.team) % styles.length],
     hairColor: HAIR_COLORS[(p.number + p.team * 3) % HAIR_COLORS.length],
+    face: defaultFace(p.number * 7 + p.team * 131 + p.skin * 17),
   }
+}
+
+/** A face of its own for a player without one: every axis a little off the base face. */
+function defaultFace(seed: number): Face {
+  const face: Face = {}
+  let s = (seed * 2654435761) >>> 0
+  for (const axis of FACE_AXES) {
+    s = (s * 1664525 + 1013904223) >>> 0
+    face[axis] = Math.round(((s / 2 ** 32) * 2 - 1) * 0.6 * 10) / 10
+  }
+  return face
 }
 
 /**
@@ -43,6 +69,7 @@ export function defaultLook(p: Pick<Player, 'number' | 'team' | 'skin'>, female:
  */
 export function lookOf(p: Pick<Player, 'number' | 'team' | 'skin' | 'name'>): Look & { female: boolean } {
   const c = category()
-  const own = p.team === 0 ? c.members.find((m) => m.name === p.name)?.look : undefined
+  const member = p.team === 0 ? c.members.find((m) => m.name === p.name) : undefined
+  const own = member?.look ? { ...member.look, face: member.face ?? member.look.face } : undefined
   return { ...(own ?? defaultLook(p, c.girls)), female: c.girls }
 }

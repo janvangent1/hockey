@@ -1,0 +1,109 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Faces: photo next to the realistic model</title>
+<style>
+  body { margin: 0; background: #7d8590; font: bold 13px sans-serif; color: #111; }
+  #grid { display: flex; flex-wrap: wrap; }
+  .cell { display: flex; flex-direction: column; align-items: center; margin: 2px; }
+  .pair { display: flex; }
+  .pair img, .pair canvas { width: var(--s, 150px); height: var(--s, 150px); display: block; }
+</style>
+</head>
+<body>
+<!--
+  Dev tool (Vite dev server only): each Gantoise first-team player's photo next to a close-up of
+  the realistic model with their look (skin, hair, face shape). For matching faces by eye.
+
+    /tools/faces.html?team=women        Dames 1 (default)     ?team=men    Heren 1
+    &only=8,15                          only these numbers    &size=200    cell size in px
+    &view=side                          three-quarter view    &glove       gripped left hand instead
+
+  In the page, `window.faces([{ n: 8, face: { jaw: 0.5 } , label: 'try' }, ...])` renders variants
+  (the photo of player n next to the model with the given face).
+-->
+<div id="grid"></div>
+<script type="module">
+import * as THREE from 'three'
+import { loadBodyTemplate, ModelBody } from '/src/render/body.ts'
+import { DAMES_1, HEREN_1 } from '/src/sim/gantoise.ts'
+
+const q = new URLSearchParams(location.search)
+const men = q.get('team') === 'men'
+const squad = men ? HEREN_1 : DAMES_1
+const size = Number(q.get('size') ?? 150)
+const side = q.get('view') === 'side'
+document.body.style.setProperty('--s', `${size}px`)
+
+const template = await loadBodyTemplate(undefined, men ? 'male' : 'female')
+const renderer = new THREE.WebGLRenderer({ antialias: true, preserveDrawingBuffer: true })
+renderer.setPixelRatio(1)
+renderer.setSize(size * 2, size * 2)
+renderer.toneMapping = THREE.ACESFilmicToneMapping
+renderer.outputColorSpace = THREE.SRGBColorSpace
+renderer.toneMappingExposure = Number(q.get("exposure") ?? 0.8)
+const scene = new THREE.Scene()
+scene.background = new THREE.Color(0xf2f0ee)
+// A bright, soft studio light like the club's portraits: from the front, a little from above.
+scene.add(new THREE.HemisphereLight(0xffffff, 0xb9b0a8, 1.0))
+const key = new THREE.DirectionalLight(0xffffff, 1.6)
+key.position.set(2, 1.2, 0.6)
+scene.add(key)
+const fill = new THREE.DirectionalLight(0xffffff, 0.6)
+fill.position.set(1, 0.3, -1.5)
+scene.add(fill)
+const camera = new THREE.PerspectiveCamera(16, 1, 0.05, 10)
+const blank = new THREE.CanvasTexture(document.createElement('canvas'))
+
+function shoot(member, face) {
+  const l = member.look
+  const look = {
+    shirt: 0x9cc3e6, shorts: 0x1f3a66, socks: 0x1f3a66, shoes: 0xffffff, club: 'gantoise', numberTex: blank, numberColor: '#000',
+    skin: l.skin, hair: l.hair, hairColor: l.hairColor, beard: l.beard, brows: l.brows,
+    face: face ?? member.face ?? l.face, keeper: false,
+  }
+  const body = new ModelBody(template, look)
+  scene.add(body.object)
+  body.object.updateMatrixWorld(true)
+  const head = body.object.getObjectByName('Head').getWorldPosition(new THREE.Vector3())
+  const at = head.clone().add(new THREE.Vector3(0.03, 0.055, 0))
+  // The model looks along +X.
+  const dir = side ? new THREE.Vector3(0.85, 0.05, 0.55).normalize() : new THREE.Vector3(1, 0.03, 0).normalize()
+  camera.position.copy(at).addScaledVector(dir, 0.75)
+  camera.lookAt(at)
+  renderer.render(scene, camera)
+  scene.remove(body.object)
+  const c = document.createElement('canvas')
+  c.width = c.height = size * 2
+  c.getContext('2d').drawImage(renderer.domElement, 0, 0)
+  return c
+}
+
+function cell(member, face, label) {
+  const d = document.createElement('div')
+  d.className = 'cell'
+  const pair = document.createElement('div')
+  pair.className = 'pair'
+  const img = document.createElement('img')
+  img.src = `/players/${men ? 'senior' : 'women'}/${member.number}.jpg`
+  pair.append(img, shoot(member, face))
+  const cap = document.createElement('div')
+  cap.textContent = label ?? `${member.number} ${member.name}`
+  d.append(pair, cap)
+  return d
+}
+
+const only = q.get('only')?.split(',').map(Number)
+const grid = document.getElementById('grid')
+for (const m of squad) if (!only || only.includes(m.number)) grid.append(cell(m))
+
+window.faces = (list) => {
+  grid.innerHTML = ''
+  for (const v of list) grid.append(cell(squad.find((m) => m.number === v.n), v.face, v.label))
+  return list.length
+}
+window.facesReady = true
+</script>
+</body>
+</html>
