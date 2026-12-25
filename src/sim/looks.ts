@@ -69,13 +69,17 @@ export function defaultLook(p: Pick<Player, 'number' | 'team' | 'skin'>, female:
   }
 }
 
-/** A face of its own for a player without one: every axis a little off the base face. */
+/**
+ * A face of its own for a player without one: four of the axes a little off the base face (few,
+ * because each face shape in use costs a little on the graphics card).
+ */
 function defaultFace(seed: number): Face {
   const face: Face = {}
   let s = (seed * 2654435761) >>> 0
-  for (const axis of FACE_AXES) {
-    s = (s * 1664525 + 1013904223) >>> 0
-    face[axis] = Math.round(((s / 2 ** 32) * 2 - 1) * 0.6 * 10) / 10
+  const next = () => (s = (s * 1664525 + 1013904223) >>> 0) / 2 ** 32
+  for (let k = 0; k < 4; k++) {
+    const axis = FACE_AXES[Math.floor(next() * FACE_AXES.length)]
+    face[axis] = Math.round((next() * 2 - 1) * 0.6 * 10) / 10
   }
   return face
 }

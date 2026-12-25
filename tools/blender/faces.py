@@ -143,16 +143,20 @@ def apply(rig, shapes, transfer=("hair_", "beard_", "kit_shirt")):
             deltas = {a: [shapes[a][body][i] * w if i is not None and w > 0 else Vector() for i, w in index] for a in axes}
         else:
             continue
-        if not any(d.length > 1e-5 for a in axes for d in deltas[a]):
+        # Only the shapes that move this mesh noticeably: the game's cost per vertex grows with
+        # every face shape in use (the skin takes all of them; hair, brows and lashes a few).
+        least = 0 if "muscle" in o.name else 1.5e-3
+        used = [a for a in axes if max((d.length for d in deltas[a]), default=0) > least]
+        if not used or not any(d.length > 1e-5 for a in used for d in deltas[a]):
             continue
         inv = o.matrix_world.inverted().to_3x3()
         if not o.data.shape_keys:
             o.shape_key_add(name="Basis", from_mix=False)
-        for a in axes:
+        for a in used:
             sk = o.shape_key_add(name=PREFIX + a, from_mix=False)
             for v, d in zip(sk.data, deltas[a]):
                 v.co = v.co + inv @ d
-        print(f"  face shapes on {o.name}")
+        print(f"  face shapes on {o.name}: {', '.join(used)}")
 
 
 def warm_skin(rig, body, colour_images, pixels, replace_image):

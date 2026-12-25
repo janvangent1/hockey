@@ -51,8 +51,7 @@ KINDS = {
         "proxy": "proxymeshes/female_muscle_13442/female_muscle_13442.proxy",
         "skin": "skins/young_caucasian_female/young_caucasian_female.mhmat",
         # Buns are the slicked-back cap with a knot (see `add_knots`).
-        # Loose hair: the shoulder-length bob (long01 hung straight down the back like a sheet).
-        "hair": {"ponytail": "ponytail01", "long": "bob01", "bun": "short04"},
+        "hair": {"ponytail": "ponytail01", "long": "long01", "bun": "short04"},
         "eyebrows": "eyebrows/eyebrow008/eyebrow008.mhclo",  # full and arched (the thin 010 vanished)
         "leg": 0.3,  # under the skirt (src/render/body.ts) the shorts stop high on the thigh
     },
