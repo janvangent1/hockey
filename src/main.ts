@@ -198,7 +198,9 @@ function rebuildWorld(opponent: OpponentTeam): void {
 let warming = 0
 let warmUntil = 0
 function warmUp(): void {
-  drawAllPending = true
+  // A second later: new bodies come in a few per frame (actors.ts), and the drone camera of the
+  // menu then shows each player as the model it will have.
+  drawAllAt = performance.now() + 1000
   const r = renderer as unknown as { compileAsync?: (s: THREE.Object3D, c: THREE.Camera) => Promise<unknown> }
   if (!r.compileAsync) return
   warming++
@@ -222,9 +224,9 @@ const holdPicture = (): boolean => warming > 0 && performance.now() < warmUntil
  * and nothing culled, and straight after it the real picture, in the same frame: the screen only
  * ever shows the real one. That one frame is slow, behind the menu, instead of the match start.
  */
-let drawAllPending = false
+let drawAllAt = Infinity
 function drawEverything(): void {
-  drawAllPending = false
+  drawAllAt = Infinity
   const shown: THREE.Object3D[] = []
   const culled: THREE.Object3D[] = []
   const casting: THREE.Object3D[] = []
@@ -272,6 +274,8 @@ hud.selectShootout(settings.shootout)
 hud.selectRacketLength(settings.racketGames)
 hud.selectRacketAuto(settings.racketAuto)
 const actors = new Actors(scene, match)
+// The low-poly players load when a lower level first needs them: prepare their programs too.
+actors.onModelLoaded = () => warmUp()
 /** "Mijn speler" on a fixed position: the darker turf where the position belongs. */
 const zoneView = new PositionZoneView(scene)
 const camera = new MatchCamera()
@@ -1324,7 +1328,7 @@ function frame(now: number): void {
   const t1 = performance.now()
   if (!holdPicture()) {
     // Not while the teams walk out either: that is what it prepares for.
-    if (drawAllPending && !inPlay() && match.introAt < 0) drawEverything()
+    if (performance.now() >= drawAllAt && !inPlay() && match.introAt < 0) drawEverything()
     post.render()
   }
   shown.endRender()

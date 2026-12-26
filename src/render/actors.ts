@@ -234,12 +234,18 @@ export class Actors {
     if (level >= FAR_LOD_LEVEL && this.template?.real) this.loadLod(this.template)
   }
 
+  /** A model loaded later (the low-poly one): main.ts prepares its programs behind the menu. */
+  onModelLoaded: (() => void) | null = null
+
   private loadLod(full: BodyTemplate): void {
     const kind = full.kind
     if (this.lod[kind] || this.lodLoading[kind]) return
     this.lodLoading[kind] = true
     loadBodyLod(full)
-      .then((t) => (this.lod[kind] = t))
+      .then((t) => {
+        this.lod[kind] = t
+        this.onModelLoaded?.()
+      })
       // (Not tried again: the full model is drawn instead.)
       .catch((err) => console.error('The low-poly player model could not be loaded.', err))
   }
