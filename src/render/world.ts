@@ -71,6 +71,28 @@ function weatherVenue(v: Venue): Venue {
       surround: 0x5a7c40,
     }
   }
+  if (WEATHER.cloudy) {
+    // Dry overcast: as the rain's grey sky (below) but drier and clearer: the turf keeps its dry
+    // blue, a little duller without the sun; soft shadows from a sun behind the clouds, the far
+    // side of the ground only slightly hazy.
+    return {
+      ...v,
+      turfA: '#225da6',
+      turfB: '#215ba2',
+      runoff: 0x215ba2,
+      skyTop: 0xc6cbd1,
+      skyHorizon: 0xdfe2e5,
+      fog: 0xbcc2c8,
+      sun: 0xeef2f6,
+      sunIntensity: 0.9,
+      sunPos: [-18, 72, -28],
+      hemi: 0xd6dce4,
+      hemiIntensity: 0.95,
+      env: 0.95,
+      fill: 0,
+      surround: 0x557a48,
+    }
+  }
   if (!WEATHER.night && !WEATHER.rain) return v
   // Wet turf is darker and more saturated, as a wet cloth (photos of rain matches).
   const wet = WEATHER.rain ? { turfA: '#0f50ad', turfB: '#0e4da7', runoff: 0x0e4ca3 } : {}
@@ -153,7 +175,7 @@ export function buildWorld(scene: THREE.Scene, opponent: OpponentTeam): World {
   const v = MODE.indoor ? (glow ? glowVenue(VENUES.hall) : VENUES.hall) : weatherVenue(VENUES.gantoise)
   // The light from the sky and its reflections (envlight.ts): a real sky by day, an overcast in
   // the rain, the floodlights in the evening, the lamps of the hall (almost none in the dark one).
-  useEnvironment(scene, glow ? 'glow' : MODE.indoor ? 'hall' : WEATHER.night ? 'night' : WEATHER.rain ? 'rain' : 'day')
+  useEnvironment(scene, glow ? 'glow' : MODE.indoor ? 'hall' : WEATHER.night ? 'night' : WEATHER.rain || WEATHER.cloudy ? 'rain' : 'day')
   scene.environmentIntensity = v.env
   OPP.shirt = opponent.shirt
   OPP.text = opponent.name.toUpperCase()
@@ -167,10 +189,10 @@ export function buildWorld(scene: THREE.Scene, opponent: OpponentTeam): World {
   scene.background = new THREE.Color(v.skyHorizon)
   // Rain hangs in the air: the far side of the ground fades into a grey mist. At night the dark
   // closes in beyond the floodlit pitch.
-  const [fogNear, fogFar] = MODE.indoor ? [150, 360] : WEATHER.night ? (WEATHER.rain ? [35, 200] : [45, 240]) : WEATHER.rain ? [55, 250] : [150, 360]
+  const [fogNear, fogFar] = MODE.indoor ? [150, 360] : WEATHER.night ? (WEATHER.rain ? [35, 200] : [45, 240]) : WEATHER.rain ? [55, 250] : WEATHER.cloudy ? [90, 330] : [150, 360]
   scene.fog = new THREE.Fog(v.fog, fogNear, fogFar)
   // Clouds outdoors (sky.ts), at night a dim deck lit from below by the town; none in the hall.
-  const clouds = !MODE.indoor ? skyLook(WEATHER.rain, WEATHER.night, WEATHER.dusk) : null
+  const clouds = !MODE.indoor ? skyLook(WEATHER.rain, WEATHER.night, WEATHER.dusk, WEATHER.cloudy) : null
   root.add(skyDome(v, clouds))
 
   // The sky's light now comes from the environment (whose ground is the blue turf, so the players'
@@ -192,7 +214,7 @@ export function buildWorld(scene: THREE.Scene, opponent: OpponentTeam): World {
   sun.shadow.normalBias = 0.03
   sun.shadow.radius = 3
   // Under a grey sky the shadows are faint; under the floodlights each mast's shadow is one of several.
-  if (!MODE.indoor) sun.shadow.intensity = WEATHER.rain && !WEATHER.night ? 0.4 : WEATHER.night ? 0.7 : 1
+  if (!MODE.indoor) sun.shadow.intensity = (WEATHER.rain || WEATHER.cloudy) && !WEATHER.night ? 0.4 : WEATHER.night ? 0.7 : 1
   root.add(sun)
   root.add(sun.target)
   const fitShadow = shadowFitter(sun, v.sunPos)
