@@ -7,7 +7,7 @@
  * Without --url it serves the built game (dist/, run `npm run build` first) on a free port. With
  * --url it opens that address instead, e.g. the Vite dev server: --url http://localhost:5173/
  *
- * Light by default: the address gets ?kwaliteit=5&fps=30 (lowest quality, at most 30 drawn frames
+ * Light by default: the address gets ?kwaliteit=6&fps=30 (the flat lighting, nearly the lowest quality, at most 30 drawn frames
  * a second) unless --full is given or the address already sets them. Not ?simpel: the simple
  * players are hundreds of separate parts and take about twice as long to draw as the 3D models.
  *
@@ -48,7 +48,7 @@ import { fileURLToPath } from 'node:url'
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 // Not ?simpel: the simple players are many separate parts and cost more to draw than the models.
-const LIGHT = { kwaliteit: '5', fps: '30' }
+const LIGHT = { kwaliteit: '6', fps: '30' }
 const SOFTWARE = /swiftshader|llvmpipe|basic render|software/i
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms))
 

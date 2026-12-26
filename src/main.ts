@@ -17,7 +17,7 @@ import { Sound } from './render/audio'
 import { Replay } from './render/replay'
 import { Announcer } from './render/announcer'
 import { fallBackToWebgl, GFX } from './render/gfx'
-import { gpuKind, rendererName } from './render/gpu'
+import { drawingGpuName, firstQualityLevel, gpuKind } from './render/gpu'
 import { Match } from './sim/match'
 import { INTRO } from './sim/ceremony'
 import { DIFFICULTIES, DIFFICULTY_ORDER, VERSUS, type DifficultyId } from './sim/difficulty'
@@ -888,7 +888,7 @@ function swallowButtons(actions: InputActions): InputActions {
 
 /** Automatic quality for slow computers and tablets: see render/quality.ts. */
 const basePixelRatio = renderer.getPixelRatio()
-const PIXEL_SCALE = [1, 1, 1, 1, 0.8, 0.65, 0.5]
+const PIXEL_SCALE = [1, 1, 1, 1, 0.8, 0.65, 0.65, 0.5]
 /** Ultra (strong graphics cards): a sharper picture within limits, see render/quality.ts. */
 const ultraRatio = () => ultraPixelRatio(basePixelRatio, window.devicePixelRatio, window.innerWidth, window.innerHeight)
 let appliedLevel = -1
@@ -914,10 +914,11 @@ function rebuildForQuality(): void {
 const qualityToast = document.createElement('div')
 qualityToast.className = 'qtoast'
 app.appendChild(qualityToast)
-// A first visit on the graphics chip built into the processor starts without shadows (level 2)
-// rather than at full detail, so the first minute of play is not spent stuttering down to it.
-const gpuName = GFX.webgpu ? GFX.adapter : rendererName(renderer.getContext())
-const onboardGpu = ['integrated', 'software'].includes(gpuKind(gpuName))
+// A first visit on a weaker chip (built into the processor, a phone or tablet) starts at a level it
+// can hold (render/gpu.ts firstQualityLevel) rather than at full detail, so the first minute of
+// play is not spent stuttering down to it.
+const gpuName = drawingGpuName(renderer)
+const firstLevel = firstQualityLevel(gpuKind(gpuName), gpuName, isTouchDevice(), window.innerWidth * window.innerHeight * basePixelRatio ** 2)
 const quality = new AutoQuality(
   {
     apply(level) {
@@ -955,7 +956,7 @@ const quality = new AutoQuality(
     ultraCost: () => ultraCost(basePixelRatio, ultraRatio()),
   },
   !isTouchDevice(),
-  { storage: localStorage, search: location.search, now: performance.now(), firstLevel: onboardGpu ? NO_SHADOW_LEVEL : 0 },
+  { storage: localStorage, search: location.search, now: performance.now(), firstLevel },
 )
 quality.start()
 // Test site (devhockey.*) and local builds only: O one quality level better, P one lower,

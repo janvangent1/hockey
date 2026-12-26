@@ -21,11 +21,15 @@
  *   3  every player and umpire as the low-poly model; the older, simpler crowd, trees and cars;
  *      face details only close to the camera
  *   4  a little lower resolution (80%)
- *   5  simpler lighting on the stadium, no crowd; resolution 65%
- *   6  drawing at 30 frames per second (the game itself keeps its speed); resolution 50%
+ *   5  resolution 65%, still with the full lighting
+ *   6  simpler lighting on the stadium, no crowd; resolution 65%
+ *   7  drawing at 30 frames per second (the game itself keeps its speed); resolution 50%
  *
  * The costly drawing goes first and the resolution last: the picture stays sharp as long as
- * possible, also in the wide views where the players are small anyway.
+ * possible, also in the wide views where the players are small anyway. On a built-in graphics chip
+ * a big window costs mostly pixels, though: measured on an Intel UHD at 3440x1440, 80% -> 65%
+ * resolution alone accounts for about what the flat lighting gained (32 -> ~47 frames a second),
+ * so the picture gets softer before it gets flat and empty (level 5 before 6).
  *
  * Each window ignores its slowest 5% of frames, so a few hitches (a goal celebration, switching
  * tabs) don't count as the device being slow.
@@ -52,7 +56,7 @@
  * The current level is remembered on the device, so the next visit starts where it ended. A first
  * visit starts at `firstLevel` (main.ts: a safer level on onboard graphics) and climbs from there.
  */
-export const MAX_QUALITY_LEVEL = 6
+export const MAX_QUALITY_LEVEL = 7
 /** From this level, players far from the camera are drawn as the low-poly realistic model. */
 export const FAR_LOD_LEVEL = 1
 /** From this level, no real-time shadows. */
@@ -82,7 +86,7 @@ export function bodyDetail(level: number, d2: number, lodNow: boolean): 'full' |
   return d2 > far * far ? 'lod' : 'full'
 }
 /** From this level, simpler lighting on the stadium and no crowd. */
-export const LAMBERT_LEVEL = 5
+export const LAMBERT_LEVEL = 6
 /** Up to this level: bloom (WebGPU, at night and in the fluo hall), see render/post.ts. */
 export const BLOOM_LEVEL = 0
 /** Up to this level: depth of field (WebGPU) in replays and close-ups, see render/post.ts. */

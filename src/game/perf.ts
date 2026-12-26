@@ -1,6 +1,6 @@
 import type * as THREE from 'three'
 import { GFX } from '../render/gfx'
-import { detectOs, gpuAdvice, rendererName, strongGpuVendor } from '../render/gpu'
+import { detectOs, drawingGpuName, gpuAdvice, strongGpuVendor } from '../render/gpu'
 import { isTouchDevice } from '../input/touch'
 import type { Hud } from '../render/hud'
 import type { GpuTimer } from '../render/gputimer'
@@ -40,8 +40,8 @@ export class PerfMeter {
   }
 
   gpuName(): string {
-    if (this.gpu === null && GFX.webgpu) this.gpu = `${GFX.adapter} (WebGPU)`
-    if (this.gpu === null) this.gpu = rendererName(this.renderer.getContext())
+    // (Firefox's WebGPU tells no name: then WebGL's, see render/gpu.ts drawingGpuName.)
+    this.gpu ??= drawingGpuName(this.renderer) + (GFX.webgpu ? ' (WebGPU)' : '')
     return this.gpu
   }
 

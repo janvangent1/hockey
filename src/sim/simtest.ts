@@ -12,7 +12,7 @@ import { chooseStrike, desireFor, pickFlank, pressersOf } from './ai'
 import { PositionCoach, positionZone } from './position-coach'
 import { skillsOf, specialityOf } from './skills'
 import { levelOf } from './difficulty'
-import { detectOs, gpuAdvice, gpuKind } from '../render/gpu'
+import { detectOs, firstQualityLevel, gpuAdvice, gpuKind } from '../render/gpu'
 import { BASIS_EAST, emptyActions, type InputActions, type Player } from './types'
 
 function check(name: string, ok: boolean, failures: string[], detail = ''): void {
@@ -633,6 +633,15 @@ function runChecks(): string[] {
   const adv = gpuAdvice(intel, 'windows', 'Edge', 'nvidia')
   check('gpu: built-in chip on Windows with an NVIDIA card: says so, with the Windows steps', !!adv && adv.line.includes('NVIDIA') && adv.line.includes('Intel UHD Graphics 630') && adv.steps.some((x) => x.includes('Grafische instellingen') && x.includes('Edge')), failures, adv?.line)
   check('gpu: other systems get their own steps', !!gpuAdvice(intel, 'mac', 'Chrome', null)?.steps[0].includes('Batterij') && !!gpuAdvice(intel, 'linux', 'Firefox', null)?.steps[0].includes('prime-run'), failures)
+  {
+    const intel = 'ANGLE (Intel, Intel(R) UHD Graphics Direct3D11 vs_5_0 ps_5_0)'
+    const first = (name: string, touch: boolean, w: number, h: number) => firstQualityLevel(gpuKind(name), name, touch, w * h)
+    check('gpu: phone and tablet chips are known', ['qualcomm adreno-7xx', 'arm valhall', 'Apple GPU', 'Mali-G78', 'PowerVR Rogue GE8320'].every((n) => gpuKind(n) === 'mobile'), failures)
+    check('gpu: a built-in chip starts lower in a bigger window', first(intel, false, 1280, 720) === 2 && first(intel, false, 1920, 1080) === 3 && first(intel, false, 3440, 1440) === 4, failures)
+    check('gpu: a real card and a Mac with its own chip start at full detail', first('ANGLE (NVIDIA, NVIDIA Quadro T2000 Direct3D11)', false, 3440, 1440) === 0 && first('Apple M2', false, 1800, 1125) === 0, failures)
+    check('gpu: an iPad or iPhone starts without shadows, other phones and tablets simpler still', first('Apple GPU', true, 1024, 1366) === 2 && first('qualcomm adreno-7xx', true, 412, 915) === 3 && first('', true, 800, 1280) === 3, failures)
+    check('gpu: drawing without a card starts at the flat lighting', first('ANGLE (Google, Vulkan 1.3.0 (SwiftShader Device))', false, 1280, 720) === 6, failures)
+  }
   check('gpu: finds the operating system', detectOs('Win32', '') === 'windows' && detectOs('MacIntel', '') === 'mac' && detectOs('Linux x86_64', '') === 'linux' && detectOs('', 'Mozilla/5.0 (X11; CrOS x86_64)') === 'chromeos', failures)
 
   // Penalty corner: set-up, nobody moves before the injection, and the ball must leave the circle.
