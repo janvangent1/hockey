@@ -70,6 +70,7 @@ def args():
     p.add_argument("--out", required=True, help="GLB file to write")
     p.add_argument("--render", help="also render a preview PNG")
     p.add_argument("--keeper", action="store_true", help="the goalkeeper: smock, pads, gloves, helmet")
+    p.add_argument("--umpire", action="store_true", help="an umpire: long trousers, a whistle on a lanyard and an earpiece (geometry only)")
     p.add_argument("--lod", help="also write the low-poly version (tools/blender/make_lod.py) to this GLB")
     return p.parse_args(argv)
 
@@ -112,7 +113,8 @@ def build(kind):
     proxy = HumanService.add_mhclo_asset(data(spec["proxy"]), basemesh, asset_type="Proxymeshes", subdiv_levels=0, material_type="GAMEENGINE")
     for asset_type, rel in (("Eyes", COMMON["eyes"]), ("Eyebrows", spec["eyebrows"]), ("Eyelashes", COMMON["eyelashes"]), ("Clothes", COMMON["shoes"])):
         HumanService.add_mhclo_asset(data(rel), basemesh, asset_type=asset_type, subdiv_levels=0, material_type="GAMEENGINE")
-    for style, name in ({} if KEEPER else spec["hair"]).items():
+    hair_styles = {} if KEEPER else {k: v for k, v in spec["hair"].items() if not UMPIRE or k in UMPIRE_HAIR}
+    for style, name in hair_styles.items():
         hair = HumanService.add_mhclo_asset(data(f"hair/{name}/{name}.mhclo"), basemesh, asset_type="Hair", subdiv_levels=0, material_type="GAMEENGINE")
         hair.name = f"hair_{style}"
     HumanService.set_character_skin(data(spec["skin"]), basemesh, bodyproxy=proxy, skin_type="GAMEENGINE", material_instances=False)
@@ -152,8 +154,17 @@ KEEPER_KIT = {
     # Both hands: the stick glove on the right, the left one inside the blocker (see add_blocker).
     "glove": tuple(f"{b}_{s}" for s in "lr" for b in ("hand", "lowerarm", "thumb_01", "thumb_02", "thumb_03") + tuple(f"{f}_0{j}" for f in ("index", "middle", "ring", "pinky") for j in (1, 2, 3))),
 }
+# An umpire: the polo shirt and long trousers (cut from the body like the shorts, down to the shoes;
+# named kit_shorts, so the game dresses them as the shorts), no socks or glove.
+UMPIRE_KIT = {
+    "shirt": KIT["shirt"],
+    "shorts": KIT["shorts"] + ("calf_l", "calf_r"),
+}
+UMPIRE_HAIR = ("buzzed", "parted")  # the umpires' hairstyles (src/render/umpire.ts)
+HEM = 0.94  # the trousers end this far down the shin (into the shoe, whose top is cut at the ankle)
 FACE_SHAPES = None  # the face shapes recorded in `build`, added as morph targets before the export
 KEEPER = False  # --keeper: the goalkeeper's smock, pads, gloves and helmet instead of the field kit
+UMPIRE = False  # --umpire: an umpire's trousers, whistle and earpiece instead of the field kit
 SLEEVE = 0.42  # short sleeves end this far down the upper arm
 KEEPER_CUFF = 0.88  # the smock's long sleeves end this far down the forearm
 LEG = 0.7  # shorts end this far down the thigh (just above the knee)
@@ -196,8 +207,10 @@ def kit_part(name, v, owner, marks, slack):
             return marks["hem"] - slack < v.z and NeckRing(marks).split(v)[0] < NECK_TOP
         return marks["hem"] - slack < v.z < marks["collar"] - 0.06
     if name == "shorts":
+        if owner.startswith("calf"):
+            return UMPIRE and along(v, marks[owner]) < HEM + slack
         if owner.startswith("thigh"):
-            return along(v, marks[owner]) < LEG + slack
+            return UMPIRE or along(v, marks[owner]) < LEG + slack
         return v.z < marks["waist"] + slack * 0.2
     if name == "socks":
         if owner.startswith("calf"):
@@ -234,6 +247,13 @@ def loose(name, v, owner, marks):
         if v.z > marks["hem"] + 0.02:
             return 0.001
         pad = 0.022 if KEEPER else 0.0
+        if UMPIRE:
+            # Trousers: loose over the thigh, falling straight round the shin.
+            if owner.startswith("calf"):
+                return 0.016 + 0.006 * max(0.0, along(v, marks[owner]))
+            if owner.startswith("thigh"):
+                return 0.010 + 0.006 * max(0.0, along(v, marks[owner]))
+            return 0.008
         if owner.startswith("thigh"):
             return pad + 0.008 + 0.016 * max(0.0, along(v, marks[owner])) / LEG
         return pad + 0.008
@@ -285,7 +305,7 @@ def make_kit(rig, body):
     # Round the neck the bones' weights are a patchwork (head, neck, clavicles): there the shirt
     # simply takes everything up to past the neckline, which then cuts it.
     by_neck = [neckline.split(w)[1].length < NECK_REACH and -0.12 < neckline.split(w)[0] < NECK_TOP for w in world]
-    for name, bones in (KEEPER_KIT if KEEPER else KIT).items():
+    for name, bones in (KEEPER_KIT if KEEPER else UMPIRE_KIT if UMPIRE else KIT).items():
         wide = [(owner[i] in bones or (name == "shirt" and by_neck[i])) and kit_part(name, world[i], owner[i], marks, 0.12) for i in range(len(world))]
         piece = body.copy()
         piece.data = body.data.copy()
@@ -442,6 +462,10 @@ def cut_piece(bm, name, src, owner, marks, mw):
             else:
                 a, b = marks[f"upperarm_{side}"]
                 plane(a + (b - a) * SLEEVE, (b - a).normalized(), {f"upperarm_{side}"})
+    elif name == "shorts" and UMPIRE:
+        for side in ("l", "r"):
+            a, b = marks[f"calf_{side}"]
+            plane(a + (b - a) * HEM, (b - a).normalized(), {f"calf_{side}"})
     elif name == "shorts":
         for side in ("l", "r"):
             a, b = marks[f"thigh_{side}"]
@@ -1205,6 +1229,102 @@ def add_helmet(rig, body):
     print(f"  helmet: centre {tuple(round(x, 3) for x in c)}, brow {math.degrees(brow):.0f}, chin {math.degrees(chin_el):.0f}")
 
 
+def add_umpire_gear(rig, body):
+    """The umpire's whistle on a lanyard round the neck and an earpiece with a short microphone
+    boom on the right ear: one small mesh (one material, drawn only up close), the lanyard and the
+    whistle carried by the chest, the earpiece by the head."""
+    mw = body.matrix_world
+    pts = [mw @ v.co for v in body.data.vertices]
+    neck = bone_frame(rig, "neck_01")[0]
+    collar_z = neck.z - 0.03
+
+    # The front of the shirt (the skin under it is gone).
+    shirt = next(o for o in rig.children if o.name.startswith("kit_shirt"))
+    cloth = [shirt.matrix_world @ v.co for v in shirt.data.vertices] + pts
+
+    def front(x, z, win=0.015):
+        """The front surface of the shirt or skin (smallest y) near (x, z)."""
+        ys = [p.y for p in cloth if abs(p.x - x) < win and abs(p.z - z) < win]
+        return min(ys) if ys else None
+
+    # Round the base of the neck, just outside the collar.
+    ring_z = neck.z + 0.015
+    near = [p for p in pts if abs(p.z - ring_z) < 0.008 and (Vector((p.x, p.y, 0)) - Vector((neck.x, neck.y, 0))).length < 0.09]
+    cx = sum(p.x for p in near) / len(near)
+    cy = sum(p.y for p in near) / len(near)
+    # Lying on the collar, which stands round the neckline (NECK_R).
+    r = NECK_R + 0.022
+    whistle = Vector((0.0, 0.0, collar_z - 0.2))
+    whistle.y = front(0.0, whistle.z) - 0.02
+    path = []
+    # From the whistle up the left cord, round the back of the neck, down the right cord.
+    start_a = math.radians(55)
+    up = 10
+    left_top = Vector((cx + r * math.sin(start_a), cy - r * math.cos(start_a), ring_z - 0.02))
+    for k in range(up + 1):
+        path.append(whistle.lerp(left_top, k / up))
+    for k in range(1, 24):
+        a = start_a + (2 * math.pi - 2 * start_a) * k / 24
+        path.append(Vector((cx + r * math.sin(a), cy - r * math.cos(a), ring_z + 0.01 * math.sin(math.pi * k / 24))))
+    right_top = Vector((cx - r * math.sin(start_a), cy - r * math.cos(start_a), ring_z - 0.02))
+    for k in range(up + 1):
+        path.append(right_top.lerp(whistle, k / up))
+    # Over the cloth, never through the chest.
+    for p in path:
+        if p.y < cy - 0.02:
+            f = front(p.x, p.z)
+            if f is not None:
+                p.y = min(p.y, f - 0.006)
+    bm = bmesh.new()
+    tube(bm, path, 0.0035, sides=5)
+    # The whistle: a small block hanging from the cord, the mouthpiece pointing up.
+    w = bmesh.ops.create_cube(bm, size=1.0)["verts"]
+    for v in w:
+        v.co = Vector((v.co.x * 0.022, v.co.y * 0.016, v.co.z * 0.034)) + whistle + Vector((0, -0.004, -0.02))
+    chest = len(bm.verts)
+    # The earpiece in the right ear (the character's right is -x), a hook over the ear, and a thin
+    # boom to the corner of the mouth.
+    f = rig["face"]
+    eyes = (Vector(f["eye_l"]) + Vector(f["eye_r"])) / 2
+    mouth = Vector(f["mouth"])
+    band = [p for p in pts if eyes.z - 0.06 < p.z < eyes.z - 0.01 and abs(p.x) < 0.11]
+    mid_y = (min(p.y for p in band) + max(p.y for p in band)) / 2
+    side = [p for p in band if p.x < 0 and abs(p.y - (mid_y + 0.01)) < 0.015]
+    ear = min(side, key=lambda p: p.x)
+    ear = Vector((ear.x - 0.004, ear.y, ear.z))
+    bud = bmesh.ops.create_cube(bm, size=1.0)["verts"]
+    for v in bud:
+        v.co = Vector((v.co.x * 0.014, v.co.y * 0.02, v.co.z * 0.026)) + ear
+    hook = [ear + Vector((0.004, 0.004, 0.012)), ear + Vector((0.006, 0.01, 0.03)), ear + Vector((0.012, 0.022, 0.034)), ear + Vector((0.016, 0.03, 0.022))]
+    tube(bm, hook, 0.002, sides=4)
+    tip = Vector((mouth.x - 0.035, mouth.y + 0.01, mouth.z + 0.005))
+    boom = [ear + Vector((0.0, -0.01, -0.012)).lerp(tip - ear, k / 6) for k in range(7)]
+    # (Bowed a little outward, clear of the cheek.)
+    for k, p in enumerate(boom):
+        p.x -= 0.012 * math.sin(math.pi * k / 6)
+    tube(bm, boom, 0.0022, sides=4)
+    bmesh.ops.recalc_face_normals(bm, faces=bm.faces[:])
+    me = bpy.data.meshes.new("umpire_gear")
+    bm.to_mesh(me)
+    bm.free()
+    for poly in me.polygons:
+        poly.use_smooth = True
+    ob = bpy.data.objects.new("umpire_gear", me)
+    bpy.context.scene.collection.objects.link(ob)
+    ob.parent = rig
+    mat = bpy.data.materials.new("umpire_gear")
+    mat.use_nodes = True
+    bsdf = mat.node_tree.nodes["Principled BSDF"]
+    bsdf.inputs["Base Color"].default_value = (0.02, 0.02, 0.022, 1.0)
+    bsdf.inputs["Roughness"].default_value = 0.45
+    me.materials.append(mat)
+    n = len(me.vertices)
+    ob.vertex_groups.new(name="spine_03").add(list(range(chest)), 1.0, "REPLACE")
+    ob.vertex_groups.new(name="Head").add(list(range(chest, n)), 1.0, "REPLACE")
+    ob.modifiers.new("Armature", "ARMATURE").object = rig
+    print(f"umpire gear: {n} verts, ear at {tuple(round(c, 3) for c in ear)}")
+
+
 def shrink_textures(rig, body):
     """The skin keeps 1024 px (faces are seen up close); hair, shoes, eyes and the rest 512."""
     big = {img.name for img in colour_images(body)}
@@ -1291,10 +1411,11 @@ def render(rig, png):
 
 
 def main():
-    global LEG, KEEPER
+    global LEG, KEEPER, UMPIRE
     a = args()
     LEG = KINDS[a.kind]["leg"]
     KEEPER = a.keeper
+    UMPIRE = a.umpire
     if KEEPER:
         LEG = 0.66  # padded shorts to just above the knee, under the leg guards' tops
     rig = build(a.kind)
@@ -1312,8 +1433,10 @@ def main():
     # (Beards are drawn on the skin in the game now, from faces.hair_masks: no beard meshes.)
     if a.kind == "female" and not KEEPER:
         add_skirt(rig, body)
-    if not KEEPER:
+    if not KEEPER and not UMPIRE:
         glove.add_glove(rig, body)
+    if UMPIRE:
+        add_umpire_gear(rig, body)
     if KEEPER:
         # The kickers go over the shoes: those are never seen.
         for o in [o for o in rig.children if o.type == "MESH" and "shoes" in o.name]:
@@ -1323,12 +1446,19 @@ def main():
         add_blocker(rig)
         add_helmet(rig, body)
     shrink_textures(rig, body)
-    if FACE_SHAPES and not KEEPER:  # the face behind the cage: not worth the download
+    if FACE_SHAPES and not KEEPER and not UMPIRE:  # the face behind the cage: not worth the download
         faces.apply(rig, FACE_SHAPES)
     stats(rig)
-    export(rig, a.out)
     if a.render:
         render(rig, a.render)
+    if UMPIRE:
+        # Geometry only, as the low-poly models: the game draws the umpire with the field player's
+        # materials and textures (mesh by mesh, by name; src/render/realbody.ts).
+        sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+        import make_lod
+
+        make_lod.shrink_images()
+    export(rig, a.out)
     if a.lod:
         # The low-poly version, from this same build (same skeleton, mesh names and UVs).
         sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))

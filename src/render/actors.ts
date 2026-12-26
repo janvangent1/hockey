@@ -342,11 +342,15 @@ export class Actors {
       const rig = this.rigs[e.player]
       const fx = Math.cos(p.facing)
       const fz = Math.sin(p.facing)
-      if (e.kind === 'save') {
-        // Which side of the keeper the ball is on, in the keeper's frame.
-        const rz = -(match.ball.x - p.x) * fz + (match.ball.z - p.z) * fx
-        rig.start('save', e.power, rz >= 0 ? 1 : -1)
-        this.spray.splash(match.ball.x, match.ball.z, -fx, -fz, 0.3 + 0.5 * e.power)
+      // A keeper stopping a fast ball (on the stick or the pads) goes for it as for a save.
+      const keeperStop = e.kind === 'trap' && p.role === 'GK' && e.power > 0.55 && e.x !== undefined
+      if (e.kind === 'save' || e.kind === 'dive' || keeperStop) {
+        // Where the ball passed the keeper, in the keeper's frame (+ = their right).
+        const bx = e.x ?? match.ball.x
+        const bz = e.z ?? match.ball.z
+        const rz = -(bx - p.x) * fz + (bz - p.z) * fx
+        rig.keeperSave(rz >= 0 ? 1 : -1, Math.abs(rz), e.lift ?? 0, e.power)
+        if (e.kind === 'save') this.spray.splash(match.ball.x, match.ball.z, -fx, -fz, 0.3 + 0.5 * e.power)
         continue
       }
       rig.start(e.kind, e.power, 1, e.lift ?? 0)

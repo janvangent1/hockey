@@ -7,6 +7,7 @@ the full model and its LOD together, always (from the repository root):
     blender.exe -b --factory-startup -P tools/blender/make_player.py -- --kind female --out public/models/mh/female.glb --lod public/models/mh/female_lod.glb
     blender.exe -b --factory-startup -P tools/blender/make_player.py -- --kind male --keeper --out public/models/mh/keeper_male.glb --lod public/models/mh/keeper_male_lod.glb
     blender.exe -b --factory-startup -P tools/blender/make_player.py -- --kind female --keeper --out public/models/mh/keeper_female.glb --lod public/models/mh/keeper_female_lod.glb
+    blender.exe -b --factory-startup -P tools/blender/make_player.py -- --kind male --umpire --out public/models/mh/umpire_male.glb --lod public/models/mh/umpire_male_lod.glb
 
 (about 10 s each). So the low-poly model has exactly the same skeleton (bones, rest pose, names),
 the same mesh names and the same UV layout as the full one: the game draws it with the full model's
@@ -49,7 +50,7 @@ RATIO = (
 # Share kept by a mesh not named in RATIO.
 DEFAULT_RATIO = 0.3
 # Drawn only up close (src/render/body.ts `setDetail`), or already tiny: left as they are.
-KEEP = ("eyebrow", "eyelash", "low-poly", "gear_blocker", "helmet_throat", "knot")
+KEEP = ("eyebrow", "eyelash", "low-poly", "gear_blocker", "helmet_throat", "knot", "umpire_gear")
 # How strongly the kept edges resist collapsing (the decimate modifier's vertex group factor).
 EDGE_HOLD = 50.0
 

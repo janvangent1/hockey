@@ -183,7 +183,67 @@ const RELAXED = pose({ hx: 0.74, hy: 0.04, hz: 0.24, gx: 0.34, gy: 0.98, gz: -0.
  * left arm pumps.
  */
 const RUN = pose({ hx: 0.84, hy: 0.36, hz: 0.36, gx: 0.0, gy: 1.06, gz: 0.27, lean: 0.42, crouch: 0.06, rightT: 0.02, oneHand: 1, roll: 0.3 })
-const GK_READY = pose({ hx: 0.62, hy: 0.05, hz: 0.42, gx: 0.3, gy: 0.75, gz: 0.4, lean: 0.5, crouch: 0.26, rightT: 0.1, oneHand: 1 })
+/**
+ * The keeper's ready crouch: feet wide, knees well bent, weight forward, the stick in the right
+ * hand with its blade on the turf ahead and to the right, the left glove held out in front (see
+ * KEEPER_GLOVE).
+ */
+const GK_READY = pose({ hx: 0.74, hy: 0.05, hz: 0.44, gx: 0.3, gy: 0.82, gz: 0.38, lean: 0.55, crouch: 0.3, rightT: 0.1, oneHand: 1 })
+/** Where the keeper's left glove waits, relative to the left shoulder (player-local). */
+const KEEPER_GLOVE = new THREE.Vector3(0.28, -0.34, -0.2)
+/**
+ * A dive (the "double leg stack"): the keeper drops onto one side with both pads stacked and
+ * stretched out towards the ball, facing the shooter, the upper body propped up. Drawn as the
+ * standing body with straight legs in a frame rolled onto its side (see `keeperFrame`), so these
+ * stick positions are in that rolled frame. Per side: +1 = to the keeper's right (lying on the left
+ * hip, the stick arm on top, the glove up in front of the chest), -1 = to the left (lying on the
+ * right hip, the glove up on top). Either way the stick lies along the turf past the head.
+ */
+const GK_DIVE: Record<number, Pose> = {
+  1: pose({ hx: 0.55, hy: 1.9, hz: -0.22, gx: 0.3, gy: 1.3, gz: 0.1, lean: 0.12, crouch: 0.02, tilt: 0.3, rightT: 0.1, oneHand: 1 }),
+  [-1]: pose({ hx: 0.65, hy: 1.9, hz: 0.28, gx: 0.35, gy: 1.3, gz: 0.12, lean: 0.12, crouch: 0.02, tilt: -0.3, rightT: 0.1, oneHand: 1 }),
+}
+/** The left glove in a dive, player-local in the rolled frame (per side, as GK_DIVE). */
+const DIVE_GLOVE: Record<number, THREE.Vector3> = { 1: new THREE.Vector3(0.48, 1.0, 0.42), [-1]: new THREE.Vector3(0.6, 1.2, -0.5) }
+/** Getting up after a dive: on one knee, pushing up, the stick down. */
+const GK_UP = pose({ hx: 0.7, hy: 0.05, hz: 0.45, gx: 0.3, gy: 0.75, gz: 0.38, lean: 0.85, crouch: 0.45, rightT: 0.1, oneHand: 1 })
+/** A high ball: on the left the glove goes up (KEEPER_HIGH_GLOVE), on the right the stick. */
+const GK_HIGH: Record<number, Pose> = {
+  1: pose({ hx: 0.55, hy: 2.05, hz: 0.85, gx: 0.2, gy: 1.25, gz: 0.38, lean: 0.2, crouch: 0.12, tilt: 0.3, rightT: 0.1, oneHand: 1 }),
+  [-1]: pose({ hx: 0.62, hy: 0.05, hz: 0.5, gx: 0.3, gy: 0.82, gz: 0.4, lean: 0.25, crouch: 0.12, tilt: -0.3, rightT: 0.1, oneHand: 1 }),
+}
+const KEEPER_HIGH_GLOVE = new THREE.Vector3(0.3, 1.95, -0.7)
+/** Clearing the ball with a kick of the right pad: the body leans away, the stick out to the side. */
+const GK_CLEAR = pose({ hx: 0.35, hy: 0.35, hz: 0.75, gx: 0.12, gy: 1.0, gz: 0.42, lean: 0.25, tilt: -0.18, crouch: 0.12, rightT: 0.1, oneHand: 1 })
+/*
+ * Penalty corner. The injector crouches very low behind the ball on the back-line, legs wide, both
+ * hands low on the stick, and pushes it out with a long low push. The striker waits at the top of
+ * the circle as the stopper: a deep crouch with the stick laid flat on the turf in front, facing the
+ * injector. Having stopped the ball, the drag flick: the ball dragged back on the stick beside the
+ * right foot in a long low stride, then slung at the goal with the stick finishing high.
+ */
+const INJECT_READY = pose({ hx: 0.7, hy: 0.04, hz: 0.02, gx: 0.3, gy: 0.5, gz: 0.3, lean: 1.05, crouch: 0.48, shift: 0.3, rightT: 0.55, yaw: 0.05 })
+const INJECT_PUSH = pose({ hx: 1.45, hy: 0.05, hz: -0.08, gx: 1.0, gy: 0.6, gz: 0.05, lean: 1.0, crouch: 0.42, shift: 0.5, rightT: 0.55, yaw: 0.15 })
+const STOPPER = pose({ hx: 0.78, hy: 0.03, hz: -0.2, gx: 0.6, gy: 0.3, gz: 0.6, roll: 1.45, lean: 0.95, crouch: 0.48, shift: 0.1, rightT: 0.5 })
+const DRAG_SET = pose({ hx: 0.45, hy: 0.04, hz: 0.55, gx: 0.2, gy: 0.75, gz: 0.25, lean: 0.85, crouch: 0.36, yaw: -0.35, rightT: 0.5, shift: 0.05 })
+const DRAG_BACK = pose({ hx: 0.0, hy: 0.04, hz: 0.75, gx: 0.15, gy: 0.7, gz: 0.25, lean: 0.85, crouch: 0.42, yaw: -0.6, rightT: 0.5, shift: 0.3, tilt: 0.15 })
+const DRAG_RELEASE = pose({ hx: 0.95, hy: 0.05, hz: 0.35, gx: 0.6, gy: 0.6, gz: 0.2, lean: 0.95, crouch: 0.46, rightT: 0.5, shift: 0.45, tilt: 0.1 })
+const FLICK_END = pose({ hx: 1.55, hy: 1.35, hz: -0.4, gx: 0.75, gy: 1.1, gz: -0.05, lean: 0.8, crouch: 0.4, shift: 0.5, yaw: 0.55, roll: -0.7, rightT: 0.45 })
+/** How long after the injection the striker's shot is still a drag flick (s). */
+const FLICK_WINDOW = 4
+/**
+ * Waiting at a restart, away from the ball: standing easy, the stick resting with its blade on the
+ * turf by the right foot, the left hand free; the weight shifts from foot to foot (see `sway`).
+ */
+const IDLE = pose({ hx: 0.42, hy: 0.04, hz: 0.36, gx: 0.2, gy: 1.0, gz: 0.3, lean: 0.16, crouch: 0.03, rightT: 0.04, oneHand: 1, yaw: 0.08 })
+
+/** Dive timing (s): down on the turf, lying there until, and getting back up. */
+const DIVE_DOWN = 0.16
+const DIVE_HOLD = 0.72
+const DIVE_UP = 0.55
+/** How far a dive rolls the body onto its side (rad), and lifts it so the pads clear the turf (m). */
+const DIVE_ROLL = 1.45
+const DIVE_LIFT = 0.11
 const ADDRESS = pose({ hx: 0.62, hy: 0.05, hz: 0.22, gx: 0.32, gy: 0.85, gz: 0.32, lean: 0.62, crouch: 0.2, rightT: 0.1, yaw: -0.1 })
 const BACK_TOP = pose({ hx: -0.45, hy: 1.6, hz: 0.62, gx: 0.06, gy: 1.12, gz: 0.4, lean: 0.5, yaw: -0.7, crouch: 0.22, rightT: 0.08, roll: 0.2 })
 const IMPACT = pose({ hx: 0.74, hy: 0.04, hz: 0.1, gx: 0.55, gy: 0.82, gz: 0.18, lean: 0.66, yaw: 0.05, crouch: 0.25, rightT: 0.08, shift: 0.12 })
@@ -216,8 +276,17 @@ function cheerOf(p: Player, match: Match): Cheer | null {
   return p.index === match.scorerIndex ? 'scorer' : 'mate'
 }
 
+/** What a keeper does with a save (see `Rig.keeperSave`), or 'clear' for a kick clearance. */
+type KeeperMove = 'dive' | 'kick' | 'block' | 'glove' | 'clear'
+/** A movement with its own leg work: a keeper's, or a penalty corner's injection or drag flick. */
+type Move = KeeperMove | 'inject' | 'flick'
+
 interface Action {
   kind: SimEvent['kind'] | 'robbed'
+  /** A keeper's save or clearance, a corner's injection or drag flick: which movement. */
+  move?: Move
+  /** A keeper's save: how far to the side the ball passed (m). */
+  reach?: number
   t: number
   /** Keyframes: time and pose; a null pose means "the player's normal pose now". */
   keys: { at: number; pose: Pose | null }[]
@@ -345,6 +414,14 @@ export class Rig {
   }
 
   readonly root = new THREE.Group()
+  /**
+   * Everything the player is drawn with (body, stick), in the player's frame. Normally the same as
+   * `root`; a keeper's dive rolls it onto its side and moves it towards the ball (`keeperFrame`),
+   * while the shadow and the aim arrow stay on the ground in `root`.
+   */
+  private readonly frame = new THREE.Group()
+  /** The frame is rolled or moved (a dive), so it must be put back once the dive is over. */
+  private framed = false
   readonly spine = new THREE.Group()
   readonly head = new THREE.Group()
   readonly stick = new THREE.Group()
@@ -443,6 +520,17 @@ export class Rig {
   private readonly waveDelay = Math.floor(Math.random() * 7)
   /** The scorer is flying like a plane (arms out). */
   private plane = false
+  /** At a penalty corner before the injection: the injector or the stopper (set by `basePose`). */
+  private setRole: 'inject' | 'stop' | null = null
+  /** Seconds left in which this player's shot is a drag flick (the stopper, after the injection). */
+  private flickFor = 0
+  /** How far into the drag flick's long stride (0..1), and the hips' sideways weight shift (m). */
+  private lunge = 0
+  private sway = 0
+  /** How far into standing easy at a restart (0..1, see IDLE). */
+  private easy = 0
+  /** Seconds this rig has been animated (the waiting players' own rhythm). */
+  private idleT = 0
 
   constructor(p: Player, opp: OpponentTeam, template: BodyTemplate | null = null) {
     this.who = identityOf(p)
@@ -453,6 +541,10 @@ export class Rig {
     const look = lookOf(p)
     const skin = mat(look.skin)
     this.pose = copyPose(gk ? GK_READY : READY)
+    this.frame.matrixAutoUpdate = false
+    // Rolled about its forward axis after turning to face the play.
+    this.frame.rotation.order = 'YXZ'
+    this.root.add(this.frame)
 
     // Legs: thigh (skin), knee, shin (sock / goalkeeper pad), shoe.
     for (let i = 0; i < 2; i++) {
@@ -460,12 +552,12 @@ export class Rig {
       const lower = part(gk ? BOXLIMB : LIMB, gk ? mat(0xf4f4f4, 0.55) : mat(kit.socks))
       const joint = part(JOINT, gk ? mat(0xf4f4f4, 0.55) : skin, false)
       const knee = gk ? undefined : part(LIMB, skin)
-      if (knee) this.root.add(knee)
+      if (knee) this.frame.add(knee)
       const shoeGeo = gk ? new THREE.BoxGeometry(0.36, 0.14, 0.2) : new THREE.CapsuleGeometry(0.045, 0.15, 4, 8)
       if (!gk) shoeGeo.rotateZ(Math.PI / 2)
       const end = part(shoeGeo, gk ? mat(kit.shirt, 0.5) : mat(p.team === 0 ? 0xf2f2f2 : 0x1d1d1d, 0.45))
       const shortLeg = part(LIMB, mat(kit.shorts))
-      this.root.add(upper, lower, joint, end, shortLeg)
+      this.frame.add(upper, lower, joint, end, shortLeg)
       this.legs.push({ upper, lower, joint, end, knee })
       this.shortLegs.push(shortLeg)
     }
@@ -474,7 +566,7 @@ export class Rig {
     this.skirt = look.female && !gk
     this.shorts = part(lathe(this.skirt ? SKIRT_PROFILE : SHORTS_PROFILE, gk ? 1.15 : 1), mat(kit.shorts))
     this.shorts.scale.set(0.78, 1, 1.18)
-    this.root.add(this.shorts)
+    this.frame.add(this.shorts)
 
     // Upper body hangs off the spine group (origin at the hips).
     const bulk = gk ? 1.28 : 1
@@ -610,7 +702,7 @@ export class Rig {
       mergeParts(this.spine, 0.65)
     }
     this.spine.add(this.head)
-    this.root.add(this.spine)
+    this.frame.add(this.spine)
 
     // Arms: short sleeve over the upper arm, forearm, hand (left glove on outfield players).
     for (let i = 0; i < 2; i++) {
@@ -620,7 +712,7 @@ export class Rig {
       const joint = part(JOINT, skin, false)
       const glove = gk ? mat(0xf4f4f4, 0.55) : i === 0 ? mat(0x202020, 0.6) : skin
       const end = part(new THREE.SphereGeometry(1, 10, 8), glove, false)
-      this.root.add(upper, sleeve, lower, joint, end)
+      this.frame.add(upper, sleeve, lower, joint, end)
       this.arms.push({ upper, lower, joint, end, sleeve })
     }
 
@@ -639,7 +731,7 @@ export class Rig {
       const sticker = STICKERS[p.number % STICKERS.length]
       this.stick.add(part(glowStickGeometry(sticker, STICK_LEN), [stickMaterial(), fluoMat(FLUO.white, 0.6), fluoMat(sticker)]))
     }
-    this.root.add(this.stick)
+    this.frame.add(this.stick)
 
     // Ground aim arrow.
     const shape = new THREE.Shape()
@@ -688,14 +780,14 @@ export class Rig {
       this.template = template
       this.body = new ModelBody(template, this.look)
       this.bodies.set(template, this.body)
-      this.root.add(this.body.object)
+      this.frame.add(this.body.object)
       // Take the simple shapes out of the scene; the stick, aim arrow and shadow stay. Hidden
       // objects would still have their world matrices recomputed every frame (three.js updates
       // every child, visible or not). They are still posed (cheap): the arm and leg targets come
       // from the same code, and the spine's own matrix is updated by hand in `update`.
-      this.root.remove(this.spine, this.shorts, ...this.shortLegs)
+      this.frame.remove(this.spine, this.shorts, ...this.shortLegs)
       for (const l of [...this.legs, ...this.arms]) {
-        for (const m of [l.upper, l.lower, l.joint, l.end, l.knee, l.sleeve]) if (m) this.root.remove(m)
+        for (const m of [l.upper, l.lower, l.joint, l.end, l.knee, l.sleeve]) if (m) this.frame.remove(m)
       }
     }
     this.hipH = this.body ? this.body.hipHeight : HIP_H
@@ -719,8 +811,8 @@ export class Rig {
       body = new ModelBody(t, this.look)
       this.bodies.set(t, body)
     }
-    this.root.remove(this.body.object)
-    this.root.add(body.object)
+    this.frame.remove(this.body.object)
+    this.frame.add(body.object)
     this.body = body
     this.template = t
     this.hipH = body.hipHeight
@@ -728,7 +820,50 @@ export class Rig {
   }
 
   start(kind: Action['kind'], power: number, side: number, lift = 0): void {
+    if (this.gk && (kind === 'pass' || kind === 'shot')) {
+      this.keeperClear(power)
+      return
+    }
     const now = copyPose(this.pose)
+    if (kind === 'pass' && this.setRole === 'inject') {
+      this.action = {
+        kind,
+        t: 0,
+        keys: [
+          { at: 0, pose: now },
+          { at: 0.1, pose: INJECT_PUSH },
+          { at: 0.35, pose: INJECT_PUSH },
+          { at: 0.8, pose: null },
+        ],
+        side,
+        power,
+        move: 'inject',
+      }
+      return
+    }
+    if (kind === 'pass') this.flickFor = 0
+    if (kind === 'shot' && this.flickFor > 0) {
+      this.flickFor = 0
+      const end = copyPose(FLICK_END)
+      // A higher flick: the stick finishes higher still.
+      end.hy += lift * 0.4
+      end.roll -= lift * 0.5
+      this.action = {
+        kind,
+        t: 0,
+        keys: [
+          { at: 0, pose: now },
+          { at: 0.07, pose: DRAG_RELEASE },
+          { at: 0.2, pose: end },
+          { at: 0.42, pose: end },
+          { at: 0.85, pose: null },
+        ],
+        side,
+        power,
+        move: 'flick',
+      }
+      return
+    }
     let keys: Action['keys']
     // Where hitting isn't allowed (the hall), shots are drawn as a push: the stick stays low.
     if (kind === 'shot' && !rules().hitting) kind = 'pass'
@@ -800,27 +935,133 @@ export class Rig {
           { at: 0.3, pose: null },
         ]
         break
-      case 'save': {
-        const save = copyPose(SAVE)
-        save.tilt = -side * 0.32
-        save.hz = side * 0.7
-        keys = [
-          { at: 0, pose: now },
-          { at: 0.09, pose: save },
-          { at: 0.4, pose: save },
-          { at: 0.75, pose: null },
-        ]
-        break
-      }
       default:
         return
     }
     this.action = { kind, t: 0, keys, side, power }
   }
 
+  /**
+   * A keeper going for the ball (saved or not): `side` +1 = it passes on their right, `lateral` how
+   * far to that side (m), `height` how high (m). Wide and low: a dive with the pads stacked; closer:
+   * a kick save with the pad on that side; at the body: pads together; high: the glove (left) or
+   * the stick (right) goes up.
+   */
+  keeperSave(side: number, lateral: number, height: number, power: number): void {
+    if (!this.gk) return
+    const now = copyPose(this.pose)
+    let move: KeeperMove
+    let keys: Action['keys']
+    if (height > 0.75) {
+      move = 'glove'
+      keys = [
+        { at: 0, pose: now },
+        { at: 0.1, pose: GK_HIGH[side] },
+        { at: 0.45, pose: GK_HIGH[side] },
+        { at: 0.8, pose: null },
+      ]
+    } else if (lateral > 0.45) {
+      move = 'dive'
+      keys = [
+        { at: 0, pose: now },
+        { at: DIVE_DOWN, pose: GK_DIVE[side] },
+        { at: DIVE_HOLD, pose: GK_DIVE[side] },
+        { at: DIVE_HOLD + DIVE_UP * 0.6, pose: GK_UP },
+        { at: DIVE_HOLD + DIVE_UP + 0.25, pose: null },
+      ]
+    } else {
+      move = lateral > 0.2 ? 'kick' : 'block'
+      const save = copyPose(SAVE)
+      if (move === 'kick') {
+        save.tilt = -side * 0.32
+        save.hz = side * 0.7
+      } else {
+        // Pads closed in front of the ball, the stick beside them.
+        save.hz = 0.38
+        save.crouch = 0.36
+        save.lean = 0.62
+      }
+      keys = [
+        { at: 0, pose: now },
+        { at: 0.09, pose: save },
+        { at: 0.4, pose: save },
+        { at: 0.75, pose: null },
+      ]
+    }
+    this.action = { kind: 'save', t: 0, keys, side, power, move, reach: lateral }
+  }
+
+  /** The keeper plays the ball away: a kick with the right pad (or gets up first after a dive). */
+  private keeperClear(power: number): void {
+    const a = this.action
+    if (a?.move === 'dive') {
+      // Still on the turf: no kick, but up a little sooner.
+      if (a.t < DIVE_HOLD) a.t = DIVE_HOLD
+      return
+    }
+    const now = copyPose(this.pose)
+    this.action = {
+      kind: 'pass',
+      t: 0,
+      keys: [
+        { at: 0, pose: now },
+        { at: 0.12, pose: GK_CLEAR },
+        { at: 0.32, pose: GK_CLEAR },
+        { at: 0.6, pose: null },
+      ],
+      side: 1,
+      power,
+      move: 'clear',
+    }
+  }
+
+  /** How far into a dive the keeper is: 0 standing, 1 lying on the turf. */
+  private diveAmount(): number {
+    const a = this.action
+    if (!a || a.move !== 'dive') return 0
+    if (a.t < DIVE_DOWN) return smooth(a.t / DIVE_DOWN)
+    if (a.t < DIVE_HOLD) return 1
+    return 1 - smooth(Math.min(1, (a.t - DIVE_HOLD) / DIVE_UP))
+  }
+
+  /** Roll the drawn body onto its side and towards the ball for a dive (`dv` 0..1), or put it back. */
+  private keeperFrame(dv: number): void {
+    if (dv <= 0 && !this.framed) return
+    const a = this.action
+    const s = dv > 0 && a ? a.side : 0
+    // Far enough over that the stretched pads reach where the ball passes.
+    const off = Math.min(1.4, Math.max(0.75, (a?.reach ?? 0) + 0.15))
+    this.frame.rotation.set(-s * DIVE_ROLL * dv, 0, 0)
+    this.frame.position.set(0, DIVE_LIFT * dv, s * off * dv)
+    this.frame.updateMatrix()
+    this.framed = dv > 0
+  }
+
   /** The pose the player holds when no action is playing. */
   private basePose(p: Player, match: Match, speed: number, ballLocal: THREE.Vector3, out: Pose): Pose {
+    // A keeper stays in the ready crouch, also with the ball: a kick of the pad clears it.
+    if (this.gk) return copyInto(out, GK_READY)
+    // Penalty corner, before the injection: the injector and the stopper (the striker at the top of
+    // the circle, straight in front of the goal).
+    const r = match.phase === 'set' ? match.restart : null
+    if (r?.kind === 'corner' && p.team === r.team) {
+      if (p.index === match.taker) {
+        this.setRole = 'inject'
+        return copyInto(out, INJECT_READY)
+      }
+      if (match.cornerHold.has(p.index) && Math.abs(p.z) < 1) {
+        this.setRole = 'stop'
+        return copyInto(out, STOPPER)
+      }
+    }
     const isMe = p.index === match.controlled
+    if (this.flickFor > 0 && (p.hasBall || match.windupOf(p.index) !== null || (isMe && (match.charging || match.passCharging)))) {
+      // The drag flick's run-up: the ball drawn back beside the right foot in a long low stride.
+      const windup = match.windupOf(p.index)
+      const u = windup !== null ? smooth(windup) : isMe && match.charging ? match.shotPower : 0
+      this.lunge = u
+      return mix(DRAG_SET, DRAG_BACK, u, out)
+    }
     if (isMe && (match.charging || match.passCharging)) {
       // Backswing grows with the charge, whichever button is held.
       const power = match.charging ? match.shotPower : match.passPower
@@ -863,12 +1104,28 @@ export class Rig {
       out.rightT = 0.37
       return out
     }
-    if (this.gk) return copyInto(out, GK_READY)
     // Sprinting without the ball: stick in the right hand, left arm pumping.
     // Close to the ball the stance is low and ready; far from play the player stands taller.
     const near = Math.hypot(ballLocal.x, ballLocal.z)
     const alert = Math.min(1, Math.max(0, 1 - (near - 8) / 18))
     mix(RELAXED, READY, alert, out)
+    if (match.phase === 'set' && speed < 1.5) {
+      // Waiting for a restart: standing easy unless close to the ball or about to rush out at a
+      // corner (the defenders on the back-line and the attackers round the circle stay ready).
+      const ready = r?.kind === 'corner' && (match.isMasked(p.index) || (match.cornerHold.has(p.index) && near < 25)) ? 1 : Math.min(1, Math.max(0, 1 - (near - 6) / 8))
+      const easy = (1 - ready) * (1 - speed / 1.5)
+      if (easy > 0) {
+        this.easy = easy
+        mix(out, IDLE, easy, out)
+        // The weight goes from one foot to the other every few seconds, each player on their own
+        // rhythm; the head and shoulders follow a little.
+        const t = this.idleT * 0.9 + this.waveDelay * 1.7
+        this.sway = Math.sin(t) * 0.05 * easy
+        out.tilt += Math.sin(t) * 0.05 * easy
+        out.yaw += Math.sin(t * 0.37) * 0.12 * easy
+        return out
+      }
+    }
     const run = Math.min(1, Math.max(0, (speed - 4.5) / 2.5))
     mix(out, RUN, run, out)
     out.hz += Math.sin(this.gait) * 0.06 * (1 - run)
@@ -892,6 +1149,10 @@ export class Rig {
     this.root.position.set(p.x, 0, p.z)
     this.root.rotation.y = -this.shownFacing
     this.root.updateMatrix()
+    // body.pose works in the frame's world space: bring the root's world matrix up to date first.
+    this.root.updateWorldMatrix(false, false)
+    const dv = this.diveAmount()
+    this.keeperFrame(dv)
 
     // Animate from real movement, not the sim's velocity: during goals, breaks and pauses
     // positions are frozen while the stored velocity is not, which made legs run on the spot.
@@ -921,6 +1182,8 @@ export class Rig {
     }
     let speed = Math.hypot(this.mvx, this.mvz)
     if (speed < 0.15) speed = 0
+    // Lying on the turf after a dive the legs don't run, whatever the keeper's spot does.
+    if (dv > 0) speed *= 1 - dv
     const k = Math.min(1, speed / 3)
     const stride = strideFor(speed, _stride)
     this.gait += stride.rate * dt * Math.PI * 2
@@ -928,7 +1191,16 @@ export class Rig {
     this.dribble += dt * (6 + speed * 0.9)
 
     // Choose the pose: an action timeline if one is playing, else the base pose.
+    const wasStopper = this.setRole === 'stop'
+    this.setRole = null
+    this.lunge = 0
+    this.sway = 0
+    this.easy = 0
+    this.idleT += dt
     const base = this.basePose(p, match, speed, ballLocal, this.baseBuf)
+    // The ball is in: the stopper's shot within the next seconds is a drag flick.
+    if (wasStopper && this.setRole !== 'stop' && match.cornerExit !== 0) this.flickFor = FLICK_WINDOW
+    else if (this.flickFor > 0) this.flickFor = Math.max(0, this.flickFor - dt)
     let target = base
     if (this.action) {
       const a = this.action
@@ -946,6 +1218,8 @@ export class Rig {
       }
     }
     target = this.celebrationPose(p, match, dt, speed, target)
+    // A high save: up onto the toes.
+    if (this.action?.move === 'glove') this.hop += 0.1 * Math.sin(Math.min(1, this.action.t / 0.6) * Math.PI)
     const rate = this.action ? 1 : 1 - Math.exp(-14 * dt)
     mix(this.pose, target, rate, this.pose)
     const ps = this.pose
@@ -960,7 +1234,7 @@ export class Rig {
     const moving = Math.min(1, speed / 2) * (1 - this.kneel)
     const bank = Math.max(-0.3, Math.min(0.3, Math.atan(this.accR / 9.81))) * moving
     const drive = Math.max(-0.16, Math.min(0.22, this.accF * 0.03)) * moving
-    this.P.set(ps.shift * 0.6, this.hipH - ps.crouch - (this.gk ? 0.04 : 0) - dip - 0.012 * k, Math.sin(bank) * this.hipH * 0.7)
+    this.P.set(ps.shift * 0.6, this.hipH - ps.crouch - (this.gk ? 0.04 : 0) - dip - 0.012 * k, Math.sin(bank) * this.hipH * 0.7 + this.sway)
     // Celebrations: a jump lifts the whole body; a knee slide brings the hips down to the knees.
     const standingY = this.P.y
     this.P.y += this.hop
@@ -1024,8 +1298,13 @@ export class Rig {
       if (i === 0) {
         this.tgt.copy(this.G).addScaledVector(this.shaftT, TOP_GRIP)
         if (this.oneHand > 0.01) {
-          // Free left arm pumping with the stride.
-          this.free.set(Math.sin(this.gait) * 0.3 + 0.05, -0.42, -0.08).add(this.S)
+          // Free left arm pumping with the stride; a keeper holds the glove out in front.
+          if (this.gk) this.keeperGlove(dv)
+          else {
+            // Standing easy at a restart the arm hangs loosely instead.
+            const swing = 1 - this.easy
+            this.free.set(Math.sin(this.gait) * 0.3 * swing + 0.06, -0.42 - 0.08 * this.easy, -0.08).add(this.S)
+          }
           if (this.cheerW > 0.001) this.freeArm(this.free)
           this.tgt.lerp(this.free, this.oneHand)
         }
@@ -1058,6 +1337,9 @@ export class Rig {
       lvx = (this.mvx * c + this.mvz * s) / speed
       lvz = (-this.mvx * s + this.mvz * c) / speed
     }
+    // The drag flick's long low stride: the left foot far forward, the right one back.
+    const flickT = this.action?.move === 'flick' ? this.action.t : -1
+    const lunge = flickT >= 0 ? 1 - smooth(Math.min(1, Math.max(0, (flickT - 0.42) / 0.43))) : this.lunge
     for (let i = 0; i < 2; i++) {
       const side = i === 0 ? -1 : 1
       const leg = this.legs[i]
@@ -1104,12 +1386,32 @@ export class Rig {
       }
       fx += pl.ox
       fz += pl.oz
-      // Goalkeeper kick save: the leg on the ball side shoots out.
-      if (this.action?.kind === 'save' && side === this.action.side) {
-        const u = Math.sin(Math.min(1, this.action.t / 0.45) * Math.PI)
-        fx += 0.25 * u
-        fz += side * 0.6 * u
-        fy += 0.2 * u
+      const move = this.action?.move
+      if (move === 'kick' && side === this.action?.side) {
+        // Kick save: the pad on the ball side shoots out, as far as the ball is wide.
+        const u = Math.sin(Math.min(1, (this.action?.t ?? 0) / 0.45) * Math.PI)
+        const reach = Math.min(1, (this.action?.reach ?? 0.4) / 0.45)
+        fx += 0.3 * u
+        fz += side * 0.62 * reach * u
+        fy += 0.18 * u
+      } else if (move === 'block') {
+        // Pads together in front of the ball.
+        const u = Math.sin(Math.min(1, (this.action?.t ?? 0) / 0.55) * Math.PI)
+        fz += (side * 0.07 - fz) * u
+      } else if (move === 'clear' && side > 0) {
+        // Kick clearance with the right pad: back a little, then through and up.
+        const t = Math.min(1, (this.action?.t ?? 0) / 0.42)
+        const u = Math.sin(t * Math.PI)
+        fx += 0.6 * u - 0.18 * Math.sin(Math.min(1, t * 3) * Math.PI)
+        fy += 0.3 * u
+        fz -= 0.1 * u
+      }
+      if (lunge > 0) fx += (i === 0 ? 0.45 : -0.3) * lunge
+      if (dv > 0) {
+        // Dive: legs straight and together (stacked once the frame lies on its side).
+        fx += (0.05 - fx) * dv
+        fz += (side * 0.085 - fz) * dv
+        fy += (0.05 - fy) * dv
       }
       if (this.kneel > 0) {
         // Knee slide: the feet behind, toes down, the knees on the turf.
@@ -1139,7 +1441,7 @@ export class Rig {
     }
 
     if (this.body) {
-      this.body.pose(this.root, {
+      this.body.pose(this.frame, {
         hip: this.P,
         lean: spineLean + this.reachLean,
         yaw: spineYaw,
@@ -1234,6 +1536,19 @@ export class Rig {
       pumped.tilt = (p.x > 0 ? -1 : 1) * 0.25
     }
     return mix(target, pumped, this.cheerW, this.cheerBuf)
+  }
+
+  /** The keeper's free left glove (into `this.free`): out in front, or where a save takes it. */
+  private keeperGlove(dv: number): void {
+    // Lining up or celebrating the glove hangs at the side (`freeArm` takes it from there).
+    const ready = 1 - this.cheerW
+    this.free.set(0.05 + (KEEPER_GLOVE.x - 0.05) * ready, -0.42 + (KEEPER_GLOVE.y + 0.42) * ready + Math.sin(this.gait) * 0.02, -0.08 + (KEEPER_GLOVE.z + 0.08) * ready).add(this.S)
+    const a = this.action
+    if (a?.move === 'dive') this.free.lerp(DIVE_GLOVE[a.side], dv)
+    else if (a?.move === 'glove' && a.side < 0) {
+      const u = a.t < 0.1 ? a.t / 0.1 : a.t < 0.45 ? 1 : Math.max(0, 1 - (a.t - 0.45) / 0.3)
+      this.free.lerp(KEEPER_HIGH_GLOVE, smooth(u))
+    }
   }
 
   /** Reach the free (left) hand to the point between this player and `other`, head high. */
