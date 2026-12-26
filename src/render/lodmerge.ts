@@ -199,41 +199,75 @@ function mergeGeometry(parts: THREE.BufferGeometry[], slots: number[]): THREE.Bu
   return geo
 }
 
-/** WebGPU: the pieces' looks as nodes, picked per vertex by `lodPart`. */
+/**
+ * WebGPU: the pieces' looks as nodes, picked per vertex by `lodPart`. One graph per arrangement of
+ * pieces (which have a map, a number, a cut-out, skin, glow), shared by every player with it: WebGPU
+ * three.js keys a program on its nodes' identities, so a graph per player built the programs again
+ * for each one (a freeze whenever players switched model, e.g. in a close-up). Each player's own
+ * values (colours, maps, numbers, hair) are read from the drawn mesh's material (`lodSlots`).
+ */
 function nodeMaterial(slots: Slot[]): THREE.Material {
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  const T = GFX.tsl as any
   const gpu = GFX.gpu as NonNullable<typeof GFX.gpu>
   const m = new gpu.MeshStandardNodeMaterial({ side: THREE.DoubleSide })
+  Object.assign(m, { lodSlots: slots.map((s) => ({ ...s, pbr: new THREE.Vector2(s.roughness, s.metalness) })) })
+  const key = slots.map((s) => `${!!s.map}${s.cutout}${s.number ? s.number.rect.join(':') : '-'}${s.glow}${!!(s.skin && s.map)}`).join('|')
+  let nodes = lodGraphs.get(key)
+  if (!nodes) {
+    nodes = lodNodes(slots)
+    lodGraphs.set(key, nodes)
+  }
+  m.colorNode = nodes.color
+  m.roughnessNode = nodes.roughness
+  m.metalnessNode = nodes.metalness
+  m.emissiveNode = nodes.emissive
+  if (nodes.alpha) {
+    m.opacityNode = nodes.alpha
+    m.alphaTest = 0.5
+    // Soft hair edges from the multisampling, as on the full model (realbody.ts prepare).
+    m.alphaToCoverage = true
+  }
+  return m
+}
+
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+type LodNodes = { color: any; alpha: any; roughness: any; metalness: any; emissive: any }
+const lodGraphs = new Map<string, LodNodes>()
+
+function lodNodes(slots: Slot[]): LodNodes {
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  const T = GFX.tsl as any
+  // A value of slot i of the drawn mesh's material (through the mesh: in the shadow pass the
+  // material drawn is three's shadow material).
+  const ref = (i: number, path: string, type: string) => T.reference(`material.lodSlots.${i}.${path}`, type, null)
   const part = T.attribute('lodPart', 'float')
   const uv = T.uv()
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   let color: any, alpha: any, roughness: any, metalness: any, emissive: any
   slots.forEach((s, i) => {
-    let c = T.uniform(s.color)
+    let c = ref(i, 'color', 'color')
     let a = T.float(1)
-    if (s.map) {
-      const tx = T.texture(s.map, uv)
+    const tx = s.map ? ref(i, 'map', 'texture') : null
+    if (tx) {
       c = c.mul(tx.rgb)
       if (s.cutout) a = tx.a
     }
     if (s.number) {
       const [cu, cv, w, h] = s.number.rect
       const nuv = T.vec2(uv.x.sub(cu).div(w).add(0.5), T.float(1).sub(uv.y).sub(cv).div(h).add(0.5))
-      const digit = T.texture(s.number.tex, nuv)
+      const digit = ref(i, 'number.tex', 'texture').context({ getUV: () => nuv })
       const inside = T.step(0, nuv.x).mul(T.step(nuv.x, 1)).mul(T.step(0, nuv.y)).mul(T.step(nuv.y, 1))
       c = T.mix(c, digit.rgb, digit.a.mul(inside))
     }
-    let e = T.uniform(s.emissive)
+    let e = ref(i, 'emissive', 'color')
     if (s.glow > 0) e = e.add(c.mul(s.glow))
-    if (s.skin && s.map) {
-      const tx = T.texture(s.map, uv).rgb
-      const h = T.clamp(T.dot(T.attribute('lodHair', 'vec3'), T.uniform(s.skin.amount)), 0, 1)
-      c = T.mix(c, T.uniform(s.skin.hair), h)
-      e = e.add(tx.mul(T.uniform(s.skin.glow)).mul(h.oneMinus()))
+    if (s.skin && tx) {
+      const h = T.clamp(T.dot(T.attribute('lodHair', 'vec3'), ref(i, 'skin.amount', 'vec3')), 0, 1)
+      c = T.mix(c, ref(i, 'skin.hair', 'color'), h)
+      e = e.add(tx.rgb.mul(ref(i, 'skin.glow', 'color')).mul(h.oneMinus()))
     }
-    const r = T.uniform(s.roughness)
-    const mt = T.uniform(s.metalness)
+    const pbr = ref(i, 'pbr', 'vec2')
+    const r = pbr.x
+    const mt = pbr.y
     if (i === 0) {
       ;[color, alpha, roughness, metalness, emissive] = [c, a, r, mt, e]
       return
@@ -246,17 +280,7 @@ function nodeMaterial(slots: Slot[]): THREE.Material {
     emissive = T.select(here, e, emissive)
   })
   // (Times the material's colour, white, which the rain darkens: wetness.ts.)
-  m.colorNode = color.mul(T.materialColor)
-  m.roughnessNode = roughness
-  m.metalnessNode = metalness
-  m.emissiveNode = emissive
-  if (slots.some((s) => s.cutout)) {
-    m.opacityNode = alpha
-    m.alphaTest = 0.5
-    // Soft hair edges from the multisampling, as on the full model (realbody.ts prepare).
-    m.alphaToCoverage = true
-  }
-  return m
+  return { color: color.mul(T.materialColor), alpha: slots.some((s) => s.cutout) ? alpha : null, roughness, metalness, emissive }
 }
 
 /** WebGL: the same as `nodeMaterial`, as GLSL on a standard material. */

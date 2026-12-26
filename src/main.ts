@@ -198,6 +198,7 @@ function rebuildWorld(opponent: OpponentTeam): void {
 let warming = 0
 let warmUntil = 0
 function warmUp(): void {
+  drawAllPending = true
   const r = renderer as unknown as { compileAsync?: (s: THREE.Object3D, c: THREE.Camera) => Promise<unknown> }
   if (!r.compileAsync) return
   warming++
@@ -210,6 +211,49 @@ function warmUp(): void {
 }
 /** Still compiling: skip drawing this frame (the last picture stays). */
 const holdPicture = (): boolean => warming > 0 && performance.now() < warmUntil
+
+/*
+ * compileAsync only prepares what the camera sees right now, for the screen: not what is hidden
+ * (the players' close-up parts, the tunnel, the celebration), not what lies behind the camera, not
+ * the shadow pass, and under WebGPU not for the effect chain's own picture either. All of that was
+ * still prepared on first sight, mostly as the teams walk out: a freeze of up to a second at the
+ * start of every first match (seconds on a built-in graphics chip). So once things are loaded, at
+ * a moment play is stopped (the menu, a stoppage), one picture is drawn with everything visible
+ * and nothing culled, and straight after it the real picture, in the same frame: the screen only
+ * ever shows the real one. That one frame is slow, behind the menu, instead of the match start.
+ */
+let drawAllPending = false
+function drawEverything(): void {
+  drawAllPending = false
+  const shown: THREE.Object3D[] = []
+  const culled: THREE.Object3D[] = []
+  const casting: THREE.Object3D[] = []
+  scene.traverse((o) => {
+    if (!o.visible) {
+      shown.push(o)
+      o.visible = true
+    }
+    if (o.frustumCulled) {
+      culled.push(o)
+      o.frustumCulled = false
+    }
+    // Far players cast their shadow through a stand-in (shadowproxy.ts); close up their own
+    // bodies do: prepare that shadow pass too.
+    if ((o as THREE.SkinnedMesh).isSkinnedMesh && !o.castShadow) {
+      casting.push(o)
+      o.castShadow = true
+    }
+  })
+  try {
+    post.render()
+  } catch (err) {
+    console.warn('Preparing everything for drawing failed; it is prepared on first sight instead.', err)
+  } finally {
+    for (const o of shown) o.visible = false
+    for (const o of culled) o.frustumCulled = true
+    for (const o of casting) o.castShadow = false
+  }
+}
 const match = new Match()
 match.difficulty = DIFFICULTIES[settings.difficulty]
 match.setOpponent(OPPONENTS[settings.opponent])
@@ -467,6 +511,8 @@ if (TEST_SITE) {
   ;(window as unknown as { replay?: Replay }).replay = replay
   // For tuning the light and the tone mapping from the console.
   Object.assign(window, { renderer, scene })
+  // Build the stadium again (measuring what a rebuild leaves behind).
+  Object.assign(window, { rebuild: () => rebuildWorld(match.opponent) })
 }
 
 /** Development, with ?tests: the rule checks, once the menu is on screen. */
@@ -1275,7 +1321,11 @@ function frame(now: number): void {
   world.update(dt, shown, camera.camera)
   hud.update(match, controls.lastDevice, controls.padConnected)
   const t1 = performance.now()
-  if (!holdPicture()) post.render()
+  if (!holdPicture()) {
+    // Not while the teams walk out either: that is what it prepares for.
+    if (drawAllPending && !inPlay() && match.introAt < 0) drawEverything()
+    post.render()
+  }
   shown.endRender()
   const t2 = performance.now()
   perf.report(now, frameMs, t1 - t0, t2 - t1, playersMs)

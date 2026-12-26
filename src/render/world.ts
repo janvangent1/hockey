@@ -428,13 +428,24 @@ export function buildWorld(scene: THREE.Scene, opponent: OpponentTeam): World {
     dispose() {
       statics?.dispose()
       scene.remove(root)
+      // Everything on the graphics card goes: the sun's shadow map (a light keeps its own, about
+      // 17 MB each), instance buffers, and every texture of every material (light maps, normal
+      // maps, ...), not just the colour map. Each rebuild used to leave about 50 MB behind, which
+      // filled a 4 GB card after a few quality switches. A texture that the next stadium shares is
+      // simply uploaded again; only rendered textures (the sky light, kept in envlight.ts) stay.
+      const keep = scene.environment
       root.traverse((o) => {
+        const light = o as THREE.DirectionalLight
+        if (light.isLight) light.dispose()
         const m = o as THREE.Mesh
         if (m.geometry) m.geometry.dispose()
+        if ((o as THREE.InstancedMesh).isInstancedMesh) (o as THREE.InstancedMesh).dispose()
         const mats = Array.isArray(m.material) ? m.material : m.material ? [m.material] : []
         for (const mat of mats) {
-          const map = (mat as THREE.MeshStandardMaterial).map
-          if (map) map.dispose()
+          for (const key in mat) {
+            const tex = (mat as unknown as Record<string, unknown>)[key] as THREE.Texture | null
+            if (tex && tex.isTexture && tex !== keep && !(tex as THREE.Texture & { isRenderTargetTexture?: boolean }).isRenderTargetTexture) tex.dispose()
+          }
           mat.dispose()
         }
       })

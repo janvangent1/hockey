@@ -384,26 +384,13 @@ function numberedMaterialOf(
   // Where the map is printed on (its alpha, kit.ts PRINT_ALPHA) or the number is: 0..1.
   const printScale = 1 / (1 - PRINT_ALPHA)
   if (GFX.webgpu && GFX.gpu && GFX.tsl) {
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    const T = GFX.tsl as any
     const m = new GFX.gpu.MeshStandardNodeMaterial({ roughness: KIT_ROUGHNESS, metalness: 0, side: THREE.DoubleSide })
-    const uv = T.uv()
-    const tex = T.texture(map, uv)
-    const base = tex.rgb
-    const nuv = T.vec2(uv.x.sub(cu).div(w).add(0.5), T.float(1).sub(uv.y).sub(cv).div(h).add(0.5))
-    const digit = T.texture(numberTex, nuv)
-    const inside = T.step(0, nuv.x).mul(T.step(nuv.x, 1)).mul(T.step(0, nuv.y)).mul(T.step(nuv.y, 1))
-    // The number is a small picture (128 px): its edge is made crisp again, as a printed number's,
-    // where it covers a few pixels; farther off it stays soft (no shimmer).
-    const edge = T.fwidth(digit.a).add(0.04)
-    const onDigit = T.smoothstep(T.float(0.5).sub(edge), T.float(0.5).add(edge), digit.a).mul(inside)
-    const printed = T.max(T.float(1).sub(tex.a).mul(printScale).clamp(0, 1), onDigit)
-    const weave = T.texture(knitMap(), uv.mul(T.vec2(ku, kv))).r.sub(0.5).mul(2 * knit.strength).mul(T.float(1).sub(printed)).add(1)
-    // Times the material's colour and roughness, which the rain changes (wetness.ts).
-    const color = T.mix(base, digit.rgb, onDigit).mul(weave).mul(T.materialColor)
-    m.colorNode = color
-    m.roughnessNode = T.materialRoughness.mul(T.mix(T.float(1), T.float(PRINT_ROUGHNESS / KIT_ROUGHNESS), printed))
-    if (glow) m.emissiveNode = color.mul(0.85)
+    // The player's own pictures are read from the material (see `kitNodes`).
+    Object.assign(m, { kitMap: map, numberMap: numberTex })
+    const nodes = kitNodes(rect, glow, knit)
+    m.colorNode = nodes.color
+    m.roughnessNode = nodes.roughness
+    if (nodes.emissive) m.emissiveNode = nodes.emissive
     return m
   }
   const m = new THREE.MeshStandardMaterial({ map, roughness: KIT_ROUGHNESS, metalness: 0, side: THREE.DoubleSide })
@@ -441,6 +428,70 @@ function numberedMaterialOf(
   }
   m.customProgramCacheKey = () => 'real-kit-v2'
   return m
+}
+
+/*
+ * WebGPU three.js keys a material's program on its node graph, and every node counts by its own
+ * identity: a graph built per player made every new player build their programs again (about 260
+ * builds for a new line-up, a freeze of 1 to 3 seconds as the teams walked out). So the kit and
+ * the skin are one shared graph per variant, and what differs per player (the kit picture, the
+ * number, the skin tone, the hair) is read from the material being drawn, as three's own
+ * materials do with their map. Same picture, same cost per pixel.
+ */
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+type Nodes = { color: any; roughness: any; emissive: any }
+/**
+ * A value of the drawn mesh's material. Through the mesh (`material.<name>` of the object drawn),
+ * not materialReference: in the shadow pass the material drawn is three's shadow material, which
+ * has none of these, while the mesh is still the player's.
+ */
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+const matRef = (name: string, type: string): any => (GFX.tsl as any).reference(`material.${name}`, type, null)
+const kitGraphs = new Map<string, Nodes>()
+function kitNodes(rect: [number, number, number, number], glow: boolean, knit: (typeof KNIT)[keyof typeof KNIT]): Nodes {
+  const key = `${rect.join()}|${glow}|${knit.repeat.join()}|${knit.strength}`
+  let nodes = kitGraphs.get(key)
+  if (nodes) return nodes
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  const T = GFX.tsl as any
+  const [cu, cv, w, h] = rect
+  const [ku, kv] = knit.repeat
+  const printScale = 1 / (1 - PRINT_ALPHA)
+  const uv = T.uv()
+  const tex = matRef('kitMap', 'texture')
+  const base = tex.rgb
+  const nuv = T.vec2(uv.x.sub(cu).div(w).add(0.5), T.float(1).sub(uv.y).sub(cv).div(h).add(0.5))
+  const digit = matRef('numberMap', 'texture').context({ getUV: () => nuv })
+  const inside = T.step(0, nuv.x).mul(T.step(nuv.x, 1)).mul(T.step(0, nuv.y)).mul(T.step(nuv.y, 1))
+  // The number is a small picture (128 px): its edge is made crisp again, as a printed number's,
+  // where it covers a few pixels; farther off it stays soft (no shimmer).
+  const edge = T.fwidth(digit.a).add(0.04)
+  const onDigit = T.smoothstep(T.float(0.5).sub(edge), T.float(0.5).add(edge), digit.a).mul(inside)
+  const printed = T.max(T.float(1).sub(tex.a).mul(printScale).clamp(0, 1), onDigit)
+  const weave = T.texture(knitMap(), uv.mul(T.vec2(ku, kv))).r.sub(0.5).mul(2 * knit.strength).mul(T.float(1).sub(printed)).add(1)
+  // Times the material's colour and roughness, which the rain changes (wetness.ts).
+  const color = T.mix(base, digit.rgb, onDigit).mul(weave).mul(T.materialColor)
+  nodes = {
+    color,
+    roughness: T.materialRoughness.mul(T.mix(T.float(1), T.float(PRINT_ROUGHNESS / KIT_ROUGHNESS), printed)),
+    emissive: glow ? color.mul(0.85) : null,
+  }
+  kitGraphs.set(key, nodes)
+  return nodes
+}
+
+/** The skin's shared graph (see above): the player's map, tone, glow and hair from the material. */
+let skinGraph: Nodes | null = null
+function skinNodes(): Nodes {
+  if (skinGraph) return skinGraph
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  const T = GFX.tsl as any
+  const tex = matRef('skinMap', 'texture').rgb
+  const h = T.clamp(T.dot(T.attribute('_hair', 'vec3'), matRef('hairAmount', 'vec3')), 0, 1)
+  // (Times the material's colour, white, which the rain darkens: wetness.ts.)
+  const color = T.mix(tex.mul(matRef('skinTone', 'color')), matRef('hairTint', 'color'), h).mul(T.materialColor)
+  skinGraph = { color, roughness: null, emissive: tex.mul(matRef('skinGlow', 'color')).mul(h.oneMinus()) }
+  return skinGraph
 }
 
 /** What became of a mesh of the template: kept as part of the body or a face detail, or dropped. */
@@ -564,14 +615,12 @@ function skinMaterial(src: THREE.MeshStandardMaterial, tone: [number, number, nu
   // For the merged low-poly body (lodmerge.ts), which draws the same skin.
   const part: SkinPart = { map: src.map, tone: new THREE.Color().setRGB(...tone), glow: new THREE.Color().setRGB(glow[0], glow[1], glow[2]), hair, amount, roughness: src.roughness }
   if (GFX.webgpu && GFX.gpu && GFX.tsl && masks) {
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    const T = GFX.tsl as any
     const m = new GFX.gpu.MeshStandardNodeMaterial({ roughness: src.roughness, metalness: 0 })
-    const tex = T.texture(src.map, T.uv()).rgb
-    const h = T.clamp(T.dot(T.attribute('_hair', 'vec3'), T.vec3(amount.x, amount.y, amount.z)), 0, 1)
-    // (Times the material's colour, white, which the rain darkens: wetness.ts.)
-    m.colorNode = T.mix(tex.mul(T.vec3(...tone)), T.vec3(hair.r, hair.g, hair.b), h).mul(T.materialColor)
-    m.emissiveNode = tex.mul(T.vec3(...glow)).mul(h.oneMinus())
+    // Read by the shared graph (`skinNodes`).
+    Object.assign(m, { skinMap: src.map, skinTone: part.tone, skinGlow: part.glow, hairTint: hair, hairAmount: amount })
+    const nodes = skinNodes()
+    m.colorNode = nodes.color
+    m.emissiveNode = nodes.emissive
     m.userData.skin = part
     return m
   }

@@ -153,17 +153,31 @@ function mergeGeometry(parts: THREE.BufferGeometry[], looks: Look[]): THREE.Buff
  * A new material per body, as each piece had its own (wetness.ts keeps the dry values per material).
  */
 function material(side: THREE.Side): THREE.Material {
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  const T = GFX.tsl as any
   const gpu = GFX.gpu as NonNullable<typeof GFX.gpu>
   const m = new gpu.MeshStandardNodeMaterial({ side, color: 0xffffff, roughness: 1, metalness: 0 })
+  // The same nodes for every body: WebGPU three.js keys a program on its nodes' identities, so
+  // nodes made per body built the programs again for every new player (see realbody.ts kitNodes).
+  graph ??= pieceNodes()
+  m.colorNode = graph.color
+  m.roughnessNode = graph.roughness
+  m.metalnessNode = graph.metalness
+  m.emissiveNode = graph.emissive
+  return m
+}
+
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+let graph: { color: any; roughness: any; metalness: any; emissive: any } | null = null
+function pieceNodes(): NonNullable<typeof graph> {
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  const T = GFX.tsl as any
   const pbr = T.attribute('piecePbr', 'vec2')
-  m.colorNode = T.attribute('pieceColor', 'vec3').mul(T.materialColor)
   // Dry: the material's roughness is 1 and each piece keeps its own. Wet: as wetness.ts does per
   // material, max(0.24, roughness × 0.6), with 0.6 from the material's (wet) roughness.
   const wet = pbr.x.mul(T.materialRoughness)
-  m.roughnessNode = T.select(T.materialRoughness.lessThan(1), T.max(0.24, wet), pbr.x)
-  m.metalnessNode = pbr.y
-  m.emissiveNode = T.attribute('pieceGlow', 'vec3')
-  return m
+  return {
+    color: T.attribute('pieceColor', 'vec3').mul(T.materialColor),
+    roughness: T.select(T.materialRoughness.lessThan(1), T.max(0.24, wet), pbr.x),
+    metalness: pbr.y,
+    emissive: T.attribute('pieceGlow', 'vec3'),
+  }
 }
