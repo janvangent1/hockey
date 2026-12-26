@@ -427,7 +427,13 @@ export class Actors {
       const bz = ball.z - p.z
       this.ballLocal.set(bx * c + bz * s, 0, -bx * s + bz * c)
       rig.root.visible = !match.isParked(i)
-      if (!rig.root.visible) return
+      // The bench leaves the scene: three updates the matrices of every bone of a hidden player
+      // too, each frame (about 75 objects a player).
+      if (!rig.root.visible) {
+        if (rig.root.parent) this.scene.remove(rig.root)
+        return
+      }
+      if (!rig.root.parent) this.scene.add(rig.root)
       const d2 = this.camPos.distanceToSquared(rig.root.position)
       const female = lookOf(p).female === true
       this.switchModel(rig, this.modelFor(female ? this.female : this.template, rig.model, d2))

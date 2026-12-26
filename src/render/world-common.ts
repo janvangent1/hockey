@@ -208,6 +208,8 @@ export function mergeStatic(root: THREE.Group): void {
   }
   visit(root)
   for (const m of done) m.parent?.remove(m)
+  // Not where baked shading finds its meshes by their place among the group's children (baked.ts).
+  if (!root.userData.bake) pruneEmpty(root)
   for (const g of groups.values()) {
     const merged = mergeGeometries(g.geos, false)
     if (!merged) continue
@@ -215,6 +217,20 @@ export function mergeStatic(root: THREE.Group): void {
     mesh.castShadow = g.cast
     mesh.receiveShadow = true
     root.add(mesh)
+  }
+}
+
+/**
+ * Take out the groups that merging left empty (a building's parts, a tree's trunk and crown...):
+ * three walks every object in the scene twice a frame (matrices, then what to draw), and at the
+ * cheaper quality levels about 900 of the scenery's 1200 objects were such empty groups. Groups
+ * with data of their own (end stands, separately merged groups, ...) stay.
+ */
+function pruneEmpty(o: THREE.Object3D): void {
+  for (const c of [...o.children]) {
+    if (c.userData.occluder || c.userData.separate) continue
+    pruneEmpty(c)
+    if ((c.type === 'Group' || c.type === 'Object3D') && c.children.length === 0 && Object.keys(c.userData).length === 0) o.remove(c)
   }
 }
 
