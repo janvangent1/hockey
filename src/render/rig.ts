@@ -80,6 +80,8 @@ function part(geo: THREE.BufferGeometry, m: THREE.Material | THREE.Material[], s
 const _d = new THREE.Vector3()
 /** Stretch a unit limb mesh from a to b. */
 function seg(mesh: THREE.Mesh, a: THREE.Vector3, b: THREE.Vector3, r: number, rz = r): void {
+  // A simple shape taken out for the realistic model: nothing to place.
+  if (!mesh.parent) return
   _d.subVectors(b, a)
   const len = _d.length() || 1e-4
   mesh.position.copy(a)
