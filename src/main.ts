@@ -908,6 +908,21 @@ const quality = new AutoQuality(
   { storage: localStorage, search: location.search, now: performance.now(), firstLevel: onboardGpu ? NO_SHADOW_LEVEL : 0 },
 )
 quality.start()
+// Test site (devhockey.*) and the local dev server only: O one quality level better, P one lower,
+// to compare levels and frame rates by hand. The stadium is rebuilt at once when needed.
+if (import.meta.env.DEV || location.hostname.startsWith('devhockey.')) {
+  window.addEventListener('keydown', (event) => {
+    if (event.repeat || (event.code !== 'KeyO' && event.code !== 'KeyP')) return
+    if (event.target instanceof HTMLInputElement || event.target instanceof HTMLTextAreaElement) return
+    quality.step(event.code === 'KeyO' ? -1 : 1, performance.now())
+    if (rebuildPending) rebuildForQuality()
+    const level = quality.level < 0 ? 'ultra' : String(quality.level)
+    qualityToast.textContent = `Kwaliteit ${level} (handmatig)`
+    qualityToast.classList.remove('show')
+    void qualityToast.offsetWidth
+    qualityToast.classList.add('show')
+  })
+}
 // Ultra's pixel count depends on the window's size: keep it within its limits when that changes.
 window.addEventListener('resize', () => {
   if (appliedLevel >= 0) return

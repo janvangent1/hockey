@@ -719,4 +719,29 @@ function qualityChecks(failures: string[]): void {
   check('quality: at level 2 a low-poly player stays low-poly between 27 and 32 m', bodyDetail(2, d(LOD_NEAR + 2), true) === 'lod' && bodyDetail(2, d(LOD_NEAR + 2), false) === 'full', failures)
   check('quality: from level 3 every player is the low-poly model, also up close', [3, 4, 5, 6].every((l) => bodyDetail(l, d(2), false) === 'lod'), failures)
   check('quality: the low-poly levels are on the ladder in order', FAR_LOD_LEVEL >= 1 && FAR_LOD_LEVEL <= LOD_LEVEL && LOD_LEVEL < MAX_QUALITY_LEVEL && LOD_NEAR < LOD_FAR, failures)
+  {
+    // Test site: O/P step the level by hand; it then stays put and is not saved for the next visit.
+    const store = new Map<string, string>([['fieldhockey.quality', '1']])
+    const storage = { getItem: (k: string) => store.get(k) ?? null, setItem: (k: string, v: string) => void store.set(k, v), removeItem: (k: string) => void store.delete(k) }
+    const levels: number[] = []
+    const q = new AutoQuality({ apply: (l) => levels.push(l), notify: () => {}, ultraCost: () => 1.2 }, true, { storage, search: '', now: 0 })
+    q.start()
+    const quiet = console.info
+    console.info = () => {}
+    let now = 10000
+    q.step(-1, now)
+    q.step(-1, now)
+    const best = q.level
+    const stuck = !q.step(-1, now)
+    for (let i = 0; i < 9; i++) q.step(1, now)
+    const worst = q.level
+    // Very slow frames: the automatic control would step down, but a level chosen by hand stays.
+    q.step(-1, now)
+    const chosen = q.level
+    for (let i = 0; i < 4000; i++) q.sample((now += 80), 80, 70)
+    console.info = quiet
+    check('quality: O steps up by hand to ultra and no further', best === -1 && stuck, failures)
+    check('quality: P steps down by hand to the lowest level', worst === MAX_QUALITY_LEVEL, failures)
+    check('quality: a level chosen by hand is kept while slow and not saved', q.level === chosen && q.manual && store.get('fieldhockey.quality') === '1', failures)
+  }
 }

@@ -64,7 +64,7 @@ export class PerfMeter {
     const hz = quality.screenHz
     const el = this.renderer.domElement
     this.box.textContent = `${text}
-kwaliteit ${quality.level < 0 ? 'ultra' : quality.level}${quality.locked ? ' (vast)' : ` (auto: ${quality.reason}${quality.level === 0 && quality.ultraNote ? `; ${quality.ultraNote}` : ''})`} · scherm ${hz ? `~${hz.toFixed(0)} Hz` : '?'} · getekend op ${el.width}x${el.height} (${Math.round((el.width / Math.max(1, Math.round(window.innerWidth * window.devicePixelRatio))) * 100)} % van het venster van ${Math.round(window.innerWidth * window.devicePixelRatio)}x${Math.round(window.innerHeight * window.devicePixelRatio)}; scherm ${Math.round(screen.width * window.devicePixelRatio)}x${Math.round(screen.height * window.devicePixelRatio)}) · ${this.gpuName()}${this.extra()}`
+kwaliteit ${quality.level < 0 ? 'ultra' : quality.level}${quality.locked ? ' (vast)' : quality.manual ? ' (handmatig: O beter, P lager)' : ` (auto: ${quality.reason}${quality.level === 0 && quality.ultraNote ? `; ${quality.ultraNote}` : ''})`} · scherm ${hz ? `~${hz.toFixed(0)} Hz` : '?'} · getekend op ${el.width}x${el.height} (${Math.round((el.width / Math.max(1, Math.round(window.innerWidth * window.devicePixelRatio))) * 100)} % van het venster van ${Math.round(window.innerWidth * window.devicePixelRatio)}x${Math.round(window.innerHeight * window.devicePixelRatio)}; scherm ${Math.round(screen.width * window.devicePixelRatio)}x${Math.round(screen.height * window.devicePixelRatio)}) · ${this.gpuName()}${this.extra()}`
     if (now >= this.logAt) {
       this.logAt = now + 5000
       console.info(`perf ${text} · ${el.width}x${el.height}px`)

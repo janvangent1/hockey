@@ -204,6 +204,8 @@ export class AutoQuality {
   readonly locked: boolean
   /** Shortest time between two drawn frames from ?fps=... (0 = no cap), for tests that should stay light. */
   private readonly capMs: number
+  /** Level chosen by hand on the test site (O/P, see `step`): no automatic changes then. */
+  manual = false
   /** Why the level last changed, for the diagnostics line. */
   reason = 'start'
   /**
@@ -313,7 +315,7 @@ export class AutoQuality {
    * latest measured picture (NaN when unknown).
    */
   sample(now: number, frameMs: number, gpuMs = NaN): void {
-    if (this.locked || now < this.settleUntil) return
+    if (this.locked || this.manual || now < this.settleUntil) return
     if (gpuMs > 0) {
       this.gpuSum += gpuMs
       this.gpuCount++
@@ -448,6 +450,23 @@ export class AutoQuality {
     this.set(better, now, false)
     this.reason = fast ? `vlot (${avg.toFixed(0)} ms per beeld)` : `hogere stand proberen (${avg.toFixed(0)} ms per beeld)`
     console.info(`Quality ${fast ? 'raised' : 'trying'} level ${this.level}`)
+  }
+
+  /**
+   * Test site only: one level better (`delta` -1) or worse (+1) by hand, within what this device may
+   * use. From then on the level stays put (no automatic changes) until the page is loaded again;
+   * it is not saved, so the next visit starts from the automatic level. Returns whether it changed.
+   */
+  step(delta: number, now: number): boolean {
+    if (this.locked) return false
+    const level = Math.max(this.best, Math.min(MAX_QUALITY_LEVEL, this.level + Math.sign(delta)))
+    this.manual = true
+    this.reason = 'handmatig'
+    this.trial = null
+    this.probe = null
+    if (level === this.level) return false
+    this.set(level, now, false)
+    return true
   }
 
   /** Level `level` turned out too slow: retry it after a minute, then not again this visit. */

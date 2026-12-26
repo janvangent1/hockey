@@ -363,9 +363,11 @@ export function buildWorld(scene: THREE.Scene, opponent: OpponentTeam): World {
       const cheap = level >= LAMBERT_LEVEL
       hemi.intensity = v.hemiIntensity * (cheap ? 0.85 : HEMI_WITH_ENV)
       scene.environmentIntensity = v.env * (cheap ? 0.4 : 1)
-      // Sharper shadows at ultra; the shadow map is made again at the new size. 3072 (2.25 times
-      // the texels) rather than 4096 (4 times): most of the gain for about half the extra work.
-      const shadowSize = level < 0 ? 3072 : 2048
+      // Sharper shadows at ultra (WebGL): the shadow map is made again at the new size. 3072 (2.25
+      // times the texels) rather than 4096 (4 times): most of the gain for about half the extra
+      // work. WebGPU keeps one size: resizing its shadow map (three r187) leaves the lighting
+      // reading the old, destroyed depth texture (no shadows, a GPU error every frame).
+      const shadowSize = level < 0 && !GFX.webgpu ? 3072 : 2048
       if (sun.shadow.mapSize.x !== shadowSize) {
         sun.shadow.mapSize.set(shadowSize, shadowSize)
         sun.shadow.map?.dispose()
