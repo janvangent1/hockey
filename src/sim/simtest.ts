@@ -957,6 +957,45 @@ function runChecks(): string[] {
     failures,
   )
 
+  // The computer's penalty corners: the striker steps into the circle and shoots (the drag flick)
+  // instead of passing, and keepers dive at shots they can't reach (drawn only).
+  // A save or a miss the keeper is drawn diving for: low, and more than 0.45 m to the side (rig.ts).
+  const drawnDive = (cm: Match, e: (typeof cm.events)[number]) => {
+    if ((e.kind !== 'dive' && e.kind !== 'save') || e.x === undefined || e.z === undefined) return false
+    const gk = cm.players[e.player]
+    return gk.role === 'GK' && (e.lift ?? 0) <= 0.75 && Math.hypot(e.x - gk.x, e.z - gk.z) > 0.45
+  }
+  let flicks = 0
+  let dives = 0
+  let goals = 0
+  const corners = 20
+  for (let k = 0; k < corners; k++) {
+    const cm = new Match()
+    cm.debugForcePlay()
+    cm.applyRestart(penaltyCorner(1, !cm.team0AttacksPositive, k % 2 ? 1 : -1))
+    let injectedAt = -1
+    let flicked = false
+    for (let i = 0; i < 60 * 10 && !flicked; i++) {
+      cm.events.length = 0
+      cm.step(1 / 60, emptyActions(), BASIS_EAST)
+      if (injectedAt < 0 && cm.phase === 'play') injectedAt = cm.time
+      for (const e of cm.events) {
+        if (e.kind === 'shot' && cm.players[e.player].team === 1 && injectedAt >= 0 && cm.time - injectedAt < 6) flicked = true
+        if (drawnDive(cm, e)) dives++
+      }
+    }
+    for (let i = 0; i < 90; i++) {
+      cm.events.length = 0
+      cm.step(1 / 60, emptyActions(), BASIS_EAST)
+      for (const e of cm.events) if (drawnDive(cm, e)) dives++
+    }
+    if (flicked) flicks++
+    if (cm.score[1] > 0) goals++
+  }
+  const stats = `${flicks}/${corners} flicks, ${dives} dives, ${goals} goals`
+  check('corner: the computer\'s receiver steps into the circle and shoots (drag flick) at most corners', flicks >= corners * 0.4, failures, stats)
+  check('corner: keepers dive at low wide shots, also ones they can\'t reach', dives >= 3, failures, stats)
+
   const hi = new Match()
   hi.debugForcePlay()
   const hiP = hi.playerByRole(0, 'CM')

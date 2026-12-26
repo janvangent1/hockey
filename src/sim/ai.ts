@@ -599,6 +599,8 @@ export interface StrikeChoice {
   dirZ: number
   power: number
   shot: boolean
+  /** How far the ball is lifted (as `Match.strike`); unset: the match decides. */
+  lift?: number
 }
 
 /** Distance from a point to the nearest opponent (at most 12). */
@@ -725,7 +727,11 @@ function passToCaller(p: Player, view: AiSnapshot, level: Difficulty): StrikeCho
 }
 
 /** A shot, a pass worth playing, or null while the carrier keeps dribbling. */
-export function chooseStrike(p: Player, view: AiSnapshot, mustRelease = false): StrikeChoice | null {
+/**
+ * `cornerFlick`: the striker on the ball from their own penalty corner. Real teams go for the drag
+ * flick there: no passing, step into the circle (null until inside) and shoot.
+ */
+export function chooseStrike(p: Player, view: AiSnapshot, mustRelease = false, cornerFlick = false): StrikeChoice | null {
   const level = levelOf(p, view.difficulty)
   const vision = level.vision
   const attacksPos = attacksPositive(p.team, view.team0AttacksPositive)
@@ -733,13 +739,15 @@ export function chooseStrike(p: Player, view: AiSnapshot, mustRelease = false): 
   const inAttCircle = inCircle(p.x, p.z, attacksPos)
   const side = Math.abs(goalX - p.x)
   const pressure = spaceAt(view, p.team, p.x, p.z)
+  // The flick may go as soon as the ball (on the stick, in front) is in the circle.
+  if (cornerFlick && !inCircle(view.ballX, view.ballZ, attacksPos)) return null
   // A clear chance in the circle goes first; otherwise the player who asked gets it.
-  if (!(inAttCircle && side < 12 && Math.abs(p.z) < 6)) {
+  if (!cornerFlick && !(inAttCircle && side < 12 && Math.abs(p.z) < 6)) {
     const called = passToCaller(p, view, level)
     if (called) return called
   }
 
-  if (inAttCircle && side < 16 && Math.abs(p.z) < 9) {
+  if (cornerFlick || (inAttCircle && side < 16 && Math.abs(p.z) < 9)) {
     // A poor chance: from a narrow angle, or with a defender right in the line of the shot.
     const narrow = Math.abs(p.z) > 2.5 + side * 0.8
     let blocked = false
@@ -751,7 +759,7 @@ export function chooseStrike(p: Player, view: AiSnapshot, mustRelease = false): 
       const along = (ox * (goalX - p.x) + oz * -p.z) / gl
       if (along > 0.5 && along < 4 && Math.abs((ox * p.z + oz * (goalX - p.x)) / gl) < 0.9) blocked = true
     }
-    if (vision >= 0.5 && (narrow || blocked)) {
+    if (!cornerFlick && vision >= 0.5 && (narrow || blocked)) {
       // Someone better placed in the circle? Play the cut-back. Otherwise work a better position first.
       const cut = bestPass(p, view, 2.5, 16)
       if (cut && cut.score > 1.3 && inCircle(cut.x, cut.z, attacksPos)) return passTo(p, cut, level)
@@ -765,7 +773,9 @@ export function chooseStrike(p: Player, view: AiSnapshot, mustRelease = false): 
     const dx = goalX - p.x
     const dz = aim + error - p.z
     const n = hypot(dx, dz) || 1
-    return { dirX: dx / n, dirZ: dz / n, power: level.shotPower, shot: true }
+    // A drag flick goes up: about 1.1 to 1.7 m by the time it reaches the goal line.
+    const lift = cornerFlick ? 0.45 + Math.random() * 0.3 : undefined
+    return { dirX: dx / n, dirZ: dz / n, power: level.shotPower, shot: true, lift }
   }
 
   const pressed = pressure < 2.8

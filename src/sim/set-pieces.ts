@@ -92,8 +92,10 @@ export function setupCorner(m: Match, r: Restart): void {
   const others = attackers.filter((p) => p !== striker)
   const ring = others.slice(0, 2)
   const cover = others.slice(2)
-  // Far enough out that the ball is stopped outside the circle, not on its line.
-  if (striker) hold(striker, goalX + into * (R + 3), 0, r.x, r.z)
+  // Just outside the top of the circle, as a real stopper: the stick (about 0.8 m in front) stops
+  // the ball outside the line, and one or two steps take it back in for the drag flick before the
+  // defenders' runners arrive.
+  if (striker) hold(striker, goalX + into * (R + 1.8), 0, r.x, r.z)
   // Around the circle, but away from the injector's side so nobody is within 5 m of the ball.
   const side = Math.sign(r.z) || 1
   const angles = [-side * 40, side * 30]
