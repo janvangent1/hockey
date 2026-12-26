@@ -455,6 +455,8 @@ if (import.meta.env.DEV) {
   debugWindow.actors = actors
   debugWindow.camera = camera
   debugWindow.online = online
+  // Scene and renderer, for measuring what is drawn (draw calls, culling, matrix updates).
+  Object.assign(window, { scene, renderer })
   // The tennis/padel match under way (null when none).
   Object.defineProperty(window, 'racket', { get: () => racket.current })
   ;(window as unknown as { sound?: Sound; replay?: Replay }).sound = sound

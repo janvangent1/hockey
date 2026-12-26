@@ -272,6 +272,8 @@ async function profileJs(page, seconds) {
   await sleep(seconds * 1000)
   const { profile: prof } = await page.send('Profiler.stop')
   await page.send('Profiler.disable')
+  // PROFILE_OUT=file.cpuprofile keeps the whole profile (callers, total times; DevTools opens it).
+  if (process.env.PROFILE_OUT) writeFileSync(process.env.PROFILE_OUT, JSON.stringify(prof))
   // Self time per function: each sample is charged to the node it landed in.
   const nodes = new Map(prof.nodes.map((n) => [n.id, n]))
   const self = new Map()
