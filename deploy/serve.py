@@ -60,7 +60,7 @@ MAX_CLIENTS = 200
 MAX_FRAME = 256 * 1024
 # Age categories the game knows (src/sim/category.ts).
 CATEGORIES = ("u10", "u12", "senior", "u10g", "u12g", "women")
-WEATHERS = ("sun", "rain", "night", "nightrain")
+WEATHERS = ("sun", "cloudy", "dusk", "rain", "night", "nightrain")
 
 
 # --------------------------------------------------------------------------- saved data

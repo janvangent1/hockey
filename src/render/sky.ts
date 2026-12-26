@@ -38,8 +38,10 @@ export interface SkyLook {
  * The clouds for the weather: fair-weather cumulus by day, a low grey deck in the rain. At night
  * the clouds are dim, lit from below by the town and the floodlights (a dull grey-violet).
  */
-export function skyLook(rain: boolean, night = false, dusk = false): SkyLook {
+export function skyLook(rain: boolean, night = false, dusk = false, cloudy = false): SkyLook {
   // A low sun: few clouds, their sunny sides warm, their shaded sides a grey violet; a wide orange glow.
+  // Dry overcast: a thick grey deck with some shape in it (lighter and darker patches), not rain's even veil.
+  if (cloudy) return { cover: 0.85, lit: 0xeceef1, shade: 0xb1b7bf }
   if (dusk) return { cover: 0.3, lit: 0xffe5cc, shade: 0xb0a8b6, glow: 0.9, glowColor: 0xffa04a, glowPower: 3 }
   if (night) return rain ? { cover: 0.9, lit: 0x9397a2, shade: 0x6c7281, glow: 0 } : { cover: 0.45, lit: 0x83889a, shade: 0x535d78, glow: 0 }
   return rain ? { cover: 0.85, lit: 0xd5d8dd, shade: 0xa9afb7 } : { cover: 0.36, lit: 0xffffff, shade: 0xa9b4c2 }

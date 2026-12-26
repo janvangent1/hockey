@@ -55,6 +55,69 @@ const SIZE = 1024
 const SHIRT_PX = { u: SIZE / 1.0, v: (SIZE * 0.7) / 0.55 }
 const SHORTS_PX = { u: SIZE / 2 / 0.6, v: SIZE / 0.38 }
 
+/**
+ * The maps' alpha marks what is printed on the fabric (the sponsors, the crest, a drawn number):
+ * this value there, 1 on the bare fabric. The kit material (realbody.ts) leaves the knit off the
+ * prints and makes them a little more matte, as heat-pressed prints on a polyester shirt.
+ */
+export const PRINT_ALPHA = 0.75
+
+/** Metres of fabric per repeat of `knitTexture` (4 by 4 eyelets of 3.5 mm). */
+export const KNIT_TILE = 0.014
+
+let knit: HTMLCanvasElement | null = null
+/**
+ * The knit of a sports shirt, an eyelet mesh: rows of small holes, every other row shifted half a
+ * hole, with a faint vertical rib between them. Grey around 0.5 on average (the material brightens
+ * and darkens the fabric round its own colour); 64 pixels, tiles both ways, made once.
+ */
+export function knitTexture(): HTMLCanvasElement {
+  if (knit) return knit
+  const n = 64
+  const cell = n / 4
+  const values = new Float32Array(n * n)
+  let sum = 0
+  for (let y = 0; y < n; y++) {
+    for (let x = 0; x < n; x++) {
+      const row = Math.floor(y / cell)
+      const cx = (((x + (row % 2) * (cell / 2)) % cell) + cell) % cell - cell / 2 + 0.5
+      const cy = (y % cell) - cell / 2 + 0.5
+      const r = Math.hypot(cx, cy * 1.15) / (cell / 2)
+      // The hole (dark, soft edge), the yarn round it raised a little (lighter), a fine rib.
+      const hole = 1 - Math.min(1, Math.max(0, (r - 0.34) / 0.16))
+      const rim = Math.exp(-Math.pow((r - 0.62) / 0.16, 2))
+      const rib = 0.5 + 0.5 * Math.cos((x / n) * Math.PI * 2 * 16)
+      const v = 0.62 - 0.5 * hole + 0.12 * rim - 0.06 * rib
+      values[y * n + x] = v
+      sum += v
+    }
+  }
+  const mean = sum / values.length
+  const c = document.createElement('canvas')
+  c.width = c.height = n
+  const g = c.getContext('2d')
+  if (!g) throw new Error('knit canvas')
+  const img = g.createImageData(n, n)
+  for (let i = 0; i < values.length; i++) {
+    const v = Math.round(255 * Math.min(1, Math.max(0, values[i] - mean + 0.5)))
+    img.data[i * 4] = img.data[i * 4 + 1] = img.data[i * 4 + 2] = v
+    img.data[i * 4 + 3] = 255
+  }
+  g.putImageData(img, 0, 0)
+  return (knit = c)
+}
+
+/** Write where the prints are (the alpha of `prints`) into the alpha of the kit map `c`, see PRINT_ALPHA. */
+function markPrints(c: HTMLCanvasElement, prints: HTMLCanvasElement): void {
+  const g = c.getContext('2d')
+  const p = prints.getContext('2d')
+  if (!g || !p) return
+  const img = g.getImageData(0, 0, SIZE, SIZE)
+  const mask = p.getImageData(0, 0, SIZE, SIZE).data
+  for (let i = 3; i < mask.length; i += 4) img.data[i] = Math.round(255 - (1 - PRINT_ALPHA) * mask[i])
+  g.putImageData(img, 0, 0)
+}
+
 function canvas(): [HTMLCanvasElement, CanvasRenderingContext2D] {
   const c = document.createElement('canvas')
   c.width = c.height = SIZE
@@ -158,8 +221,16 @@ export function drawShirt(d: KitDesign, n: number | null): HTMLCanvasElement {
     g.lineWidth = 1.5
     g.stroke()
   }
-  for (const l of [...d.front, ...d.back]) logo(g, l, SHIRT_PX)
-  if (n !== null) number(g, n, 0.75, 0.49, 0.2, SHIRT_PX, d.numberColor, null)
+  // The prints, and again on a clear canvas to know where they are.
+  const [pc, pg] = canvas()
+  for (const l of [...d.front, ...d.back]) {
+    logo(g, l, SHIRT_PX)
+    logo(pg, l, SHIRT_PX)
+  }
+  if (n !== null) {
+    number(g, n, 0.75, 0.49, 0.2, SHIRT_PX, d.numberColor, null)
+    number(pg, n, 0.75, 0.49, 0.2, SHIRT_PX, d.numberColor, null)
+  }
   // Sleeves, with a cuff at the end; the collar.
   const [s0, s1] = SHIRT_V.sleeve
   g.fillStyle = d.sleeve
@@ -168,6 +239,7 @@ export function drawShirt(d: KitDesign, n: number | null): HTMLCanvasElement {
   g.fillRect(0, Y(s1), SIZE, Y(s1 - 0.03) - Y(s1))
   g.fillStyle = d.collar
   g.fillRect(0, 0, SIZE, Y(SHIRT_V.collar[0]) + 4)
+  markPrints(c, pc)
   return c
 }
 
@@ -176,8 +248,12 @@ export function drawShorts(d: KitDesign, n: number | null): HTMLCanvasElement {
   g.fillStyle = d.shorts
   g.fillRect(0, 0, SIZE, SIZE)
   // The number at the front of the right leg, a little to the outside.
-  if (n !== null) number(g, n, 0.75 + 0.07, 0.42, 0.075, SHORTS_PX, d.shortsNumberColor, null)
-  for (const l of d.shortsLogos) logo(g, l, SHORTS_PX)
+  const [pc, pg] = canvas()
+  for (const gg of [g, pg]) {
+    if (n !== null) number(gg, n, 0.75 + 0.07, 0.42, 0.075, SHORTS_PX, d.shortsNumberColor, null)
+    for (const l of d.shortsLogos) logo(gg, l, SHORTS_PX)
+  }
+  markPrints(c, pc)
   return c
 }
 

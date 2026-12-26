@@ -1,7 +1,7 @@
 import * as THREE from 'three'
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js'
 import { GFX } from './gfx'
-import { drawShirt, drawShorts, gantoiseKit, type KitDesign } from './kit'
+import { drawShirt, drawShorts, gantoiseKit, KNIT_TILE, knitTexture, PRINT_ALPHA, type KitDesign } from './kit'
 import { EYE_COLORS, FACE_AXES, type EyeColor, type Face, type HairStyle } from '../sim/looks'
 
 /*
@@ -204,6 +204,11 @@ function prepare(scene: THREE.Object3D): { bodyName: string; skin: THREE.Texture
     m.transparent = fine
     m.depthWrite = !fine
     m.alphaTest = fine ? 0.04 : strands ? 0.5 : 0
+    // The hair's cut-off edge softened by the multisampling the picture already has (each of its
+    // samples kept or not by the alpha): no hard, stepped outline where the cap stands off the
+    // head, and no extra cost or sorting.
+    if (strands) m.alphaToCoverage = true
+    if (/^hair_curly/.test(mesh.name) && m.map && !m.map.userData.softened) softenCurls(m.map)
     if (fine) {
       m.opacity = /eyelash/.test(mesh.name) ? 0.75 : 0.9
       mesh.renderOrder = 1
@@ -213,6 +218,78 @@ function prepare(scene: THREE.Object3D): { bodyName: string; skin: THREE.Texture
     m.metalness = 0
   })
   return { bodyName, skin, skinBase }
+}
+
+/**
+ * The curly hair's picture (MakeHuman's afro01) has dark blotches a few centimetres wide over its
+ * cap and white curls on near-black between them: coloured light, it read as a woven cap. Once,
+ * at load: the blotches are divided out (each pixel against the average round it) and the curls'
+ * contrast is about halved, keeping the average the game colours by (HAIR_GREY) and the alpha.
+ */
+function softenCurls(tex: THREE.Texture): void {
+  const img = tex.image as CanvasImageSource & { width: number; height: number }
+  const w = img.width
+  const h = img.height
+  if (!w || !h) return
+  const c = document.createElement('canvas')
+  c.width = w
+  c.height = h
+  const g = c.getContext('2d', { willReadFrequently: true })
+  if (!g) return
+  g.drawImage(img, 0, 0)
+  const data = g.getImageData(0, 0, w, h)
+  const px = data.data
+  const n = w * h
+  // Grey in linear light (the average the light sees stays) and weight (only the hair, alpha over
+  // a half, counts for the averages).
+  const lum = new Float32Array(n)
+  const wt = new Float32Array(n)
+  let sum = 0
+  let count = 0
+  for (let i = 0; i < n; i++) {
+    lum[i] = Math.pow((px[i * 4] + px[i * 4 + 1] + px[i * 4 + 2]) / (3 * 255), 2.2)
+    wt[i] = px[i * 4 + 3] > 127 ? 1 : 0
+    sum += lum[i] * wt[i]
+    count += wt[i]
+  }
+  if (!count) return
+  const mean = sum / count
+  // The local average: a box blur of the hair only (weighted), radius about 3 % of the picture.
+  const r = Math.max(2, Math.round(w * 0.03))
+  const blur = (src: Float32Array, horizontal: boolean): Float32Array => {
+    const out = new Float32Array(n)
+    const len = horizontal ? w : h
+    const lines = horizontal ? h : w
+    for (let line = 0; line < lines; line++) {
+      let acc = 0
+      const at = (k: number) => (horizontal ? line * w + k : k * w + line)
+      for (let k = -r; k <= r; k++) if (k >= 0 && k < len) acc += src[at(k)]
+      for (let k = 0; k < len; k++) {
+        out[at(k)] = acc
+        const add = k + r + 1
+        const drop = k - r
+        if (add < len) acc += src[at(add)]
+        if (drop >= 0) acc -= src[at(drop)]
+      }
+    }
+    return out
+  }
+  const weighted = new Float32Array(n)
+  for (let i = 0; i < n; i++) weighted[i] = lum[i] * wt[i]
+  const localSum = blur(blur(weighted, true), false)
+  const localCount = blur(blur(wt, true), false)
+  for (let i = 0; i < n; i++) {
+    const local = localCount[i] > 0.5 ? localSum[i] / localCount[i] : mean
+    const flat = Math.min(1.6, (lum[i] / Math.max(0.01, local)) * mean)
+    const v = Math.min(1, Math.max(0, mean + (flat - mean) * 0.55))
+    // Back to sRGB, as a factor on the pixel (its slight tint stays).
+    const k = lum[i] > 1e-4 ? Math.pow(v / lum[i], 1 / 2.2) : 0
+    for (let ch = 0; ch < 3; ch++) px[i * 4 + ch] = k ? Math.min(255, Math.round(px[i * 4 + ch] * k)) : Math.round(Math.pow(v, 1 / 2.2) * 255)
+  }
+  g.putImageData(data, 0, 0)
+  tex.image = c
+  tex.userData.softened = true
+  tex.needsUpdate = true
 }
 
 /** A kit design from a team's colours: stripes or plain, the trim on the collar and cuffs. */
@@ -255,9 +332,33 @@ function kitMaps(t: RealTemplate, look: RealLook): [THREE.Texture, THREE.Texture
   return maps
 }
 
+/**
+ * The fabric's knit (kit.ts knitTexture), brightening and darkening the kit's colour by up to
+ * `strength`: per metre of the shirt map (1 m round the chest, 0.79 m up) and of the shorts map
+ * (1.2 m round both legs, 0.38 m up). Seen up close only; farther off the texture's smaller
+ * versions average it out.
+ */
+const KNIT = {
+  shirt: { repeat: [1 / KNIT_TILE, 0.786 / KNIT_TILE], strength: 0.24 },
+  shorts: { repeat: [1.2 / KNIT_TILE, 0.38 / KNIT_TILE], strength: 0.12 },
+} as const
+/** The prints on the kit: a little more matte than the fabric. */
+const PRINT_ROUGHNESS = 0.9
+const KIT_ROUGHNESS = 0.78
+
+let knitTex: THREE.Texture | null = null
+function knitMap(): THREE.Texture {
+  if (!knitTex) {
+    knitTex = new THREE.CanvasTexture(knitTexture())
+    knitTex.wrapS = knitTex.wrapT = THREE.RepeatWrapping
+    knitTex.anisotropy = 4
+  }
+  return knitTex
+}
+
 /** A kit material: its map with the player's number on top in `rect` (kit UV space, v up). */
-function numberedMaterial(map: THREE.Texture, numberTex: THREE.Texture, rect: [number, number, number, number], glow: boolean): THREE.Material {
-  const m = numberedMaterialOf(map, numberTex, rect, glow)
+function numberedMaterial(map: THREE.Texture, numberTex: THREE.Texture, rect: [number, number, number, number], glow: boolean, knit: keyof typeof KNIT): THREE.Material {
+  const m = numberedMaterialOf(map, numberTex, rect, glow, KNIT[knit])
   // What it draws, for the low-poly bodies that draw all their parts with one material (lodmerge.ts).
   m.userData.kit = { map, numberTex, rect, glow } satisfies KitPart
   return m
@@ -271,23 +372,41 @@ export interface KitPart {
   glow: boolean
 }
 
-function numberedMaterialOf(map: THREE.Texture, numberTex: THREE.Texture, rect: [number, number, number, number], glow: boolean): THREE.Material {
+function numberedMaterialOf(
+  map: THREE.Texture,
+  numberTex: THREE.Texture,
+  rect: [number, number, number, number],
+  glow: boolean,
+  knit: (typeof KNIT)[keyof typeof KNIT],
+): THREE.Material {
   const [cu, cv, w, h] = rect
+  const [ku, kv] = knit.repeat
+  // Where the map is printed on (its alpha, kit.ts PRINT_ALPHA) or the number is: 0..1.
+  const printScale = 1 / (1 - PRINT_ALPHA)
   if (GFX.webgpu && GFX.gpu && GFX.tsl) {
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     const T = GFX.tsl as any
-    const m = new GFX.gpu.MeshStandardNodeMaterial({ roughness: 0.78, metalness: 0, side: THREE.DoubleSide })
+    const m = new GFX.gpu.MeshStandardNodeMaterial({ roughness: KIT_ROUGHNESS, metalness: 0, side: THREE.DoubleSide })
     const uv = T.uv()
-    const base = T.texture(map, uv).rgb
+    const tex = T.texture(map, uv)
+    const base = tex.rgb
     const nuv = T.vec2(uv.x.sub(cu).div(w).add(0.5), T.float(1).sub(uv.y).sub(cv).div(h).add(0.5))
     const digit = T.texture(numberTex, nuv)
     const inside = T.step(0, nuv.x).mul(T.step(nuv.x, 1)).mul(T.step(0, nuv.y)).mul(T.step(nuv.y, 1))
-    const color = T.mix(base, digit.rgb, digit.a.mul(inside))
+    // The number is a small picture (128 px): its edge is made crisp again, as a printed number's,
+    // where it covers a few pixels; farther off it stays soft (no shimmer).
+    const edge = T.fwidth(digit.a).add(0.04)
+    const onDigit = T.smoothstep(T.float(0.5).sub(edge), T.float(0.5).add(edge), digit.a).mul(inside)
+    const printed = T.max(T.float(1).sub(tex.a).mul(printScale).clamp(0, 1), onDigit)
+    const weave = T.texture(knitMap(), uv.mul(T.vec2(ku, kv))).r.sub(0.5).mul(2 * knit.strength).mul(T.float(1).sub(printed)).add(1)
+    // Times the material's colour and roughness, which the rain changes (wetness.ts).
+    const color = T.mix(base, digit.rgb, onDigit).mul(weave).mul(T.materialColor)
     m.colorNode = color
+    m.roughnessNode = T.materialRoughness.mul(T.mix(T.float(1), T.float(PRINT_ROUGHNESS / KIT_ROUGHNESS), printed))
     if (glow) m.emissiveNode = color.mul(0.85)
     return m
   }
-  const m = new THREE.MeshStandardMaterial({ map, roughness: 0.78, metalness: 0, side: THREE.DoubleSide })
+  const m = new THREE.MeshStandardMaterial({ map, roughness: KIT_ROUGHNESS, metalness: 0, side: THREE.DoubleSide })
   if (glow) {
     m.emissiveMap = map
     m.emissive.setRGB(0.85, 0.85, 0.85)
@@ -295,21 +414,32 @@ function numberedMaterialOf(map: THREE.Texture, numberTex: THREE.Texture, rect: 
   m.onBeforeCompile = (shader) => {
     shader.uniforms.uNumber = { value: numberTex }
     shader.uniforms.uRect = { value: new THREE.Vector4(cu, cv, w, h) }
+    shader.uniforms.uKnit = { value: knitMap() }
+    shader.uniforms.uKnitK = { value: new THREE.Vector3(ku, kv, knit.strength) }
     shader.fragmentShader = shader.fragmentShader
-      .replace('#include <common>', '#include <common>\nuniform sampler2D uNumber;\nuniform vec4 uRect;')
+      .replace('#include <common>', '#include <common>\nuniform sampler2D uNumber;\nuniform vec4 uRect;\nuniform sampler2D uKnit;\nuniform vec3 uKnitK;')
       .replace(
         '#include <map_fragment>',
         `#include <map_fragment>
+        float kitPrint = clamp((1.0 - diffuseColor.a) * ${printScale.toFixed(3)}, 0.0, 1.0);
+        diffuseColor.a = 1.0;
         {
           vec2 nuv = (vec2(vMapUv.x, 1.0 - vMapUv.y) - uRect.xy) / uRect.zw + 0.5;
           if (nuv.x > 0.0 && nuv.x < 1.0 && nuv.y > 0.0 && nuv.y < 1.0) {
             vec4 d = texture2D(uNumber, nuv);
+            // A crisp edge, as a printed number's (see the WebGPU version).
+            float e = fwidth(d.a) + 0.04;
+            d.a = smoothstep(0.5 - e, 0.5 + e, d.a);
             diffuseColor.rgb = mix(diffuseColor.rgb, d.rgb, d.a);
+            kitPrint = max(kitPrint, d.a);
           }
+          float weave = texture2D(uKnit, vMapUv * uKnitK.xy).r;
+          diffuseColor.rgb *= 1.0 + (weave - 0.5) * 2.0 * uKnitK.z * (1.0 - kitPrint);
         }`,
       )
+      .replace('#include <roughnessmap_fragment>', `#include <roughnessmap_fragment>\n  roughnessFactor *= mix(1.0, ${(PRINT_ROUGHNESS / KIT_ROUGHNESS).toFixed(3)}, kitPrint);`)
   }
-  m.customProgramCacheKey = () => 'real-kit-v1'
+  m.customProgramCacheKey = () => 'real-kit-v2'
   return m
 }
 
@@ -334,7 +464,7 @@ export function dressReal(t: RealTemplate, kind: 'male' | 'female', look: RealLo
   if (n.startsWith('kit_shirt') || n.startsWith('kit_shorts')) {
     const [shirt, shorts] = kitMaps(t, look)
     const isShirt = n.startsWith('kit_shirt')
-    mesh.material = numberedMaterial(isShirt ? shirt : shorts, look.numberTex, isShirt ? BACK_NUMBER : SHORTS_NUMBER, look.glow === true)
+    mesh.material = numberedMaterial(isShirt ? shirt : shorts, look.numberTex, isShirt ? BACK_NUMBER : SHORTS_NUMBER, look.glow === true, isShirt ? 'shirt' : 'shorts')
     mesh.castShadow = true
     return 'kit'
   }
