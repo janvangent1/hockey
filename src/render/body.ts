@@ -931,6 +931,13 @@ function sameSkeleton(a: THREE.Skeleton, b: THREE.Skeleton): boolean {
   return true
 }
 
+/** Is a mesh under `o` drawn (it and everything above it up to `o` visible)? */
+function drawsSomething(o: THREE.Object3D): boolean {
+  if (!o.visible) return false
+  if ((o as THREE.Mesh).isMesh) return true
+  return o.children.some(drawsSomething)
+}
+
 function rotWorld(bone: THREE.Object3D, delta: THREE.Quaternion): void {
   wq(bone.parent as THREE.Object3D, _pw)
   _pwi.copy(_pw).invert()
@@ -970,6 +977,9 @@ const FINGERS = ['index', 'middle', 'ring', 'pinky']
 
 export class ModelBody {
   private mask: THREE.Object3D | null = null
+  /** The skeleton's top bones, and the things hung on bones (see showBones). */
+  private readonly boneRoots: THREE.Object3D[] = []
+  private readonly onBones: THREE.Object3D[] = []
   readonly object: THREE.Object3D
   /** Height of the pelvis joint when standing, in metres. */
   readonly hipHeight: number
@@ -1239,18 +1249,40 @@ export class ModelBody {
     // Face +X like the rest of the game (the model faces +Z).
     this.object.rotation.y = Math.PI / 2
     cullAsFigure(this.object)
+    // What hangs on the bones (a keeper's helmet, a corner mask, ...) and the skeleton's top bones.
+    this.object.traverse((o) => {
+      if (!(o as THREE.Bone).isBone) return
+      if (!(o.parent as THREE.Bone | null)?.isBone) this.boneRoots.push(o)
+      for (const c of o.children) if (!(c as THREE.Bone).isBone) this.onBones.push(c)
+    })
+    this.showBones()
+  }
+
+  /**
+   * The skeleton's ~55 bones are not drawn, but three walks them in every pass looking for things
+   * to draw (about 2,600 needless visits a frame for 24 players). They are hidden for drawing
+   * while nothing visible hangs on them; their matrices, and so the skinning, are kept up to date
+   * all the same (three updates hidden objects' matrices too).
+   */
+  private showBones(): void {
+    const show = this.onBones.some(drawsSomething)
+    for (const b of this.boneRoots) b.visible = show
   }
 
   /** Show or hide the small face details (eyes, eyebrows) depending on camera distance. */
   /** Put the face mask on or off (field players defending a penalty corner). */
   setMask(on: boolean): void {
-    if (this.mask) this.mask.visible = on
+    if (this.mask && this.mask.visible !== on) {
+      this.mask.visible = on
+      this.showBones()
+    }
   }
 
   setDetail(on: boolean): void {
     if (on === this.detailOn) return
     this.detailOn = on
     for (const o of this.detail) o.visible = on
+    this.showBones()
   }
 
   pose(root: THREE.Object3D, p: BodyPose): void {
