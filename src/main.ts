@@ -76,6 +76,8 @@ setWeather(settings.weather)
 const app = document.querySelector('#app') as HTMLElement
 
 /** Dev-only hooks for inspecting animation: a fixed camera and slow motion. */
+/** Dev server, test site (devhockey.*) or a local build: extra keys (O/P) and test hooks. */
+const TEST_SITE = import.meta.env.DEV || /^(devhockey\.|localhost$|127\.0\.0\.1$)/.test(location.hostname)
 const debug: { cam: number[] | null; timeScale: number } = { cam: null, timeScale: 1 }
 
 const hud = new Hud(app, {
@@ -445,10 +447,12 @@ function stopReplay(): void {
 window.addEventListener('keydown', () => stopReplay())
 canvas.addEventListener('pointerdown', () => stopReplay())
 
-if (import.meta.env.DEV) {
-  // The rule checks run with `npm test` (and on GitHub). In the browser only on request
-  // (?tests in the address): they take seconds and would freeze the page while it opens.
-  if (new URLSearchParams(location.search).has('tests')) void runChecksInBrowser()
+// The rule checks run with `npm test` (and on GitHub). In the browser only on request
+// (?tests in the address): they take seconds and would freeze the page while it opens.
+if (import.meta.env.DEV && new URLSearchParams(location.search).has('tests')) void runChecksInBrowser()
+// Hooks for tests and measurements (tools/realbench.mjs): the dev server, the test site and a
+// local production build (vite preview), never the public site.
+if (TEST_SITE) {
   const debugWindow = window as unknown as { match?: Match; debug?: typeof debug; actors?: Actors; camera?: MatchCamera; online?: Online }
   debugWindow.match = match
   debugWindow.debug = debug
@@ -908,9 +912,9 @@ const quality = new AutoQuality(
   { storage: localStorage, search: location.search, now: performance.now(), firstLevel: onboardGpu ? NO_SHADOW_LEVEL : 0 },
 )
 quality.start()
-// Test site (devhockey.*) and the local dev server only: O one quality level better, P one lower,
+// Test site (devhockey.*) and local builds only: O one quality level better, P one lower,
 // to compare levels and frame rates by hand. The stadium is rebuilt at once when needed.
-if (import.meta.env.DEV || location.hostname.startsWith('devhockey.')) {
+if (TEST_SITE) {
   window.addEventListener('keydown', (event) => {
     if (event.repeat || (event.code !== 'KeyO' && event.code !== 'KeyP')) return
     if (event.target instanceof HTMLInputElement || event.target instanceof HTMLTextAreaElement) return
