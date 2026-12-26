@@ -23,6 +23,7 @@ import { useEnvironment } from './envlight'
 import { Floodlit, floodPools } from './floodlit'
 import { SHADOW_LAYER } from './shadowproxy'
 import { wetPlayers } from './wetness'
+import { StaticMeshes } from './staticmesh'
 
 /** How much of the venue's hemisphere light stays while the environment lights the scene. */
 const HEMI_WITH_ENV = 0.1
@@ -346,6 +347,9 @@ export function buildWorld(scene: THREE.Scene, opponent: OpponentTeam): World {
   if (import.meta.env.DEV) Object.assign(window, { bakeExport: () => exportBakeGroups(root), baked, worldRoot: root, lights: { sun, hemi, fill } })
 
   let simple = false
+  // Still scenery skips WebGPU three.js's per-object change check (its own, cheaper one instead).
+  const statics = GFX.webgpu ? new StaticMeshes(root, scene) : null
+  if (import.meta.env.DEV) Object.assign(window, { statics })
   // Players are wet in the rain (wetness.ts); checked now and then, as players come and go.
   const wet = !MODE.indoor && WEATHER.rain
   let wetCheck = 0
@@ -416,8 +420,11 @@ export function buildWorld(scene: THREE.Scene, opponent: OpponentTeam): World {
       fitShadow(camera)
       // Hide whatever stands between a camera behind the goal and the pitch.
       for (const g of ends) g.visible = camera.position.x * g.userData.occluder < PITCH.halfL + 3
+      // Last: whatever the parts above changed this frame is drawn with the normal checks.
+      statics?.update()
     },
     dispose() {
+      statics?.dispose()
       scene.remove(root)
       root.traverse((o) => {
         const m = o as THREE.Mesh
