@@ -195,8 +195,10 @@ export async function loadBodyTemplate(onProgress?: (fraction: number) => void, 
  */
 export async function loadBodyLod(full: BodyTemplate): Promise<BodyTemplate> {
   if (!full.real) throw new Error('only a realistic body has a low-poly version')
-  const r = await loadRealLod(full.kind, full.scene, full.real.keeper.scene)
-  return { ...full, scene: r.scene, real: { ...full.real, keeper: { scene: r.keeper, bodyName: full.real.keeper.bodyName } }, lod: true }
+  const u = full.real.umpire
+  const r = await loadRealLod(full.kind, full.scene, full.real.keeper.scene, u?.scene)
+  const umpire = u && r.umpire ? { scene: r.umpire, bodyName: u.bodyName } : undefined
+  return { ...full, scene: r.scene, real: { ...full.real, keeper: { scene: r.keeper, bodyName: full.real.keeper.bodyName }, umpire }, lod: true }
 }
 
 /**
@@ -306,6 +308,8 @@ export interface BodyLook {
   eyes?: EyeColor
   glove?: number
   keeper: boolean
+  /** An umpire: the realistic umpire model (trousers, whistle, earpiece) when there is one. */
+  umpire?: boolean
   /** Keeper only: leg guards, kickers and hand protectors (see `keeperGear`). */
   gear?: number
   /** Keeper only: the helmet's shell. */
@@ -1019,8 +1023,9 @@ export class ModelBody {
 
   constructor(t: BodyTemplate, look: BodyLook) {
     const real = t.real
-    // The realistic keeper is a model of its own (pads and helmet built in Blender).
-    const realKeeper = real && look.keeper ? real.keeper : null
+    // The realistic keeper is a model of its own (pads and helmet built in Blender), and so is the
+    // umpire (trousers, whistle and earpiece).
+    const realKeeper = real && look.keeper ? real.keeper : real && look.umpire ? (real.umpire ?? null) : null
     this.object = SkeletonUtils.clone(realKeeper ? realKeeper.scene : t.scene)
     const bodyName = realKeeper ? realKeeper.bodyName : t.bodyName
     let body: THREE.SkinnedMesh | null = null

@@ -18,6 +18,10 @@ export interface RealTemplate {
   /** The goalkeeper: the same body in a smock and padded shorts, with leg guards, kickers,
    * gloves, the blocker and a helmet with a cage (`public/models/mh/keeper_<kind>.glb`). */
   keeper: { scene: THREE.Object3D; bodyName: string }
+  /** The umpire (men's body only): the same body in the polo shirt and long trousers, with a
+   * whistle on a lanyard and an earpiece (`public/models/mh/umpire_male.glb`). Geometry only: it
+   * wears the field player's materials (see `borrowMaterials`). */
+  umpire?: { scene: THREE.Object3D; bodyName: string }
 }
 
 /** The look a realistic body is dressed in (a subset of body.ts's BodyLook). */
@@ -72,11 +76,22 @@ export async function loadReal(kind: 'male' | 'female', onProgress?: (fraction: 
   const manager = new THREE.LoadingManager()
   manager.onProgress = (_url, loaded, total) => onProgress?.(total > 0 ? loaded / total : 0)
   const loader = new GLTFLoader(manager)
-  const [gltf, keeper, gantoise] = await Promise.all([loader.loadAsync(`${base}models/mh/${kind}.glb`), loader.loadAsync(`${base}models/mh/keeper_${kind}.glb`), gantoiseKit(base)])
+  const [gltf, keeper, gantoise, umpire] = await Promise.all([
+    loader.loadAsync(`${base}models/mh/${kind}.glb`),
+    loader.loadAsync(`${base}models/mh/keeper_${kind}.glb`),
+    gantoiseKit(base),
+    kind === 'male' ? loader.loadAsync(`${base}models/mh/umpire_male.glb`) : null,
+  ])
   const keeperBody = prepare(keeper.scene)
   const r = prepare(gltf.scene)
   if (!r.bodyName || !r.skin || !keeperBody.bodyName) throw new Error(`realistic ${kind} model has no body`)
-  return { scene: gltf.scene, bodyName: r.bodyName, skin: r.skin, skinBase: r.skinBase, real: { gantoise, keeper: { scene: keeper.scene, bodyName: keeperBody.bodyName } } }
+  const real: RealTemplate = { gantoise, keeper: { scene: keeper.scene, bodyName: keeperBody.bodyName } }
+  if (umpire) {
+    const u = prepare(umpire.scene)
+    borrowMaterials(umpire.scene, gltf.scene, true)
+    real.umpire = { scene: umpire.scene, bodyName: u.bodyName || r.bodyName }
+  }
+  return { scene: gltf.scene, bodyName: r.bodyName, skin: r.skin, skinBase: r.skinBase, real }
 }
 
 /**
@@ -86,15 +101,27 @@ export async function loadReal(kind: 'male' | 'female', onProgress?: (fraction: 
  * material of its namesake in the full model (`full`, `fullKeeper`), so the two look the same in
  * colour, kit and size and share their textures.
  */
-export async function loadRealLod(kind: 'male' | 'female', full: THREE.Object3D, fullKeeper: THREE.Object3D): Promise<{ scene: THREE.Object3D; keeper: THREE.Object3D }> {
+export async function loadRealLod(
+  kind: 'male' | 'female',
+  full: THREE.Object3D,
+  fullKeeper: THREE.Object3D,
+  fullUmpire?: THREE.Object3D,
+): Promise<{ scene: THREE.Object3D; keeper: THREE.Object3D; umpire?: THREE.Object3D }> {
   const base = import.meta.env.BASE_URL
   const loader = new GLTFLoader()
-  const [gltf, keeper] = await Promise.all([loader.loadAsync(`${base}models/mh/${kind}_lod.glb`), loader.loadAsync(`${base}models/mh/keeper_${kind}_lod.glb`)])
+  const [gltf, keeper, umpire] = await Promise.all([
+    loader.loadAsync(`${base}models/mh/${kind}_lod.glb`),
+    loader.loadAsync(`${base}models/mh/keeper_${kind}_lod.glb`),
+    fullUmpire ? loader.loadAsync(`${base}models/mh/umpire_${kind}_lod.glb`) : null,
+  ])
   checkLod(gltf.scene, full, `${kind}_lod.glb`)
   checkLod(keeper.scene, fullKeeper, `keeper_${kind}_lod.glb`)
   borrowMaterials(gltf.scene, full)
   borrowMaterials(keeper.scene, fullKeeper)
-  return { scene: gltf.scene, keeper: keeper.scene }
+  if (!umpire || !fullUmpire) return { scene: gltf.scene, keeper: keeper.scene }
+  checkLod(umpire.scene, fullUmpire, `umpire_${kind}_lod.glb`)
+  borrowMaterials(umpire.scene, fullUmpire)
+  return { scene: gltf.scene, keeper: keeper.scene, umpire: umpire.scene }
 }
 
 /**
@@ -129,7 +156,12 @@ function checkLod(lod: THREE.Object3D, full: THREE.Object3D, file: string): void
 }
 
 /** Give each mesh of `lod` the material of the mesh with the same name in `full`. */
-function borrowMaterials(lod: THREE.Object3D, full: THREE.Object3D): void {
+/**
+ * Give each mesh of `lod` (a low-poly model, or the geometry-only umpire) the material of its
+ * namesake in `full`. With `keepOwn`, a mesh `full` lacks keeps its own material (the umpire's
+ * whistle and earpiece); otherwise that is an error.
+ */
+function borrowMaterials(lod: THREE.Object3D, full: THREE.Object3D, keepOwn = false): void {
   const byName = new Map<string, THREE.Material | THREE.Material[]>()
   full.traverse((o) => {
     const mesh = o as THREE.Mesh
@@ -139,6 +171,7 @@ function borrowMaterials(lod: THREE.Object3D, full: THREE.Object3D): void {
     const mesh = o as THREE.Mesh
     if (!mesh.isMesh) return
     const m = byName.get(mesh.name)
+    if (!m && keepOwn) return
     if (!m) throw new Error(`low-poly model has a mesh the full one lacks: ${mesh.name}`)
     const own = mesh.material as THREE.MeshStandardMaterial
     own.map?.dispose()

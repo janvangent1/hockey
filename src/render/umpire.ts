@@ -7,11 +7,17 @@ import { ModelBody, type BodyTemplate } from './body'
 import { SKIN_TONES } from '../sim/looks'
 import { footPhase, legPhase, newFeet, newStride, strideFor } from './gait'
 
+/** Where the right hand holds the whistle standing, and blows it (player-local). */
+const _whistleHold = new THREE.Vector3(0.2, 1.2, 0.06)
+const _whistleBlow = new THREE.Vector3(0.2, 1.66, 0.02)
+
 /** Scratch for the leg cycle (filled in every frame). */
 const _stride = newStride()
 const _feet = newFeet()
 
 const SIGNAL_TIME = 1.9
+/** The whistle goes to the mouth first, for this long (s); then the signal. */
+const WHISTLE_TIME = 0.32
 
 /**
  * An umpire on one side-line. Follows play on their half and shows the FIH hand signal
@@ -61,8 +67,9 @@ export class Umpire {
     const blank = new THREE.CanvasTexture(empty)
     this.look = {
       shirt: 0xe2408a,
-      shorts: 0x151515,
-      socks: 0x151515,
+      // Long dark trousers (the umpire model; the socks only show on the simple body).
+      shorts: 0x17181c,
+      socks: 0x17181c,
       shoes: 0x151515,
       numberTex: blank,
       numberColor: '#ffffff',
@@ -70,6 +77,7 @@ export class Umpire {
       hair: side > 0 ? 'buzzed' : 'parted',
       hairColor: 0x2b211c,
       keeper: false,
+      umpire: true,
     }
     this.template = template
     this.body = new ModelBody(template, this.look)
@@ -125,13 +133,13 @@ export class Umpire {
 
   /** True while this umpire is showing a signal. */
   get signalling(): boolean {
-    return this.signal !== null && this.signalT < SIGNAL_TIME
+    return this.signal !== null && this.signalT < SIGNAL_TIME + WHISTLE_TIME
   }
 
   update(dt: number, match: Match): void {
     const ball = match.ball
     // Walk along the side-line with play on this half; stand still while signalling.
-    const signalling = this.signal !== null && this.signalT < SIGNAL_TIME
+    const signalling = this.signal !== null && this.signalT < SIGNAL_TIME + WHISTLE_TIME
     const targetX = Math.max(this.minF * PITCH.halfL, Math.min(this.maxF * PITCH.halfL, ball.x))
     const dx = signalling ? 0 : targetX - this.x
     const step = Math.max(-6 * dt, Math.min(6 * dt, dx * 3 * dt))
@@ -163,19 +171,33 @@ export class Umpire {
       dip = Math.max(dip, f.load)
     }
     this.hip.set(0, this.body.hipHeight - 0.02 - dip * (0.015 + speed * 0.006) * k, 0)
-    let lean = 0.04
+    // Running forwards the body leans into it a little; side-stepping it stays upright.
+    const forward = Math.max(0, lvx)
+    let lean = 0.04 + 0.1 * k * forward
 
     // Arms: relaxed by the sides, or the signal (FIH Rules of Hockey, Umpiring Rule 4).
-    // Hanging relaxed, fingers lightly curled; signals are given with open, flat hands.
-    this.hands[0].set(0.05, 0.84, -0.26)
-    this.hands[1].set(0.05, 0.84, 0.26)
+    // Standing, the right hand holds the whistle on its lanyard at the chest, the left hangs
+    // relaxed; jogging, both arms bend and swing with the stride (less when side-stepping).
+    // Signals are given with open, flat hands.
+    const jog = Math.min(1, Math.max(0, (speed - 1.2) / 1.8))
+    const swing = Math.sin(this.gait) * (0.08 + 0.12 * forward) * jog
+    this.hands[0].set(0.05 + swing + 0.12 * jog, 0.84 + 0.18 * jog, -0.26 + 0.03 * jog)
+    this.hands[1].set(0.05 - swing + 0.12 * jog, 0.84 + 0.18 * jog, 0.26 - 0.03 * jog)
+    const still = 1 - Math.min(1, speed / 0.8)
+    this.hands[1].lerp(_whistleHold, still)
     this.palms[0] = this.palms[1] = null
-    this.curl[0] = this.curl[1] = signalling ? 0 : 0.35
+    this.curl[0] = this.curl[1] = signalling ? 0 : 0.35 + 0.4 * jog
+    if (still > 0.5 && !signalling) this.curl[1] = 0.8
     /** Hand `i`'s palm faces player-local (x, y, z). */
     const palm = (i: number, x: number, y: number, z: number) => {
       this.palms[i] = this.palmDirs[i].set(x, y, z)
     }
-    if (signalling) {
+    if (signalling && this.signalT < WHISTLE_TIME) {
+      // The whistle to the mouth (right hand, fist round it).
+      this.signalT += dt
+      this.hands[1].copy(_whistleBlow)
+      this.curl[1] = 0.85
+    } else if (signalling) {
       this.signalT += dt
       const toLocal = (v: THREE.Vector3) => [v.x * c + v.z * s, -v.x * s + v.z * c] as const
       /** Point an arm (0 left, 1 right) along a world direction, at shoulder height or lower, palm down. */
@@ -199,7 +221,7 @@ export class Umpire {
         } else if (this.penalty === 'stroke') stroke()
         else point(armFor(this.playDir), this.playDir)
       }
-      const offence = this.signalT < 0.85
+      const offence = this.signalT - WHISTLE_TIME < 0.85
       switch (this.signal) {
         case 'goal':
           // Both arms horizontally towards the centre of the field.
@@ -220,7 +242,7 @@ export class Umpire {
           break
         case 'longcorner': {
           // Arm well below shoulder level, drawing a line from the back-line to the 23 m spot.
-          const u = Math.min(1, this.signalT / 1.1)
+          const u = Math.min(1, (this.signalT - WHISTLE_TIME) / 1.1)
           const e = u * u * (3 - 2 * u)
           this.tmpDir.copy(this.lineFrom).lerp(this.lineTo, e).normalize()
           point(armFor(this.lineFrom), this.tmpDir, 0.95)
