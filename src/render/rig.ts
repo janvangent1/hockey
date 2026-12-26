@@ -949,6 +949,8 @@ export class Rig {
    */
   keeperSave(side: number, lateral: number, height: number, power: number): void {
     if (!this.gk) return
+    // Already diving (the ball deflected or was saved during the dive): finish the dive.
+    if (this.action?.move === 'dive' && this.action.t < DIVE_HOLD) return
     const now = copyPose(this.pose)
     let move: KeeperMove
     let keys: Action['keys']
@@ -1201,6 +1203,8 @@ export class Rig {
     // The ball is in: the stopper's shot within the next seconds is a drag flick.
     if (wasStopper && this.setRole !== 'stop' && match.cornerExit !== 0) this.flickFor = FLICK_WINDOW
     else if (this.flickFor > 0) this.flickFor = Math.max(0, this.flickFor - dt)
+    // Or whoever else took the injection and goes for the flick (sim: `cornerStriker`).
+    if (match.cornerStriker === p.index && match.time < match.cornerStrikerUntil && p.hasBall) this.flickFor = Math.max(this.flickFor, 0.5)
     let target = base
     if (this.action) {
       const a = this.action

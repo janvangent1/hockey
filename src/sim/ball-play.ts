@@ -90,6 +90,36 @@ export function integrateBall(m: Match, dt: number): void {
   }
 }
 
+/** When each keeper last went for a shot out of reach (match time, s): one dive per shot. */
+const lastReachDive = new WeakMap<Player, number>()
+/** A shot passing this close (m) beyond the keeper's reach still draws a dive at it. */
+const DIVE_AT_MISS = 3.2
+/** The keeper sets off this long (s) before the ball passes. */
+const DIVE_LEAD = 0.22
+
+/**
+ * A low shot on goal that will pass the keeper out of reach: real keepers still dive at it. Drawn
+ * only (a 'dive' event at the point where it passes): the keeper doesn't get to the ball, so play
+ * is unchanged. One dive per shot.
+ */
+function diveAtMiss(m: Match, gk: Player, reach: number, speed: number): void {
+  if (m.shotOnGoal === null || m.shotOnGoal === gk.team || speed < 10 || m.ball.y > 1) return
+  const last = lastReachDive.get(gk)
+  if (last !== undefined && m.time - last < 1.2 && m.time >= last) return
+  // Where the ball's path passes closest to the keeper, and when.
+  const rx = gk.x - m.ball.x
+  const rz = gk.z - m.ball.z
+  const t = (rx * m.ball.vx + rz * m.ball.vz) / (speed * speed)
+  if (t <= 0 || t > DIVE_LEAD) return
+  const x = m.ball.x + m.ball.vx * t
+  const z = m.ball.z + m.ball.vz * t
+  const d = hypot(gk.x - x, gk.z - z)
+  // Only a clear miss: the keeper still moves towards the ball, and may get to it after all.
+  if (d <= reach + 0.6 || d > DIVE_AT_MISS) return
+  lastReachDive.set(gk, m.time)
+  m.emit({ kind: 'dive', player: gk.index, power: Math.min(1, speed / 28), x, z, lift: m.ball.y })
+}
+
 /** Does a keeper get to the loose ball in this step? Then they have it (true). */
 export function goalkeeperSave(m: Match, dt: number): boolean {
   if (m.ball.carrier !== null) return false
@@ -124,6 +154,7 @@ export function goalkeeperSave(m: Match, dt: number): boolean {
       m.emit({ kind: 'save', player: gk.index, power, x, z, lift: m.ball.y })
       return true
     }
+    diveAtMiss(m, gk, reach, speed)
   }
   return false
 }
@@ -150,7 +181,9 @@ export function pickup(m: Match): void {
   if (!best) return
   // On easier levels opponents often fail to stop a fast ball going past them.
   const level = m.isHuman(best.index) ? FULL_STRENGTH : levelOf(best, m.difficulty)
-  const stopChance = best.role === 'GK' ? level.keeperSaveChance : level.interceptChance
+  let stopChance = best.role === 'GK' ? level.keeperSaveChance : level.interceptChance
+  // A corner runner (masked) charging at a raised drag flick: hard to stop on the stick.
+  if (best.role !== 'GK' && m.isMasked(best.index) && m.ball.y > 0.5 && speed > 15) stopChance *= 0.5
   // A keeper's stop, miss or deflection is drawn as a save: where the ball is and how high.
   const keeper = best.role === 'GK'
   const at = keeper ? { x: m.ball.x, z: m.ball.z, lift: m.ball.y } : {}

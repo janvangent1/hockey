@@ -1,7 +1,7 @@
 import { aiSpeed, buildUpPass, chooseStrike, desireFor, openMate, pickFlank, pressersOf, type AiSnapshot, type StrikeChoice } from './ai'
 import { Ball } from './ball'
 import { OPPONENTS, type OpponentTeam } from './teams'
-import { FULL_STRENGTH, levelOf, type Difficulty } from './difficulty'
+import { FULL_STRENGTH, levelOf, settingsFor, type Difficulty } from './difficulty'
 import { clamp, hypot } from './math'
 import {
   accelerate,
@@ -188,6 +188,16 @@ export class Match {
   maskGoalX = 0
   /** After a corner injection: the goal (+1 / -1) where the ball must leave the circle before a goal counts. */
   cornerExit = 0
+  /**
+   * The computer player who received this penalty corner's injection (-1: none, -2: whoever of
+   * `cornerTeam` takes it first): until `cornerStrikerUntil` they step into the circle and shoot
+   * (the drag flick) instead of passing.
+   */
+  cornerStriker = -1
+  cornerStrikerUntil = 0
+  cornerTeam: TeamId = 0
+  /** When this penalty corner's ball was injected (match time, s). */
+  cornerInjectedAt = 0
   /** Computer players sprinting this step (they don't recover stamina meanwhile). */
   private readonly aiSprinting = new Set<number>()
   sinceSub = 0
@@ -708,6 +718,7 @@ export class Match {
     this.restrict = null
     this.highBall = null
     this.cornerExit = 0
+    this.cornerStriker = -1
     this.cornerHold.clear()
     this.masked.clear()
     this.stopTime = 0
@@ -920,6 +931,10 @@ export class Match {
         const striker = this.players.find((q) => q.team === taker.team && q.role === 'ST')
         if (striker) {
           this.strike(taker, striker.x - this.ball.x, striker.z - this.ball.z, 1, false)
+          this.cornerStriker = -2
+          this.cornerTeam = taker.team
+          this.cornerInjectedAt = this.time
+          this.cornerStrikerUntil = this.time + 6
           // An injection is a hard push: fast enough to reach the striker at a pace they can stop
           // (the hardest pass would roll out a few metres short of the top of the circle).
           const d = hypot(striker.x - this.ball.x, striker.z - this.ball.z)
@@ -953,7 +968,7 @@ export class Match {
       if (pending.left > 0) return
       this.windups.delete(carrier.index)
       const c = pending.choice
-      this.strike(carrier, c.dirX, c.dirZ, c.power, c.shot, this.aiShotLift(carrier, c))
+      this.strike(carrier, c.dirX, c.dirZ, c.power, c.shot, c.lift ?? this.aiShotLift(carrier, c))
       carrier.think = level.decisionDelay
       return
     }
@@ -967,18 +982,35 @@ export class Match {
       carrier.think = level.decisionDelay
       return
     }
-    if (carrier.think > 0) return
-    const choice = chooseStrike(carrier, this.snapshot())
+    // The corner's flicker has made up their mind already: shoot as soon as they're in the circle.
+    const flick = this.flicksCorner(carrier)
+    if (carrier.think > 0 && !flick) return
+    const choice = chooseStrike(carrier, this.snapshot(), false, flick)
     if (!choice) {
-      carrier.think = level.recheckDelay
+      carrier.think = flick ? 0 : level.recheckDelay
       return
     }
     if (choice.shot && level.shotWindup > 0) {
-      this.windups.set(carrier.index, { choice, left: level.shotWindup, total: level.shotWindup })
+      // A drag flick has no backswing: the drag itself is the run-up, so only a short one.
+      const windup = flick ? Math.min(level.shotWindup, 0.15) : level.shotWindup
+      this.windups.set(carrier.index, { choice, left: windup, total: windup })
       return
     }
-    this.strike(carrier, choice.dirX, choice.dirZ, choice.power, choice.shot, this.aiShotLift(carrier, choice))
+    this.strike(carrier, choice.dirX, choice.dirZ, choice.power, choice.shot, choice.lift ?? this.aiShotLift(carrier, choice))
     carrier.think = level.decisionDelay
+  }
+
+  /** A computer defender from behind the back-line, in the moment just after the injection. */
+  private lineRunnerWaits(p: Player): boolean {
+    if (this.cornerStriker === -1 || p.team === this.cornerTeam || !this.masked.has(p.index)) return false
+    return this.time - this.cornerInjectedAt < 0.9 - 0.55 * settingsFor(p.team, this.difficulty).cover
+  }
+
+  /** The computer striker on the ball from their penalty corner: goes for the drag flick. */
+  private flicksCorner(p: Player): boolean {
+    if (this.cornerStriker === -1 || this.ball.carrier !== p.index || this.time >= this.cornerStrikerUntil || this.cornerExit !== 0 || MODE.indoor) return false
+    if (this.cornerStriker === -2 && p.team === this.cornerTeam) this.cornerStriker = p.index
+    return p.index === this.cornerStriker
   }
 
   /**
@@ -1067,6 +1099,20 @@ export class Match {
         // After a corner injection the attackers take the ball outside the circle first, as in
         // the real game: nobody runs into the circle to meet it, the carrier dribbles out.
         if (setPieces.waitsOutsideCircle(this, p)) setPieces.outsideCircle(desire, this.cornerExit > 0)
+        // The corner's striker, once the ball has been outside the circle: a step or two back in
+        // towards the goal for the drag flick.
+        // The defenders behind the back-line react to the injection a moment late (as in the corner
+        // drill: the line runners need a step to get going), longer on the easier levels.
+        if (this.lineRunnerWaits(p)) {
+          desire.x = p.x
+          desire.z = p.z
+          desire.sprint = false
+        }
+        if (this.flicksCorner(p)) {
+          const goalX = goalXOf(attacksPositive(p.team, this.team0AttacksPositive))
+          desire.x = goalX - Math.sign(goalX) * (PITCH.circleR - 1.5)
+          desire.z = p.z * 0.5
+        }
         // At a restart the computer players respect the distance to the ball. Team-mates of the
         // taker may stand closer in their own half, but they keep clear as well so nobody stands
         // inside the circle drawn on the field.
@@ -1329,6 +1375,7 @@ export class Match {
     this.takerAim = null
     this.takerHold = 0
     this.cornerExit = 0
+    this.cornerStriker = -1
     this.cornerHold.clear()
     this.masked.clear()
     if (restart.kind === 'corner') {
