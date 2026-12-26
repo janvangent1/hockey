@@ -143,14 +143,15 @@ export class Floodlit {
 
   /**
    * `wet`: rain; the turf mirrors more and the drops scatter the glare. `night` false: a dark,
-   * rainy day with the floodlights on; their glare is weaker against the grey sky and the soft
-   * daylight leaves no shadows of its own.
+   * rainy day or dusk with the floodlights on; their glare is weaker against the daylit sky and
+   * the daylight leaves no shadows of their own. `dusk`: the sky is still bright, but the lamp
+   * heads stand out against it more than against a rain sky.
    */
-  constructor(private readonly wet: boolean, private readonly night: boolean, players: number) {
+  constructor(private readonly wet: boolean, private readonly night: boolean, players: number, private readonly dusk = false) {
     this.object.userData.dynamic = true
     const glare = new THREE.SpriteMaterial({
       map: glareTexture(),
-      color: LAMP.clone().multiplyScalar(!night ? 0.7 : wet ? 1.1 : 1.4),
+      color: LAMP.clone().multiplyScalar(dusk ? 1.2 : !night ? 0.7 : wet ? 1.1 : 1.4),
       blending: THREE.AdditiveBlending,
       transparent: true,
       depthWrite: false,
@@ -159,7 +160,8 @@ export class Floodlit {
     })
     const glint = new THREE.MeshBasicMaterial({
       map: glintTexture(),
-      color: LAMP.clone().multiplyScalar(!night ? 0.22 : wet ? 0.36 : 0.22),
+      // Dusk (neither wet nor night): the low sun outshines the lamps' reflection in the dry turf.
+      color: LAMP.clone().multiplyScalar(!night ? (wet ? 0.22 : 0.1) : wet ? 0.36 : 0.15),
       blending: THREE.AdditiveBlending,
       transparent: true,
       depthWrite: false,
@@ -215,7 +217,7 @@ export class Floodlit {
       if (!s.visible) return
       s.position.copy(h.pos).addScaledVector(this.toCam, 2)
       // Grows a little less than with distance, so far lamps still read as bright points.
-      const size = (this.wet ? 15 : 11) * (this.night ? 1 : 0.6) * Math.pow(dist / 60, 0.35)
+      const size = (this.wet ? 15 : 11) * (this.night ? 1 : this.dusk ? 0.8 : 0.6) * Math.pow(dist / 60, 0.35)
       s.scale.set(size, size, 1)
       ;(s.material as THREE.SpriteMaterial).opacity = facing
     })
@@ -288,9 +290,10 @@ export class Floodlit {
 
 /**
  * The floodlights' pools on the pitch picture (a canvas texture): brighter in front of each mast,
- * fading by up to a quarter towards the corners and the ends. Multiplied in once.
+ * fading by up to a quarter towards the corners and the ends. Multiplied in once. `strength` < 1
+ * for daylight that fills in between the pools (dusk).
  */
-export function floodPools(texture: THREE.CanvasTexture): void {
+export function floodPools(texture: THREE.CanvasTexture, strength = 1): void {
   const canvas = texture.image as HTMLCanvasElement
   const ctx = canvas.getContext('2d')
   if (!ctx) return
@@ -320,7 +323,7 @@ export function floodPools(texture: THREE.CanvasTexture): void {
     }
   }
   for (let i = 0; i < values.length; i++) {
-    const v = Math.round(255 * Math.max(0.6, values[i] / max))
+    const v = Math.round(255 * (1 - strength * (1 - Math.max(0.6, values[i] / max))))
     img.data[i * 4] = img.data[i * 4 + 1] = img.data[i * 4 + 2] = v
     img.data[i * 4 + 3] = 255
   }
@@ -338,7 +341,7 @@ export function floodPools(texture: THREE.CanvasTexture): void {
  * Lit windows for the evening: the glass gets a warm glow from the rooms behind it, pane by pane
  * (most lit, some dark, a few brighter), as the clubhouse and the offices round the ground at night.
  */
-export function litWindows(glass: THREE.MeshStandardMaterial): void {
+export function litWindows(glass: THREE.MeshStandardMaterial, intensity = 1.4): void {
   const cols = 8
   const rows = 2
   const px = 16
@@ -360,6 +363,6 @@ export function litWindows(glass: THREE.MeshStandardMaterial): void {
   tex.colorSpace = THREE.SRGBColorSpace
   glass.emissive = new THREE.Color(0xffd9a6)
   glass.emissiveMap = tex
-  glass.emissiveIntensity = 1.4
+  glass.emissiveIntensity = intensity
   glass.envMapIntensity = 0.8
 }

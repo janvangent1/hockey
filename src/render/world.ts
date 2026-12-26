@@ -77,10 +77,12 @@ function weatherVenue(v: Venue): Venue {
   if (WEATHER.night) {
     return {
       ...v,
-      // Under white LED floodlights the turf looks a little paler and greyer than in the sun
-      // (frames of evening matches), and wet it is darker again.
-      turfA: '#2862b4',
-      turfB: '#265fb0',
+      // Under white LED floodlights the turf is a deeper, duller blue than in the sun (frames of
+      // evening matches: the camera opens up for a few hundred lux, the colour doesn't come back);
+      // the pools in front of the masts brighten it again (floodPools). Wet it is darker still.
+      turfA: '#26518d',
+      turfB: '#254f89',
+      runoff: 0x254f89,
       ...wet,
       // Not black: a deep blue sky, paler towards the horizon where the town's light glows. (The
       // sky shader shows these darker than written, as if they were linear: they show as about
@@ -222,7 +224,10 @@ export function buildWorld(scene: THREE.Scene, opponent: OpponentTeam): World {
   const pitchMap = pitchTexture(v)
   // Under the floodlights the turf is brightest in front of the masts.
   const floodlit = !MODE.indoor && WEATHER.night
-  if (floodlit) floodPools(pitchMap)
+  // At dusk the floodlights are on too, as clubs switch them on before the sun is gone; the low
+  // sun still lights most of the pitch, so their pools show only faintly.
+  const dusk = !MODE.indoor && WEATHER.dusk
+  if (floodlit || dusk) floodPools(pitchMap, floodlit ? 1 : 0.35)
   const pitch = new THREE.Mesh(
     new THREE.PlaneGeometry(PITCH.length, PITCH.width),
     new THREE.MeshStandardMaterial({
@@ -277,10 +282,10 @@ export function buildWorld(scene: THREE.Scene, opponent: OpponentTeam): World {
     root.add(rain.object)
     parts.push(rain)
   }
-  if (floodlit || (!MODE.indoor && WEATHER.rain)) {
+  if (floodlit || dusk || (!MODE.indoor && WEATHER.rain)) {
     // Glare round the lamp heads, their glints in the turf, the players' several shadows. On a
-    // dark, rainy day the floodlights are on too (their glints show in the wet turf).
-    const lights = new Floodlit(WEATHER.rain, WEATHER.night, 32)
+    // dark, rainy day and at dusk the floodlights are on too (glare and glints, no shadows of their own).
+    const lights = new Floodlit(WEATHER.rain, WEATHER.night, 32, dusk)
     root.add(lights.object)
     parts.push({ update: (_dt, match, camera) => lights.update(match, camera), setDetail: (level) => lights.setDetail(level) })
   }

@@ -790,8 +790,8 @@ export function buildGantoise(root: THREE.Group, fans: Fan[], sky: THREE.Texture
   const black = std(0x1b1d21, 0.5, 0.4)
   // Glass that picks up the sky, as on the photos.
   const glass = new THREE.MeshStandardMaterial({ color: 0x6f8ea6, roughness: 0.05, metalness: 0.35, envMapIntensity: 2.5 })
-  // In the evening the rooms behind the glass are lit.
-  if (WEATHER.night) litWindows(glass)
+  // In the evening the rooms behind the glass are lit; at dusk the lights are on, still faint.
+  if (WEATHER.night || WEATHER.dusk) litWindows(glass, WEATHER.night ? 1.4 : 0.6)
   const balustrade = new THREE.MeshStandardMaterial({ color: 0xbfd8e6, roughness: 0.05, metalness: 0.1, transparent: true, opacity: 0.32 })
   // Light grey-brown vertical boards.
   // The boards themselves stay drawn (clear vertical slats from afar); the photo adds the grain.
