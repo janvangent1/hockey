@@ -45,6 +45,7 @@ export async function prepareGfx(): Promise<void> {
     const [g, t] = await Promise.all([import('three/webgpu'), import('three/tsl')])
     GFX.gpu = g
     GFX.tsl = t
+    bonesInTexture(g)
     GFX.webgpu = true
     const i = adapter.info ?? {}
     GFX.adapter = i.description || [i.vendor, i.architecture || i.device].filter(Boolean).join(' ') || 'onbekende kaart'
@@ -58,4 +59,22 @@ export function fallBackToWebgl(err: unknown): void {
   console.error('WebGPU failed to start, falling back to WebGL.', err)
   sessionStorage.setItem(FAILED_KEY, '1')
   location.reload()
+}
+
+/**
+ * Skinned meshes read their bone matrices from the skeleton's texture rather than from a uniform
+ * buffer of their own. WebGPU three.js otherwise gives every skinned mesh its own copy of the
+ * bones and fills and uploads that copy in every pass: a realistic player has about 7 meshes on
+ * one shared skeleton (render/body.ts), so 24 players cost some 180 uploads of 3.4 kB a frame
+ * (main picture and shadow). The skeleton's texture is filled and uploaded once a frame and read
+ * by all its meshes in both passes. The same matrices, so the same picture (WebGL already does
+ * it this way).
+ */
+function bonesInTexture(g: Gpu): void {
+  const proto = g.NodeBuilder.prototype as unknown as { getUniformBufferLimit(this: { object?: { isSkinnedMesh?: boolean } }): number }
+  const limit = proto.getUniformBufferLimit
+  proto.getUniformBufferLimit = function () {
+    // 0: the bones never fit, so three.js takes its bone texture path for this mesh.
+    return this.object?.isSkinnedMesh ? 0 : limit.call(this)
+  }
 }
