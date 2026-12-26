@@ -1015,15 +1015,19 @@ export class Hud {
   }
 
   update(match: Match, device: Device, padConnected: boolean): void {
+    // First, while the page's layout is still clean: the map asks whether it is shown.
+    this.drawMap(match)
+    // Every write below only when the value changed: each write to the page makes the browser
+    // work out styles and layout again.
     const secs = Math.ceil(match.clock)
     const m = Math.floor(secs / 60)
     const s = secs % 60
     // U10: two halves outdoors, four quarters in the hall.
-    this.quarter.textContent = PITCH.periods === 2 ? `H${match.quarter}` : `Q${match.quarter}`
-    this.clock.textContent = `${m}:${s.toString().padStart(2, '0')}`
-    this.home.textContent = String(match.score[0])
-    this.away.textContent = String(match.score[1])
-    this.level.textContent = this.levelText ?? match.difficulty.label.toUpperCase()
+    setText(this.quarter, PITCH.periods === 2 ? `H${match.quarter}` : `Q${match.quarter}`)
+    setText(this.clock, `${m}:${s.toString().padStart(2, '0')}`)
+    setText(this.home, String(match.score[0]))
+    setText(this.away, String(match.score[1]))
+    setText(this.level, this.levelText ?? match.difficulty.label.toUpperCase())
     const bench = match.bench.map((b) => `<span><i>${b.number}</i>${b.name}</span>`).join('')
     if (bench !== this.lastBench) {
       this.lastBench = bench
@@ -1031,7 +1035,7 @@ export class Hud {
     }
     const showSub = match.subNotice !== '' && match.time - match.subNoticeAt < 4
     this.subToast.classList.toggle('show', showSub)
-    if (showSub) this.subText.textContent = match.subNotice
+    if (showSub) setText(this.subText, match.subNotice)
     // Training: one line with goals and lap times instead of the match information.
     document.body.classList.toggle('training', match.training)
     const fmt = (t: number | null) => (t === null ? '–' : `${t.toFixed(1)} s`)
@@ -1043,23 +1047,27 @@ export class Hud {
       : match.stopped
         ? ''
         : match.hudStatus()
-    this.status.style.display = status ? 'block' : 'none'
-    this.status.textContent = status
+    setStyle(this.status, 'display', status ? 'block' : 'none')
+    setText(this.status, status)
     const player = match.players[match.controlled]
-    this.num.textContent = String(player.number)
-    this.name.textContent = player.name.toUpperCase()
+    setText(this.num, String(player.number))
+    setText(this.name, player.name.toUpperCase())
     // The position and what this player is good at, e.g. "CM · Spelverdeler".
-    this.role.textContent = player.role === 'GK' ? player.label : `${player.label} · ${specialityOf(player)}`
-    this.staminaFill.style.width = `${Math.round(player.stamina * 100)}%`
+    setText(this.role, player.role === 'GK' ? player.label : `${player.label} · ${specialityOf(player)}`)
+    setStyle(this.staminaFill, 'width', `${Math.round(player.stamina * 100)}%`)
     this.stamina.classList.toggle('low', player.stamina < 0.3)
     this.stamina.classList.toggle('tired', player.exhausted > 0)
-    this.staminaText.textContent = player.exhausted > 0 ? 'UITGEPUT — je loopt trager' : player.stamina < 0.3 ? 'bijna op' : ''
+    setText(this.staminaText, player.exhausted > 0 ? 'UITGEPUT — je loopt trager' : player.stamina < 0.3 ? 'bijna op' : '')
     // On a tablet the buttons are on screen, so the key list is hidden.
-    this.hints.style.display = device === 'touch' || document.body.classList.contains('touch') ? 'none' : ''
+    setStyle(this.hints, 'display', device === 'touch' || document.body.classList.contains('touch') ? 'none' : '')
     // The keys come as tips when they are useful (tips.ts); all of them are under "?" in the menu.
     const lines = [...(this.multiplayer && device !== 'gamepad' ? ['Enter chatten'] : []), device === 'gamepad' ? 'Start menu' : 'Esc menu']
     const extra = padConnected && device === 'keyboard' ? 'Controller verbonden' : ''
-    this.hints.innerHTML = [extra, ...lines].filter(Boolean).map((l) => `<div>${l}</div>`).join('')
+    const hints = [extra, ...lines].filter(Boolean).map((l) => `<div>${l}</div>`).join('')
+    if (hints !== this.lastHints) {
+      this.lastHints = hints
+      this.hints.innerHTML = hints
+    }
 
     // Training: instructions until the first attempt starts (or for the first seconds of a drill),
     // then the result of each attempt. The shoot-out after a match shows its results the same way.
@@ -1102,42 +1110,33 @@ export class Hud {
     const shot = value >= SHOT_FROM
     this.power.classList.toggle('pass', !shot)
     this.power.classList.toggle('air', match.charging)
-    this.powerKind.textContent = match.charging ? 'LUCHT' : 'GROND'
+    setText(this.powerKind, match.charging ? 'LUCHT' : 'GROND')
     // Without hitting (the hall) a full charge is a hard push.
-    this.powerLabel.textContent = shot ? (rules().hitting ? 'SCHOT' : 'HARDE PUSH') : 'PASS'
-    this.fill.style.width = `${Math.round(value * 100)}%`
-    this.drawMap(match)
+    setText(this.powerLabel, shot ? (rules().hitting ? 'SCHOT' : 'HARDE PUSH') : 'PASS')
+    setStyle(this.fill, 'width', `${Math.round(value * 100)}%`)
   }
 
+  private lastHints = ''
+  /** When the map was last drawn (ms), and the field drawn once for it (with what it was drawn for). */
+  private mapAt = -Infinity
+  private mapField: HTMLCanvasElement | null = null
+  private mapFieldKey = ''
+
   private drawMap(match: Match): void {
+    // The dots move smoothly enough at 30 drawings a second (the game may draw 60 to 144).
+    const now = performance.now()
+    if (now - this.mapAt < MAP_INTERVAL) return
+    this.mapAt = now
     // Hidden on small screens: skip the drawing work too.
     if (this.map.offsetParent === null) return
     const ctx = this.ctx
     const w = this.map.width
     const h = this.map.height
-    ctx.clearRect(0, 0, w, h)
     const pad = 10
     const xOf = (x: number) => ((x + PITCH.halfL) / PITCH.length) * (w - pad * 2) + pad
     const yOf = (z: number) => ((PITCH.halfW - z) / PITCH.width) * (h - pad * 2) + pad
-    ctx.fillStyle = 'rgba(31, 98, 184, 0.75)'
-    ctx.fillRect(xOf(-PITCH.halfL), yOf(PITCH.halfW), xOf(PITCH.halfL) - xOf(-PITCH.halfL), yOf(-PITCH.halfW) - yOf(PITCH.halfW))
-    ctx.strokeStyle = 'rgba(255,255,255,0.8)'
-    ctx.lineWidth = 1
-    ctx.strokeRect(xOf(-PITCH.halfL), yOf(PITCH.halfW), xOf(PITCH.halfL) - xOf(-PITCH.halfL), yOf(-PITCH.halfW) - yOf(PITCH.halfW))
-    ctx.beginPath()
-    // The indoor hall has only a centre line, no 23 m lines.
-    const lines = MODE.indoor ? [0] : [0, PITCH.halfL - PITCH.area23, -PITCH.halfL + PITCH.area23]
-    for (const x of lines) {
-      ctx.moveTo(xOf(x), yOf(-PITCH.halfW))
-      ctx.lineTo(xOf(x), yOf(PITCH.halfW))
-    }
-    ctx.stroke()
-    for (const goalPositive of [true, false]) {
-      ctx.beginPath()
-      const goalX = goalPositive ? PITCH.halfL : -PITCH.halfL
-      ctx.arc(xOf(goalX), yOf(0), (PITCH.circleR / PITCH.length) * (w - pad * 2), goalPositive ? Math.PI / 2 : -Math.PI / 2, goalPositive ? -Math.PI / 2 : Math.PI / 2, true)
-      ctx.stroke()
-    }
+    ctx.clearRect(0, 0, w, h)
+    ctx.drawImage(this.fieldImage(w, h, xOf, yOf), 0, 0)
     for (const p of match.players) {
       if (match.isParked(p.index)) continue
       const me = p.index === match.controlled
@@ -1157,4 +1156,51 @@ export class Hud {
     ctx.fill()
     ctx.stroke()
   }
+
+  /** The map's field and lines, drawn once per size and pitch (outdoor or the hall). */
+  private fieldImage(w: number, h: number, xOf: (x: number) => number, yOf: (z: number) => number): HTMLCanvasElement {
+    const key = `${w}x${h} ${PITCH.length} ${PITCH.width} ${PITCH.area23} ${PITCH.circleR} ${MODE.indoor}`
+    if (this.mapField && key === this.mapFieldKey) return this.mapField
+    this.mapFieldKey = key
+    const canvas = this.mapField ?? document.createElement('canvas')
+    this.mapField = canvas
+    canvas.width = w
+    canvas.height = h
+    const ctx = canvas.getContext('2d') as CanvasRenderingContext2D
+    const pad = 10
+    ctx.clearRect(0, 0, w, h)
+    ctx.fillStyle = 'rgba(31, 98, 184, 0.75)'
+    ctx.fillRect(xOf(-PITCH.halfL), yOf(PITCH.halfW), xOf(PITCH.halfL) - xOf(-PITCH.halfL), yOf(-PITCH.halfW) - yOf(PITCH.halfW))
+    ctx.strokeStyle = 'rgba(255,255,255,0.8)'
+    ctx.lineWidth = 1
+    ctx.strokeRect(xOf(-PITCH.halfL), yOf(PITCH.halfW), xOf(PITCH.halfL) - xOf(-PITCH.halfL), yOf(-PITCH.halfW) - yOf(PITCH.halfW))
+    ctx.beginPath()
+    // The indoor hall has only a centre line, no 23 m lines.
+    const lines = MODE.indoor ? [0] : [0, PITCH.halfL - PITCH.area23, -PITCH.halfL + PITCH.area23]
+    for (const x of lines) {
+      ctx.moveTo(xOf(x), yOf(-PITCH.halfW))
+      ctx.lineTo(xOf(x), yOf(PITCH.halfW))
+    }
+    ctx.stroke()
+    for (const goalPositive of [true, false]) {
+      ctx.beginPath()
+      const goalX = goalPositive ? PITCH.halfL : -PITCH.halfL
+      ctx.arc(xOf(goalX), yOf(0), (PITCH.circleR / PITCH.length) * (w - pad * 2), goalPositive ? Math.PI / 2 : -Math.PI / 2, goalPositive ? -Math.PI / 2 : Math.PI / 2, true)
+      ctx.stroke()
+    }
+    return canvas
+  }
+}
+
+/** The minimap is drawn at most this often (ms). */
+const MAP_INTERVAL = 1000 / 30
+
+/** Write an element's text only when it changed. */
+function setText(el: HTMLElement, text: string): void {
+  if (el.textContent !== text) el.textContent = text
+}
+
+/** Write one inline style only when it changed. */
+function setStyle(el: HTMLElement, prop: 'display' | 'width', value: string): void {
+  if (el.style[prop] !== value) el.style[prop] = value
 }
