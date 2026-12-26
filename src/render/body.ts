@@ -8,6 +8,9 @@ import type { Beard, EyeColor, Face, HairStyle } from '../sim/looks'
 import { glowing } from './glow'
 import { dressReal, loadReal, loadRealLod, type RealPart, type RealTemplate } from './realbody'
 import { mergeLodBody } from './lodmerge'
+import { cullAsFigure } from './cull'
+
+const noop = (): void => {}
 
 /** How strongly a fluo kit gives its own light (glow-in-the-dark). */
 const GLOW_KIT = 0.85
@@ -1027,7 +1030,12 @@ export class ModelBody {
     const dropped: THREE.Object3D[] = []
     const tone = skinTint(t, look.skin)
     this.object.traverse((o) => {
-      if ((o as THREE.Bone).isBone) this.bones.set(o.name, o as THREE.Bone)
+      if ((o as THREE.Bone).isBone) {
+        this.bones.set(o.name, o as THREE.Bone)
+        // Bones are posed through their quaternions only: skip three's copy of every change into
+        // the Euler angles (`rotation`, never read here), a measurable share of posing 24 players.
+        o.quaternion._onChange(noop)
+      }
       const mesh = o as THREE.SkinnedMesh
       if (!mesh.isMesh) return
       if (real) {
@@ -1225,6 +1233,7 @@ export class ModelBody {
 
     // Face +X like the rest of the game (the model faces +Z).
     this.object.rotation.y = Math.PI / 2
+    cullAsFigure(this.object)
   }
 
   /** Show or hide the small face details (eyes, eyebrows) depending on camera distance. */
