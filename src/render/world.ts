@@ -206,7 +206,7 @@ export function buildWorld(scene: THREE.Scene, opponent: OpponentTeam): World {
   const sun = new THREE.DirectionalLight(v.sun, v.sunIntensity)
   sun.position.set(...v.sunPos)
   sun.castShadow = true
-  sun.shadow.mapSize.set(2048, 2048)
+  sun.shadow.mapSize.set(SHADOW_MAP, SHADOW_MAP)
   sun.shadow.camera.left = -62
   sun.shadow.camera.right = 62
   sun.shadow.camera.top = 48
@@ -367,7 +367,7 @@ export function buildWorld(scene: THREE.Scene, opponent: OpponentTeam): World {
       // times the texels) rather than 4096 (4 times): most of the gain for about half the extra
       // work. WebGPU keeps one size: resizing its shadow map (three r187) leaves the lighting
       // reading the old, destroyed depth texture (no shadows, a GPU error every frame).
-      const shadowSize = level < 0 && !GFX.webgpu ? 3072 : 2048
+      const shadowSize = level < 0 && !GFX.webgpu ? 3072 : SHADOW_MAP
       if (sun.shadow.mapSize.x !== shadowSize) {
         sun.shadow.mapSize.set(shadowSize, shadowSize)
         sun.shadow.map?.dispose()
@@ -452,6 +452,9 @@ export function buildWorld(scene: THREE.Scene, opponent: OpponentTeam): World {
     },
   }
 }
+
+/** The sun's shadow map size (texels a side); ?schaduwkaart=1024 to compare (measuring). */
+const SHADOW_MAP = Number(new URLSearchParams(typeof location === 'undefined' ? '' : location.search).get('schaduwkaart')) || 2048
 
 /**
  * The sun's shadow map covers only the part of the field the camera shows, instead of the whole

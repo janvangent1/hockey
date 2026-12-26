@@ -300,6 +300,8 @@ export interface BodyLook {
   socks: number
   shoes: number
   numberTex: THREE.Texture
+  /** The realistic shirt's back print: surname above the number (rig.ts backTexture). */
+  backTex?: THREE.Texture
   numberColor: string
   /** Skin colour as it should look (hex). */
   skin: number

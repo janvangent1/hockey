@@ -151,6 +151,13 @@ export class Actors {
     scene.add(this.trail.mesh)
   }
 
+  /** Take a player's model out of the scene for good and free what was made for it. */
+  private dropRig(rig: Rig | undefined): void {
+    if (!rig) return
+    this.scene.remove(rig.root)
+    rig.dispose()
+  }
+
   private makeRig(p: Player): Rig {
     // Until the female model is in, girls are drawn as simple figures (with a skirt).
     const rig = new Rig(p, this.opponent, lookOf(p).female ? this.female : this.template)
@@ -309,7 +316,7 @@ export class Actors {
     this.female = template
     match.players.forEach((p, i) => {
       if (!lookOf(p).female) return
-      this.scene.remove(this.rigs[i].root)
+      this.dropRig(this.rigs[i])
       this.rigs[i] = this.makeRig(p)
     })
   }
@@ -320,7 +327,7 @@ export class Actors {
     // Two umpires, one on each side-line, each looking after one half.
     this.umpires = [new Umpire(template, this.scene, 1, -0.18, 0.87), new Umpire(template, this.scene, -1, -0.87, 0.18)]
     match.players.forEach((p, i) => {
-      this.scene.remove(this.rigs[i].root)
+      this.dropRig(this.rigs[i])
       this.rigs[i] = this.makeRig(p)
     })
   }
@@ -343,7 +350,7 @@ export class Actors {
       const p = match.players[e.player]
       if (e.kind === 'sub') {
         // A substitute came on: rebuild the model with the new player's number, skin and hair.
-        this.scene.remove(this.rigs[e.player].root)
+        this.dropRig(this.rigs[e.player])
         this.rigs[e.player] = this.makeRig(p)
         continue
       }
@@ -390,10 +397,10 @@ export class Actors {
   fit(match: Match): void {
     while (this.rigs.length > match.players.length) {
       const rig = this.rigs.pop()
-      if (rig) this.scene.remove(rig.root)
+      if (rig) this.dropRig(rig)
     }
     for (let i = 0; i < match.players.length; i++) {
-      if (this.rigs[i]) this.scene.remove(this.rigs[i].root)
+      if (this.rigs[i]) this.dropRig(this.rigs[i])
       const rig = this.makeRig(match.players[i])
       if (i < this.rigs.length) this.rigs[i] = rig
       else this.rigs.push(rig)
@@ -402,7 +409,7 @@ export class Actors {
 
   /** Rebuild one player's model (multiplayer: the host put a different player in this spot). */
   rebuild(index: number, match: Match): void {
-    this.scene.remove(this.rigs[index].root)
+    this.dropRig(this.rigs[index])
     this.rigs[index] = this.makeRig(match.players[index])
   }
 
@@ -418,7 +425,7 @@ export class Actors {
       this.opponent = match.opponent
       match.players.forEach((p, i) => {
         if (p.team !== 1) return
-        this.scene.remove(this.rigs[i].root)
+        this.dropRig(this.rigs[i])
         this.rigs[i] = this.makeRig(p)
       })
     }
@@ -428,7 +435,7 @@ export class Actors {
       // A different player in this spot (a new match shuffles the squad and picks another keeper;
       // online the host decides): dress the model for them, so the shirt number is theirs.
       if (this.rigs[i] && this.rigs[i].who !== identityOf(p)) {
-        this.scene.remove(this.rigs[i].root)
+        this.dropRig(this.rigs[i])
         this.rigs[i] = this.makeRig(p)
       }
       const rig = this.rigs[i]

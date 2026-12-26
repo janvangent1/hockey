@@ -1,5 +1,6 @@
 import * as THREE from 'three'
 import { GFX } from './gfx'
+import { OWN_MATERIALS } from './realbody'
 
 /*
  * The plain pieces of a full-detail realistic player as one mesh (WebGPU).
@@ -162,6 +163,7 @@ function material(side: THREE.Side): THREE.Material {
   m.roughnessNode = graph.roughness
   m.metalnessNode = graph.metalness
   m.emissiveNode = graph.emissive
+  OWN_MATERIALS.add(m)
   return m
 }
 

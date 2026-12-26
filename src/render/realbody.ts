@@ -32,6 +32,8 @@ export interface RealLook {
   shorts: number
   socks: number
   numberTex: THREE.Texture
+  /** The back of the shirt: the surname above the number (rig.ts backTexture, BACK_PRINT). */
+  backTex?: THREE.Texture
   hair: HairStyle
   hairColor: number
   beard?: 'stubble' | 'mustache' | 'beard'
@@ -69,6 +71,16 @@ const KNOTS: Partial<Record<HairStyle, string>> = { bun: 'hair_bun_knot', buns: 
 /** Sizes on the kit maps (see kit.ts): where the number goes, as [u, v, width, height]. */
 const BACK_NUMBER: [number, number, number, number] = [0.75, 0.49, 0.24, 0.24 * (0.7 / 0.55)]
 const SHORTS_NUMBER: [number, number, number, number] = [0.82, 0.42, 0.1 * (512 / 0.6 / 1024), 0.1 * (1 / 0.38)]
+/**
+ * The back print with the name (rig.ts backTexture): its picture is the number's square, 1.5 times
+ * as wide and with a band a quarter as high above it for the name. The number keeps its place and
+ * size: the rect grows by the band on the side of the picture's top (its bottom edge stays put).
+ */
+const BACK_PRINT: [number, number, number, number] = (() => {
+  const [cu, cv, w, h] = BACK_NUMBER
+  const h2 = h * 1.25
+  return [cu, cv + (h2 - h) / 2, w * 1.5, h2]
+})()
 
 /** Load a realistic body (`public/models/mh/<kind>.glb`) and Gantoise's kit images. */
 export async function loadReal(kind: 'male' | 'female', onProgress?: (fraction: number) => void): Promise<{ scene: THREE.Object3D; bodyName: string; skin: THREE.Texture; skinBase: number; real: RealTemplate }> {
@@ -494,6 +506,13 @@ function skinNodes(): Nodes {
   return skinGraph
 }
 
+/**
+ * Materials made for one player (their kit, skin, hair colour, pads, ...), as opposed to ones shared
+ * by many (the eye colours, the shadow stand-in's): a player's model that is replaced frees these
+ * (rig.ts dispose), shared ones stay.
+ */
+export const OWN_MATERIALS = new WeakSet<THREE.Material>()
+
 /** What became of a mesh of the template: kept as part of the body or a face detail, or dropped. */
 export type RealPart = 'body' | 'kit' | 'detail' | 'drop'
 
@@ -503,6 +522,14 @@ export type RealPart = 'body' | 'kit' | 'detail' | 'drop'
  * (linear multipliers, see body.ts skinTint).
  */
 export function dressReal(t: RealTemplate, kind: 'male' | 'female', look: RealLook, mesh: THREE.Mesh, bodyName: string, tone: [number, number, number]): RealPart {
+  const before = mesh.material
+  const part = dressRealPart(t, kind, look, mesh, bodyName, tone)
+  // A material made here for this player (not the template's own, not a shared eye colour).
+  if (mesh.material !== before && !Array.isArray(mesh.material) && !eyeShared.has(mesh.material)) OWN_MATERIALS.add(mesh.material)
+  return part
+}
+
+function dressRealPart(t: RealTemplate, kind: 'male' | 'female', look: RealLook, mesh: THREE.Mesh, bodyName: string, tone: [number, number, number]): RealPart {
   const n = mesh.name
   shapeFace(mesh, look.face)
   const hairColor = new THREE.Color(look.hairColor)
@@ -515,7 +542,8 @@ export function dressReal(t: RealTemplate, kind: 'male' | 'female', look: RealLo
   if (n.startsWith('kit_shirt') || n.startsWith('kit_shorts')) {
     const [shirt, shorts] = kitMaps(t, look)
     const isShirt = n.startsWith('kit_shirt')
-    mesh.material = numberedMaterial(isShirt ? shirt : shorts, look.numberTex, isShirt ? BACK_NUMBER : SHORTS_NUMBER, look.glow === true, isShirt ? 'shirt' : 'shorts')
+    const back = isShirt && look.backTex
+    mesh.material = numberedMaterial(isShirt ? shirt : shorts, back ? look.backTex! : look.numberTex, back ? BACK_PRINT : isShirt ? BACK_NUMBER : SHORTS_NUMBER, look.glow === true, isShirt ? 'shirt' : 'shorts')
     mesh.castShadow = true
     return 'kit'
   }
@@ -658,6 +686,7 @@ function skinMaterial(src: THREE.MeshStandardMaterial, tone: [number, number, nu
  * pattern; the white and the pupil stay. One material per colour.
  */
 const eyeMaterials = new Map<number, THREE.Material>()
+const eyeShared = new WeakSet<THREE.Material>()
 function eyeMaterial(src: THREE.MeshStandardMaterial, iris: number): THREE.Material {
   let m = eyeMaterials.get(iris)
   if (m) return m
@@ -694,6 +723,7 @@ function eyeMaterial(src: THREE.MeshStandardMaterial, iris: number): THREE.Mater
     m = s
   }
   eyeMaterials.set(iris, m)
+  eyeShared.add(m)
   return m
 }
 

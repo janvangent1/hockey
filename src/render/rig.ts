@@ -1,4 +1,5 @@
 import * as THREE from 'three'
+import { OWN_MATERIALS } from './realbody'
 import { Match } from '../sim/match'
 import { INTRO } from '../sim/ceremony'
 import type { SimEvent } from '../sim/events'
@@ -341,6 +342,58 @@ export function numberTexture(n: number, color: string): THREE.CanvasTexture {
   g.fillText(String(n), 64, 70)
   const tex = new THREE.CanvasTexture(c)
   tex.colorSpace = THREE.SRGBColorSpace
+  return tex
+}
+
+/** The name printed on the back of a shirt: the surname, in capitals ("J. De Witte" -> "DE WITTE"). */
+export function shirtName(name: string): string {
+  const words = name.trim().split(/\s+/).filter((w) => !/^[A-Za-z]\.$/.test(w))
+  // "Rafi Dvoracek": the surname; "De Witte" and one-word names stay whole.
+  const surname = words.length > 1 && !/^(de|van|der|den|le|la|du|von|vande|vanden)$/i.test(words[0]) ? words.slice(1) : words
+  return surname.join(' ').toUpperCase()
+}
+
+/**
+ * The back print of a realistic shirt (realbody.ts BACK_PRINT): the surname in a band above the
+ * number, as on the real Gantoise shirts. Twice the number picture's resolution, so the print stays
+ * crisp in close-ups and replays. 384 x 320: the number fills the lower 256-pixel square (centred),
+ * the name the band above it.
+ */
+export function backTexture(n: number, name: string, color: string): THREE.CanvasTexture {
+  const c = document.createElement('canvas')
+  c.width = 384
+  c.height = 320
+  const g = c.getContext('2d')
+  if (!g) throw new Error('canvas')
+  const font = '"Bahnschrift", "Arial Narrow", "Segoe UI", sans-serif'
+  const stroke = color === '#ffffff' ? 'rgba(0,0,0,0.35)' : 'rgba(255,255,255,0.9)'
+  g.textAlign = 'center'
+  g.textBaseline = 'middle'
+  g.lineJoin = 'round'
+  // The number, as numberTexture draws it, at twice the size.
+  g.font = `800 192px ${font}`
+  g.strokeStyle = stroke
+  g.lineWidth = 24
+  g.strokeText(String(n), 192, 64 + 140)
+  g.fillStyle = color
+  g.fillText(String(n), 192, 64 + 140)
+  // The name: narrower letters for a long name, never wider than the band.
+  const text = shirtName(name)
+  if (text) {
+    let size = 46
+    g.font = `700 ${size}px ${font}`
+    const width = g.measureText(text).width
+    if (width > 340) {
+      size = Math.max(24, Math.floor((size * 340) / width))
+      g.font = `700 ${size}px ${font}`
+    }
+    g.lineWidth = 8
+    g.strokeText(text, 192, 40)
+    g.fillText(text, 192, 40)
+  }
+  const tex = new THREE.CanvasTexture(c)
+  tex.colorSpace = THREE.SRGBColorSpace
+  tex.anisotropy = 4
   return tex
 }
 
@@ -766,6 +819,7 @@ export class Rig {
         helmet: gk ? (p.team === 0 && !glowing() ? 0x1c1d21 : kit.shirt) : undefined,
         glow: glowing(),
         numberTex: numberTexture(p.number, kit.number),
+        backTex: backTexture(p.number, p.name, kit.number),
         numberColor: kit.number,
         skin: look.skin,
         hair: look.hair,
@@ -803,6 +857,32 @@ export class Rig {
    * made for each model is kept, so switching back and forth costs nothing after the first time.
    * Returns false when a new body had to be made (callers limit how many per frame).
    */
+  /**
+   * Free what was made for this player on the graphics card: their own materials (kit, skin, hair,
+   * merged pieces), their number and name prints and the skeletons' bone textures, of every body
+   * made (full and low-poly). Shared materials and the kit pictures stay. Each new match dresses
+   * new models (another line-up), so without this every match left a few MB behind.
+   */
+  dispose(): void {
+    const done = new Set<THREE.Material>()
+    const drop = (o: THREE.Object3D) =>
+      o.traverse((x) => {
+        const mesh = x as THREE.SkinnedMesh
+        const mats = Array.isArray(mesh.material) ? mesh.material : mesh.material ? [mesh.material] : []
+        for (const m of mats) {
+          if (OWN_MATERIALS.has(m) && !done.has(m)) {
+            done.add(m)
+            m.dispose()
+          }
+        }
+        if (mesh.isSkinnedMesh) mesh.skeleton?.dispose()
+      })
+    drop(this.root)
+    for (const body of this.bodies.values()) drop(body.object)
+    this.look?.numberTex.dispose()
+    this.look?.backTex?.dispose()
+  }
+
   useTemplate(t: BodyTemplate): boolean {
     if (!this.look || !this.body || t === this.template) return true
     let body = this.bodies.get(t)

@@ -23,7 +23,9 @@
  * moment per scene and every quality level is drawn in turn (O/P) and saved: the same moment, the
  * same camera, so only the level differs. DIR/photo-<size>-<scene>-q<level>.png.
  *
- * --headless runs Edge without a window (the same measurements, to compare with the real window).
+ * --headless runs Edge or Firefox without a window (the same measurements, to compare with the real window).
+ * --flag F passes an extra switch to Edge (repeatable), e.g. to draw on the built-in chip:
+ *   --flag --use-webgpu-power-preference=force-low-power
  *
  * The window really opens on the screen: keep it uncovered while it runs. Audio is muted. The
  * browser and its temporary profile are removed afterwards, also on errors or Ctrl+C.
@@ -34,7 +36,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms))
-const opts = { browser: 'edge', url: '', sizes: '1280x720,1920x1080,2560x1440,full', levels: 'ultra,0,1,2,3', auto: 0, out: '', shots: false, headless: false, cycle: 0, photos: false, scenes: 'opstelling,spel,herhaling' }
+const opts = { browser: 'edge', url: '', sizes: '1280x720,1920x1080,2560x1440,full', levels: 'ultra,0,1,2,3', auto: 0, out: '', shots: false, headless: false, cycle: 0, photos: false, scenes: 'opstelling,spel,herhaling', flags: [] }
 for (let i = 2; i < process.argv.length; i++) {
   const a = process.argv[i]
   const v = () => process.argv[++i]
@@ -49,6 +51,7 @@ for (let i = 2; i < process.argv.length; i++) {
   else if (a === '--cycle') opts.cycle = Number(v())
   else if (a === '--photos') opts.photos = true
   else if (a === '--scenes') opts.scenes = v()
+  else if (a === '--flag') opts.flags.push(v())
   else throw new Error(`unknown option ${a}`)
 }
 if (!opts.url) throw new Error('--url is required')
@@ -240,6 +243,7 @@ async function edge() {
   profile = mkdtempSync(join(tmpdir(), 'realbench-edge-'))
   proc = spawn(EXE.edge.find(existsSync), [
     ...(opts.headless ? ['--headless=new'] : []),
+    ...opts.flags,
     `--user-data-dir=${profile}`, '--remote-debugging-port=0', '--window-position=0,0', '--window-size=1280,800',
     '--no-first-run', '--no-default-browser-check', '--mute-audio', '--autoplay-policy=no-user-gesture-required',
     // Keep drawing even when another window covers part of it.
@@ -292,7 +296,7 @@ async function firefox() {
     'user_pref("media.autoplay.default", 0);',
   ].join('\n'))
   const port = 9300 + Math.floor(Math.random() * 500)
-  proc = spawn(EXE.firefox.find(existsSync), ['-profile', profile, '-no-remote', '-new-instance', '--remote-debugging-port', String(port), 'about:blank'], { stdio: 'ignore' })
+  proc = spawn(EXE.firefox.find(existsSync), [...(opts.headless ? ['-headless'] : []), '-profile', profile, '-no-remote', '-new-instance', '--remote-debugging-port', String(port), 'about:blank'], { stdio: 'ignore' })
   let ws = null
   for (let i = 0; i < 80 && !ws; i++) {
     await sleep(250)
@@ -307,7 +311,7 @@ async function firefox() {
   const context = (await s.send('browsingContext.getTree', {})).contexts[0].context
   const clientWindow = (await s.send('browser.getClientWindows', {}).catch(() => null))?.clientWindows?.[0]?.clientWindow
   return {
-    name: 'firefox',
+    name: opts.headless ? 'firefox-headless' : 'firefox',
     async navigate(url) { await s.send('browsingContext.navigate', { context, url, wait: 'none' }) },
     async eval(expression) {
       const r = await s.send('script.evaluate', { expression, target: { context }, awaitPromise: true, resultOwnership: 'none', serializationOptions: { maxObjectDepth: 4 } })

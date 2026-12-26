@@ -1,6 +1,6 @@
 import * as THREE from 'three'
 import { GFX } from './gfx'
-import type { KitPart, SkinPart } from './realbody'
+import { OWN_MATERIALS, type KitPart, type SkinPart } from './realbody'
 
 /*
  * The low-poly players (render/quality.ts `bodyDetail`) are drawn with one mesh and one material
@@ -74,6 +74,7 @@ export function mergeLodBody(root: THREE.Object3D, keep: Set<THREE.Object3D>): v
     geometries.set(key, geometry)
   }
   const merged = new THREE.SkinnedMesh(geometry, GFX.webgpu && GFX.gpu && GFX.tsl ? nodeMaterial(slots) : glslMaterial(slots))
+  OWN_MATERIALS.add(merged.material as THREE.Material)
   merged.name = 'lod_body'
   merged.position.copy(base.position)
   merged.quaternion.copy(base.quaternion)
