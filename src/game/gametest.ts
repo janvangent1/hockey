@@ -644,7 +644,7 @@ function qualityChecks(failures: string[]): void {
     } finally {
       console.info = quiet
     }
-    return { level: q.level, levels, reason: q.reason }
+    return { level: q.level, levels, reason: q.reason, ultraNote: q.ultraNote }
   }
   const show = (r: ReturnType<typeof run>) => `level ${r.level} via ${r.levels.join(',')} (${r.reason})`
 
@@ -676,6 +676,14 @@ function qualityChecks(failures: string[]): void {
   // A slow processor with a strong card: the frames are late, so no ultra.
   r = run({ gpu0: 3, cpuMs: 20 })
   check('quality: a slow processor with a strong card gets no ultra', !r.levels.includes(-1), failures, show(r))
+  // The diagnostics line (F) says why ultra isn't tried.
+  check('quality: a slow processor is told its frames are late for ultra', r.ultraNote.includes('niet op tijd'), failures, r.ultraNote)
+  r = run({ gpu0: 8 })
+  check('quality: a busy card is told there is no room for ultra', r.ultraNote.includes('ruimte'), failures, r.ultraNote)
+  r = run({ gpu0: NaN })
+  check('quality: a card that can\'t be measured is told so', r.ultraNote.includes('niet meetbaar'), failures, r.ultraNote)
+  r = run({ gpu0: 4 })
+  check('quality: at ultra there is no note why not', r.level === -1 && r.ultraNote === '', failures, r.ultraNote)
   // Tablets and phones: never ultra, even with room, a saved ultra or no measurement at all.
   r = run({ gpu0: 2, computer: false })
   check('quality: a tablet with room still never gets ultra', !r.levels.includes(-1) && r.level === 0, failures, show(r))

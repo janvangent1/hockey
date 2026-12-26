@@ -206,6 +206,11 @@ export class AutoQuality {
   private readonly capMs: number
   /** Why the level last changed, for the diagnostics line. */
   reason = 'start'
+  /**
+   * At level 0 on a computer: why ultra was not tried at the last stoppage ('' when it was, or not
+   * looked at yet), for the diagnostics line (F).
+   */
+  ultraNote = ''
   /** Play is stopped (or not running): a better level may be tried now (see `setCalm`). */
   private calm = true
 
@@ -416,11 +421,28 @@ export class AutoQuality {
     // Not measured against the device's limit: a browser holding frames to 30 a second (Energy
     // Saver on battery) or a slow processor would otherwise count as smooth enough for ultra.
     const fullRate = avg < Math.max(FAST_MS, screen * 1.08)
-    if (better === ULTRA_LEVEL && !fullRate) return
+    const fullMs = Math.max(FAST_MS, screen * 1.08)
+    if (better === ULTRA_LEVEL && !fullRate) {
+      this.ultraNote = `ultra: beelden niet op tijd (${avg.toFixed(1)} ms, nodig < ${fullMs.toFixed(1)} ms)`
+      return
+    }
     // ... and only when the card's time shows room for ultra's extra work (unknown: no room).
-    if (better === ULTRA_LEVEL && !(gpu * this.hooks.ultraCost() <= budget * ULTRA_ROOM)) return
-    if (now < (this.blockedUntil.get(better) ?? 0)) return
-    if ((this.fails.get(better) ?? 0) >= (better === ULTRA_LEVEL ? MAX_ULTRA_FAILS : MAX_FAILS)) return
+    const ultraCost = this.hooks.ultraCost()
+    if (better === ULTRA_LEVEL && !(gpu * ultraCost <= budget * ULTRA_ROOM)) {
+      this.ultraNote = Number.isNaN(gpu)
+        ? 'ultra: kaart niet meetbaar'
+        : `ultra: te weinig ruimte op de kaart (${gpu.toFixed(1)} ms x ${ultraCost.toFixed(1)}, ruimte ${(budget * ULTRA_ROOM).toFixed(1)} ms)`
+      return
+    }
+    if (now < (this.blockedUntil.get(better) ?? 0)) {
+      if (better === ULTRA_LEVEL) this.ultraNote = 'ultra: was te zwaar, straks opnieuw'
+      return
+    }
+    if ((this.fails.get(better) ?? 0) >= (better === ULTRA_LEVEL ? MAX_ULTRA_FAILS : MAX_FAILS)) {
+      if (better === ULTRA_LEVEL) this.ultraNote = 'ultra: was te zwaar, niet meer bij dit bezoek'
+      return
+    }
+    if (better === ULTRA_LEVEL) this.ultraNote = ''
     this.fastWindows = 0
     this.trial = { from: this.level, avg }
     this.set(better, now, false)
