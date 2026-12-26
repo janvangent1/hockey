@@ -366,9 +366,10 @@ function numberedMaterialOf(
     const onDigit = T.smoothstep(T.float(0.5).sub(edge), T.float(0.5).add(edge), digit.a).mul(inside)
     const printed = T.max(T.float(1).sub(tex.a).mul(printScale).clamp(0, 1), onDigit)
     const weave = T.texture(knitMap(), uv.mul(T.vec2(ku, kv))).r.sub(0.5).mul(2 * knit.strength).mul(T.float(1).sub(printed)).add(1)
-    const color = T.mix(base, digit.rgb, onDigit).mul(weave)
+    // Times the material's colour and roughness, which the rain changes (wetness.ts).
+    const color = T.mix(base, digit.rgb, onDigit).mul(weave).mul(T.materialColor)
     m.colorNode = color
-    m.roughnessNode = T.mix(T.float(KIT_ROUGHNESS), T.float(PRINT_ROUGHNESS), printed)
+    m.roughnessNode = T.materialRoughness.mul(T.mix(T.float(1), T.float(PRINT_ROUGHNESS / KIT_ROUGHNESS), printed))
     if (glow) m.emissiveNode = color.mul(0.85)
     return m
   }
@@ -403,7 +404,7 @@ function numberedMaterialOf(
           diffuseColor.rgb *= 1.0 + (weave - 0.5) * 2.0 * uKnitK.z * (1.0 - kitPrint);
         }`,
       )
-      .replace('#include <roughnessmap_fragment>', `#include <roughnessmap_fragment>\n  roughnessFactor = mix(roughnessFactor, ${PRINT_ROUGHNESS.toFixed(2)}, kitPrint);`)
+      .replace('#include <roughnessmap_fragment>', `#include <roughnessmap_fragment>\n  roughnessFactor *= mix(1.0, ${(PRINT_ROUGHNESS / KIT_ROUGHNESS).toFixed(3)}, kitPrint);`)
   }
   m.customProgramCacheKey = () => 'real-kit-v2'
   return m
