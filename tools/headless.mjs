@@ -15,6 +15,9 @@
  * computer can make them: the drawn fps then shows how heavy a setting is (for comparing settings;
  * this works the computer hard, keep such runs short).
  *
+ * --seed N makes Math.random a fixed sequence from the page's first script on (comparable
+ * screenshots before and after a change: same teams, same line-up).
+ *
  * --mobile acts as a phone: the --size viewport (e.g. --size 390x844 or 844x390), sharp pixels and a
  * touch screen, so the game shows its touch layout. A --click is then a tap.
  *
@@ -51,7 +54,7 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms))
 
 // ------------------------------------------------------------------ arguments
 
-const opts = { url: '', full: false, uncapped: false, size: '1280x720', mobile: false, allowSoftware: false, steps: [] }
+const opts = { url: '', full: false, uncapped: false, size: '1280x720', mobile: false, allowSoftware: false, seed: '', steps: [] }
 const STEP_ARGS = new Set(['--wait', '--click', '--key', '--eval', '--shot', '--measure', '--profile'])
 {
   const argv = process.argv.slice(2)
@@ -66,6 +69,7 @@ const STEP_ARGS = new Set(['--wait', '--click', '--key', '--eval', '--shot', '--
     else if (a === '--full') opts.full = true
     else if (a === '--allow-software') opts.allowSoftware = true
     else if (a === '--mobile') opts.mobile = true
+    else if (a === '--seed') opts.seed = value()
     else if (a === '--uncapped') opts.uncapped = true
     else if (STEP_ARGS.has(a)) opts.steps.push([a.slice(2), value()])
     else if (a === '--help' || a === '-h') {
@@ -336,6 +340,11 @@ async function main() {
     await page.send('Emulation.setTouchEmulationEnabled', { enabled: true, maxTouchPoints: 5 })
   }
 
+  if (opts.seed) {
+    // A fixed Math.random sequence (mulberry32) from the first script on, for comparable screenshots.
+    const source = `{ let a = ${Number(opts.seed) >>> 0}; Math.random = () => { a = (a + 0x6d2b79f5) | 0; let t = Math.imul(a ^ (a >>> 15), 1 | a); t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t; return ((t ^ (t >>> 14)) >>> 0) / 4294967296 } }`
+    await page.send('Page.addScriptToEvaluateOnNewDocument', { source })
+  }
   console.log(`open ${url}`)
   await page.send('Page.navigate', { url })
   for (let i = 0; i < 120; i++) {
