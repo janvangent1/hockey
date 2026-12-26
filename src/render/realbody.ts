@@ -171,6 +171,11 @@ function prepare(scene: THREE.Object3D): { bodyName: string; skin: THREE.Texture
     m.transparent = fine
     m.depthWrite = !fine
     m.alphaTest = fine ? 0.04 : strands ? 0.5 : 0
+    // The hair's cut-off edge softened by the multisampling the picture already has (each of its
+    // samples kept or not by the alpha): no hard, stepped outline where the cap stands off the
+    // head, and no extra cost or sorting.
+    if (strands) m.alphaToCoverage = true
+    if (/^hair_curly/.test(mesh.name) && m.map && !m.map.userData.softened) softenCurls(m.map)
     if (fine) {
       m.opacity = /eyelash/.test(mesh.name) ? 0.75 : 0.9
       mesh.renderOrder = 1
@@ -180,6 +185,78 @@ function prepare(scene: THREE.Object3D): { bodyName: string; skin: THREE.Texture
     m.metalness = 0
   })
   return { bodyName, skin, skinBase }
+}
+
+/**
+ * The curly hair's picture (MakeHuman's afro01) has dark blotches a few centimetres wide over its
+ * cap and white curls on near-black between them: coloured light, it read as a woven cap. Once,
+ * at load: the blotches are divided out (each pixel against the average round it) and the curls'
+ * contrast is about halved, keeping the average the game colours by (HAIR_GREY) and the alpha.
+ */
+function softenCurls(tex: THREE.Texture): void {
+  const img = tex.image as CanvasImageSource & { width: number; height: number }
+  const w = img.width
+  const h = img.height
+  if (!w || !h) return
+  const c = document.createElement('canvas')
+  c.width = w
+  c.height = h
+  const g = c.getContext('2d', { willReadFrequently: true })
+  if (!g) return
+  g.drawImage(img, 0, 0)
+  const data = g.getImageData(0, 0, w, h)
+  const px = data.data
+  const n = w * h
+  // Grey in linear light (the average the light sees stays) and weight (only the hair, alpha over
+  // a half, counts for the averages).
+  const lum = new Float32Array(n)
+  const wt = new Float32Array(n)
+  let sum = 0
+  let count = 0
+  for (let i = 0; i < n; i++) {
+    lum[i] = Math.pow((px[i * 4] + px[i * 4 + 1] + px[i * 4 + 2]) / (3 * 255), 2.2)
+    wt[i] = px[i * 4 + 3] > 127 ? 1 : 0
+    sum += lum[i] * wt[i]
+    count += wt[i]
+  }
+  if (!count) return
+  const mean = sum / count
+  // The local average: a box blur of the hair only (weighted), radius about 3 % of the picture.
+  const r = Math.max(2, Math.round(w * 0.03))
+  const blur = (src: Float32Array, horizontal: boolean): Float32Array => {
+    const out = new Float32Array(n)
+    const len = horizontal ? w : h
+    const lines = horizontal ? h : w
+    for (let line = 0; line < lines; line++) {
+      let acc = 0
+      const at = (k: number) => (horizontal ? line * w + k : k * w + line)
+      for (let k = -r; k <= r; k++) if (k >= 0 && k < len) acc += src[at(k)]
+      for (let k = 0; k < len; k++) {
+        out[at(k)] = acc
+        const add = k + r + 1
+        const drop = k - r
+        if (add < len) acc += src[at(add)]
+        if (drop >= 0) acc -= src[at(drop)]
+      }
+    }
+    return out
+  }
+  const weighted = new Float32Array(n)
+  for (let i = 0; i < n; i++) weighted[i] = lum[i] * wt[i]
+  const localSum = blur(blur(weighted, true), false)
+  const localCount = blur(blur(wt, true), false)
+  for (let i = 0; i < n; i++) {
+    const local = localCount[i] > 0.5 ? localSum[i] / localCount[i] : mean
+    const flat = Math.min(1.6, (lum[i] / Math.max(0.01, local)) * mean)
+    const v = Math.min(1, Math.max(0, mean + (flat - mean) * 0.55))
+    // Back to sRGB, as a factor on the pixel (its slight tint stays).
+    const k = lum[i] > 1e-4 ? Math.pow(v / lum[i], 1 / 2.2) : 0
+    for (let ch = 0; ch < 3; ch++) px[i * 4 + ch] = k ? Math.min(255, Math.round(px[i * 4 + ch] * k)) : Math.round(Math.pow(v, 1 / 2.2) * 255)
+  }
+  g.putImageData(data, 0, 0)
+  tex.image = c
+  tex.userData.softened = true
+  tex.needsUpdate = true
 }
 
 /** A kit design from a team's colours: stripes or plain, the trim on the collar and cuffs. */
