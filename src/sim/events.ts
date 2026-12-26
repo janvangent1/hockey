@@ -4,10 +4,11 @@ import type { TeamId } from './types'
 
 /** Things that happened this step, for animation and effects. The renderer drains the list. */
 export interface SimEvent {
-  kind: 'shot' | 'pass' | 'tackle' | 'steal' | 'trap' | 'save' | 'sub' | 'whistle' | 'board' | 'call'
+  /** 'dive': a keeper went for the ball without keeping it: missed or deflected it (drawn only). */
+  kind: 'shot' | 'pass' | 'tackle' | 'steal' | 'trap' | 'save' | 'dive' | 'sub' | 'whistle' | 'board' | 'call'
   player: number
   power: number
-  /** 0..1 how much the ball was lifted (shots and passes). */
+  /** 0..1 how much the ball was lifted (shots and passes); a keeper's save, dive or trap: the ball's height in metres. */
   lift?: number
   /** For a steal: the player who lost the ball. */
   victim?: number
@@ -15,7 +16,7 @@ export interface SimEvent {
   signal?: UmpireSignal
   /** For an offence: the penalty signal that follows ('free' or 'corner'). */
   penalty?: UmpireSignal
-  /** For a whistle: the team that gets the ball, and where it happened. */
+  /** For a whistle: the team that gets the ball, and where it happened (a keeper's save, dive or trap: where the ball passed the keeper). */
   team?: TeamId
   x?: number
   z?: number

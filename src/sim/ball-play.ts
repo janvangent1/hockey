@@ -110,13 +110,18 @@ export function goalkeeperSave(m: Match, dt: number): boolean {
     const level = m.isHuman(gk.index) ? FULL_STRENGTH : settingsFor(gk.team, m.difficulty)
     const reach = (speed > 20 ? 0.85 : 1.25) * level.keeperReach
     if (d <= reach) {
+      // Where the ball passes the keeper and how high: for the renderer (a dive, a kick save, a glove).
+      const x = (fromX + nextX) / 2
+      const z = (fromZ + nextZ) / 2
+      const power = Math.min(1, speed / 28)
       if (level.keeperSaveChance < 1 && Math.random() > level.keeperSaveChance) {
         gk.retrap = 0.6
+        m.emit({ kind: 'dive', player: gk.index, power, x, z, lift: m.ball.y })
         continue
       }
       m.stats.onSave(gk, m.time)
       m.giveBall(gk)
-      m.emit({ kind: 'save', player: gk.index, power: Math.min(1, speed / 28) })
+      m.emit({ kind: 'save', player: gk.index, power, x, z, lift: m.ball.y })
       return true
     }
   }
@@ -146,19 +151,24 @@ export function pickup(m: Match): void {
   // On easier levels opponents often fail to stop a fast ball going past them.
   const level = m.isHuman(best.index) ? FULL_STRENGTH : levelOf(best, m.difficulty)
   const stopChance = best.role === 'GK' ? level.keeperSaveChance : level.interceptChance
+  // A keeper's stop, miss or deflection is drawn as a save: where the ball is and how high.
+  const keeper = best.role === 'GK'
+  const at = keeper ? { x: m.ball.x, z: m.ball.z, lift: m.ball.y } : {}
   if (speed > 12 && stopChance < 1 && Math.random() > stopChance) {
     best.retrap = 0.3
+    if (keeper) m.emit({ kind: 'dive', player: best.index, power: Math.min(1, speed / 28), ...at })
     return
   }
   if (speed < 16 || bestD < 0.48) {
     m.giveBall(best)
-    m.emit({ kind: 'trap', player: best.index, power: Math.min(1, speed / 16) })
+    m.emit({ kind: 'trap', player: best.index, power: Math.min(1, speed / 16), ...at })
   }
   else if (bestD < 0.75) {
     m.onPlay(best, false)
     m.ball.vx *= 0.55
     m.ball.vz *= 0.55
     best.retrap = 0.12
+    if (keeper) m.emit({ kind: 'dive', player: best.index, power: Math.min(1, speed / 28), ...at })
   }
 }
 
