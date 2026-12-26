@@ -1,4 +1,5 @@
 import * as THREE from 'three'
+import { PIECES_KEY } from './piecemerge'
 
 /*
  * Shadow stand-ins for the full-detail players. A realistic player casts its shadow with five to
@@ -55,9 +56,12 @@ export class ShadowProxy {
     // Every piece in the same frame as the first (as lodmerge.ts merges them), with its low-poly twin.
     const twins: THREE.SkinnedMesh[] = []
     for (const p of pieces) {
-      const twin = lodMeshes.get(p.name)
-      if (!twin || !sameFrame(base, p) || !near(twin.bindMatrix, p.bindMatrix) || !near(twin.matrix, p.matrix)) return null
-      twins.push(twin)
+      // (Pieces merged into one mesh, piecemerge.ts, keep their names.)
+      for (const name of (p.userData[PIECES_KEY] as string[] | undefined) ?? [p.name]) {
+        const twin = lodMeshes.get(name)
+        if (!twin || !sameFrame(base, p) || !near(twin.bindMatrix, p.bindMatrix) || !near(twin.matrix, p.matrix)) return null
+        twins.push(twin)
+      }
     }
     const key = `${lod.uuid}:${twins.map((t) => t.name).join(',')}`
     let geometry = geometries.get(key)

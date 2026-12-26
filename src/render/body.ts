@@ -8,6 +8,7 @@ import type { Beard, EyeColor, Face, HairStyle } from '../sim/looks'
 import { glowing } from './glow'
 import { dressReal, loadReal, loadRealLod, type RealPart, type RealTemplate } from './realbody'
 import { mergeLodBody } from './lodmerge'
+import { mergePlainPieces } from './piecemerge'
 import { cullAsFigure } from './cull'
 
 const noop = (): void => {}
@@ -1082,6 +1083,8 @@ export class ModelBody {
     shareSkeleton(this.object)
     // The low-poly body: its pieces as one mesh (one draw call; see lodmerge.ts).
     if (t.lod) mergeLodBody(this.object, new Set(this.detail))
+    // The full body: its plain pieces (glove, socks, a keeper's pads) as one mesh (piecemerge.ts).
+    else if (real) mergePlainPieces(this.object, new Set(this.detail))
     this.object.updateMatrixWorld(true)
     const bone = (n: string) => {
       const b = this.bones.get(n)
