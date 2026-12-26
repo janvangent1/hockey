@@ -5,8 +5,9 @@ import { stickPoint } from '../sim/player'
 import { lookOf } from '../sim/looks'
 import type { Player } from '../sim/types'
 import type { OpponentTeam } from '../sim/teams'
-import { loadBodyLod, type BodyTemplate } from './body'
-import { bodyDetail, FAR_LOD_LEVEL } from './quality'
+import { loadBodyLod, type BodyTemplate, type ModelBody } from './body'
+import { bodyDetail, FAR_LOD_LEVEL, NO_SHADOW_LEVEL } from './quality'
+import { ShadowProxy } from './shadowproxy'
 import { blobTexture, identityOf, Rig } from './rig'
 import { FLUO, glowing } from './glow'
 import { Spray } from './spray'
@@ -29,6 +30,8 @@ import { Umpire } from './umpire'
 const BALL_GROWTH = 0.0019
 /** New bodies made per frame at most when switching models (the rest follow in the next frames). */
 const NEW_BODIES_PER_FRAME = 3
+/** Shadow stand-ins made per frame at most (shadowproxy.ts; the first of a kind merges its geometry). */
+const NEW_PROXIES_PER_FRAME = 4
 
 export class Actors {
   private readonly rigs: Rig[]
@@ -44,6 +47,9 @@ export class Actors {
   private readonly lodLoading = { male: false, female: false }
   private level = 0
   private newBodies = 0
+  private newProxies = 0
+  /** Each full-detail body's shadow stand-in (null: none could be made for it). */
+  private readonly proxies = new WeakMap<ModelBody, ShadowProxy | null>()
   /** The umpire nearest the ball when the whistle went: the camera zooms in on them. */
   private focus: Umpire | null = null
   private readonly ring: THREE.Mesh
@@ -239,6 +245,27 @@ export class Actors {
     if (!target.useTemplate(want)) this.newBodies++
   }
 
+  /**
+   * With shadows on, a full-detail body away from the camera casts its shadow with one stand-in
+   * mesh instead of all its pieces (shadowproxy.ts). `model`: the model the body was made from.
+   */
+  private shadowProxy(body: ModelBody | null, model: BodyTemplate | null, keeper: boolean, d2: number): void {
+    if (!body || !model?.real || model.lod || this.level >= NO_SHADOW_LEVEL) return
+    let proxy = this.proxies.get(body)
+    if (proxy === undefined) {
+      const lod = this.lod[model.kind]
+      if (!lod) {
+        this.loadLod(model)
+        return
+      }
+      if (this.newProxies >= NEW_PROXIES_PER_FRAME) return
+      this.newProxies++
+      proxy = ShadowProxy.make(body.object, keeper ? (lod.real as NonNullable<BodyTemplate['real']>).keeper.scene : lod.scene)
+      this.proxies.set(body, proxy)
+    }
+    proxy?.update(d2)
+  }
+
   /** Tell the actors where the camera is, so far-away details can be skipped. */
   setCamera(pos: THREE.Vector3): void {
     this.camPos.copy(pos)
@@ -352,6 +379,7 @@ export class Actors {
   sync(match: Match, dt: number): void {
     this.t += dt
     this.newBodies = 0
+    this.newProxies = 0
     this.dressBall()
     if (match.opponent !== this.opponent) {
       // A different opponent was picked: dress their players in the new kit.
@@ -386,6 +414,7 @@ export class Actors {
       rig.update(p, match, dt, this.ballLocal)
       rig.setMask(match.isMasked(i))
       rig.body?.setDetail(d2 < this.detailRange * this.detailRange)
+      this.shadowProxy(rig.body, rig.model, p.role === 'GK', d2)
 
       const isMe = p.index === match.controlled
       const charging = isMe && (match.charging || match.passCharging)
@@ -481,7 +510,9 @@ export class Actors {
       u.root.visible = true
       this.switchModel(u, this.modelFor(this.template, u.model, this.camPos.distanceToSquared(u.root.position)))
       u.update(dt, match)
-      u.body.setDetail(this.camPos.distanceToSquared(u.root.position) < this.detailRange * this.detailRange)
+      const d2 = this.camPos.distanceToSquared(u.root.position)
+      u.body.setDetail(d2 < this.detailRange * this.detailRange)
+      this.shadowProxy(u.body, u.model, false, d2)
     }
   }
 }

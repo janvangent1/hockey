@@ -21,6 +21,7 @@ import { addSideBoards, buildHall } from './hall'
 import { FLUO, fluoMat, glowing } from './glow'
 import { useEnvironment } from './envlight'
 import { Floodlit, floodPools } from './floodlit'
+import { SHADOW_LAYER } from './shadowproxy'
 import { wetPlayers } from './wetness'
 
 /** How much of the venue's hemisphere light stays while the environment lights the scene. */
@@ -189,6 +190,8 @@ export function buildWorld(scene: THREE.Scene, opponent: OpponentTeam): World {
   sun.shadow.bias = -0.0004
   sun.shadow.normalBias = 0.03
   sun.shadow.radius = 3
+  // The players' shadow stand-ins (shadowproxy.ts) are on a layer only this camera draws.
+  sun.shadow.camera.layers.enable(SHADOW_LAYER)
   // Under a grey sky the shadows are faint; under the floodlights each mast's shadow is one of several.
   if (!MODE.indoor) sun.shadow.intensity = WEATHER.rain && !WEATHER.night ? 0.4 : WEATHER.night ? 0.7 : 1
   root.add(sun)
