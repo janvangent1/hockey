@@ -267,7 +267,7 @@ export class Actors {
    * With shadows on, a full-detail body away from the camera casts its shadow with one stand-in
    * mesh instead of all its pieces (shadowproxy.ts). `model`: the model the body was made from.
    */
-  private shadowProxy(body: ModelBody | null, model: BodyTemplate | null, keeper: boolean, d2: number): void {
+  private shadowProxy(body: ModelBody | null, model: BodyTemplate | null, who: 'player' | 'keeper' | 'umpire', d2: number): void {
     if (!body || !model?.real || model.lod || this.level >= NO_SHADOW_LEVEL) return
     let proxy = this.proxies.get(body)
     if (proxy === undefined) {
@@ -278,7 +278,9 @@ export class Actors {
       }
       if (this.newProxies >= NEW_PROXIES_PER_FRAME) return
       this.newProxies++
-      proxy = ShadowProxy.make(body.object, keeper ? (lod.real as NonNullable<BodyTemplate['real']>).keeper.scene : lod.scene)
+      // The low-poly twin of the model the body was made from (the keeper and the umpire have their own).
+      const twin = who === 'keeper' ? lod.real?.keeper.scene : who === 'umpire' ? lod.real?.umpire?.scene : lod.scene
+      proxy = twin ? ShadowProxy.make(body.object, twin) : null
       this.proxies.set(body, proxy)
     }
     proxy?.update(d2)
@@ -444,11 +446,15 @@ export class Actors {
       rig.update(p, match, dt, this.ballLocal)
       rig.setMask(match.isMasked(i))
       rig.body?.setDetail(d2 < this.detailRange * this.detailRange)
-      this.shadowProxy(rig.body, rig.model, p.role === 'GK', d2)
+      this.shadowProxy(rig.body, rig.model, p.role === 'GK' ? 'keeper' : 'player', d2)
       const stick = this.stickOf.get(rig)
       if (stick) {
+        // The stick's place in the world: its holder in the player's frame (rolled in a keeper's
+        // dive), up to the player's root. Each of those keeps its own matrix up to date.
         rig.stick.updateMatrix()
-        this.sticks.add(stick.geometry, stick.material as THREE.Material, _m.multiplyMatrices(rig.root.matrix, rig.stick.matrix).multiply(stick.matrix))
+        _m.multiplyMatrices(rig.stick.matrix, stick.matrix)
+        for (let o = rig.stick.parent; o && o !== this.scene; o = o.parent) _m.premultiply(o.matrix)
+        this.sticks.add(stick.geometry, stick.material as THREE.Material, _m)
       }
       this.blobs.add(BLOB, this.contact, _m.multiplyMatrices(rig.root.matrix, BLOB_LOCAL))
 
@@ -551,7 +557,7 @@ export class Actors {
       u.update(dt, match)
       const d2 = this.camPos.distanceToSquared(u.root.position)
       u.body.setDetail(d2 < this.detailRange * this.detailRange)
-      this.shadowProxy(u.body, u.model, false, d2)
+      this.shadowProxy(u.body, u.model, 'umpire', d2)
     }
   }
 }
