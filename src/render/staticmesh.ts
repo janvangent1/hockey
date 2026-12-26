@@ -9,11 +9,14 @@ import * as THREE from 'three'
  * nothing ever changes, so that work (about 5% of a frame) is wasted. Objects marked `static` skip
  * it; their uniforms then stay as they were uploaded.
  *
- * So that nothing can go stale, this class keeps its own, much cheaper check: once a frame it
- * compares what the skipped check would have looked at (matrix, material version, colours and
- * strengths, textures and their versions, geometry buffers) and the scene's environment and fog.
- * Whatever changed is drawn without `static` for that frame, which uploads the change; the frame
- * after, it is static again. Per material this is done once a frame, however many meshes share it.
+ * So that nothing goes stale, this class keeps its own, much cheaper check: it compares what the
+ * skipped check would have looked at (matrix, material version, colours and strengths, textures
+ * and their versions, geometry buffers), each mesh every few frames (CHECK_EVERY; the colours
+ * and strengths every FULL_EVERY), and the scene's environment and fog every frame. Whatever
+ * changed is drawn without `static`, which uploads the change, until it has been still for a few
+ * frames; a mesh that keeps changing (animated) is left to three. A change to still scenery
+ * (a photo texture that arrived, say) so shows at most a few frames late; looking at everything
+ * every frame cost about half of what `static` saves (scattered memory, a cache miss per object).
  *
  * Left out: skinned meshes (refreshed every frame anyway), materials with node code of their own
  * (their uniforms can change without the material noticing, e.g. a crowd's time), and meshes with
@@ -25,6 +28,8 @@ export class StaticMeshes {
   private readonly sceneState = new Float64Array(SCENE_VALUES)
   private sceneObjects: unknown[] = [null, null, null]
   private frame = 0
+  /** Meshes that kept changing: never static. */
+  private readonly volatile = new WeakSet<THREE.Object3D>()
   private scanIn = 0
 
   constructor(
@@ -41,10 +46,28 @@ export class StaticMeshes {
       this.scan()
     }
     const sceneChanged = this.checkScene()
-    for (const e of this.meshes) {
-      const changed = sceneChanged || this.meshChanged(e)
-      e.mesh.static = !changed
+    const frame = this.frame
+    const meshes = this.meshes
+    let dropped = false
+    for (let i = 0; i < meshes.length; i++) {
+      const e = meshes[i]
+      // Each mesh is looked at every CHECK_EVERY frames, in its own frame; one that just changed
+      // every frame, until it has been still for HOT_FRAMES frames.
+      if (sceneChanged) e.hot = Math.max(e.hot, 2)
+      else if (e.hot === 0 && (frame + i) % CHECK_EVERY !== 0) continue
+      if (this.meshChanged(e) || sceneChanged) {
+        // Something it shows moved or changed: drawn with three's own checks until it is still.
+        e.mesh.static = false
+        e.hot = HOT_FRAMES
+        // Changing again and again (animated): left to three for good.
+        if (++e.changes >= VOLATILE_CHANGES && !sceneChanged) {
+          this.volatile.add(e.mesh)
+          dropped = true
+        }
+      } else if (e.hot > 0 && --e.hot === 0) e.mesh.static = true
+      else if (e.hot === 0) e.mesh.static = true
     }
+    if (dropped) this.meshes = meshes.filter((e) => !this.volatile.has(e.mesh))
   }
 
   /** Every mesh back to the normal checks (the stadium is taken down). */
@@ -65,8 +88,8 @@ export class StaticMeshes {
     }
     this.root.traverse((o) => {
       const mesh = o as THREE.Mesh
-      if (seen.has(mesh) || !eligible(mesh)) return
-      kept.push({ mesh, matrix: new Float64Array(16), material: null, geometry: null, attrs: [], versions: new Float64Array(0) })
+      if (seen.has(mesh) || this.volatile.has(mesh) || !eligible(mesh)) return
+      kept.push({ mesh, hot: HOT_FRAMES, changes: -1, elements: mesh.matrixWorld.elements, instanced: (mesh as THREE.InstancedMesh).isInstancedMesh === true, matrix: new Float64Array(16), material: null, materialEntry: null, materialStamp: -1, geometry: null, buffers: [], versions: new Float64Array(0) })
     })
     this.meshes = kept
     // Materials no mesh uses any more.
@@ -108,7 +131,7 @@ export class StaticMeshes {
     const mesh = e.mesh
     let changed = false
     // The matrix (still scenery doesn't move, but if anything moves it, it must be drawn there).
-    const m = mesh.matrixWorld.elements
+    const m = e.elements
     const stored = e.matrix
     for (let i = 0; i < 16; i++) {
       if (stored[i] !== m[i]) {
@@ -119,38 +142,50 @@ export class StaticMeshes {
     const material = mesh.material as THREE.Material
     if (material !== e.material) {
       e.material = material
+      e.materialEntry = this.materialEntry(material)
       changed = true
     }
-    if (this.materialChanged(material)) changed = true
+    // Shared materials are looked at once a frame; each mesh notes which state it last saw.
+    const me = e.materialEntry as MaterialEntry
+    this.materialChanged(material, me)
+    if (e.materialStamp !== me.stamp) {
+      e.materialStamp = me.stamp
+      changed = true
+    }
     // The geometry and its buffers (an instanced mesh's matrices are one of them).
     const geometry = mesh.geometry
     if (geometry !== e.geometry) {
       e.geometry = geometry
-      e.attrs = Object.values(geometry.attributes) as THREE.BufferAttribute[]
+      const buffers: Versioned[] = []
+      const add = (a: THREE.BufferAttribute | THREE.InterleavedBufferAttribute) => {
+        const v = (a as THREE.InterleavedBufferAttribute).isInterleavedBufferAttribute ? (a as THREE.InterleavedBufferAttribute).data : (a as THREE.BufferAttribute)
+        if (!buffers.includes(v)) buffers.push(v)
+      }
+      for (const a of Object.values(geometry.attributes)) add(a as THREE.BufferAttribute)
+      if (geometry.index) add(geometry.index)
       const inst = mesh as THREE.InstancedMesh
       if (inst.isInstancedMesh) {
-        e.attrs.push(inst.instanceMatrix)
-        if (inst.instanceColor) e.attrs.push(inst.instanceColor)
+        add(inst.instanceMatrix)
+        if (inst.instanceColor) add(inst.instanceColor)
       }
-      e.versions = new Float64Array(e.attrs.length + 4).fill(-1)
+      e.buffers = buffers
+      e.versions = new Float64Array(buffers.length + 3).fill(-1)
       changed = true
     }
     const versions = e.versions
-    const attrs = e.attrs
-    for (let i = 0; i < attrs.length; i++) {
-      const a = attrs[i] as THREE.BufferAttribute & THREE.InterleavedBufferAttribute
-      const ver = a.isInterleavedBufferAttribute ? a.data.version : a.version
+    const buffers = e.buffers
+    const n = buffers.length
+    for (let i = 0; i < n; i++) {
+      const ver = buffers[i].version
       if (versions[i] !== ver) {
         versions[i] = ver
         changed = true
       }
     }
-    const n = attrs.length
-    const index = geometry.index
-    if (this.differs(versions, n, index ? index.version : -2)) changed = true
-    if (this.differs(versions, n + 1, geometry.drawRange.start)) changed = true
-    if (this.differs(versions, n + 2, geometry.drawRange.count)) changed = true
-    if (this.differs(versions, n + 3, (mesh as THREE.InstancedMesh).count ?? -1)) changed = true
+    const range = geometry.drawRange
+    if (this.differs(versions, n, range.start)) changed = true
+    if (this.differs(versions, n + 1, range.count)) changed = true
+    if (e.instanced && this.differs(versions, n + 2, (mesh as THREE.InstancedMesh).count)) changed = true
     return changed
   }
 
@@ -160,24 +195,23 @@ export class StaticMeshes {
     return true
   }
 
-  /**
-   * Did the material change since the last frame (worked out once a frame per material)? Its
-   * version and its textures' versions are looked at every frame; all its colours, strengths and
-   * texture placements every `FULL_EVERY` frames, each material in its own frame (reading them
-   * all every frame cost more than half of what `static` saves; they are set when the stadium is
-   * built and practically never change, and a change then shows a few frames later).
-   */
-  private materialChanged(material: THREE.Material): boolean {
+  private materialEntry(material: THREE.Material): MaterialEntry {
     let e = this.materials.get(material)
     if (!e) {
-      e = { frame: -1, changed: true, slot: this.materials.size % FULL_EVERY, version: material.version, values: new Float64Array(MATERIAL_VALUES).fill(NaN), textures: [], textureVersions: [] }
+      e = { frame: -1, stamp: 0, lastFull: this.frame, version: material.version, values: new Float64Array(MATERIAL_VALUES).fill(NaN), textures: [], textureVersions: [] }
       this.materials.set(material, e)
       this.readAll(material, e)
-      e.frame = this.frame
-      e.changed = true
-      return true
     }
-    if (e.frame === this.frame) return e.changed
+    return e
+  }
+
+  /**
+   * Did the material change since it was last looked at (worked out at most once a frame)? Its
+   * version and its textures' versions every time; all its colours, strengths and texture
+   * placements at most every FULL_EVERY frames.
+   */
+  private materialChanged(material: THREE.Material, e: MaterialEntry): boolean {
+    if (e.frame === this.frame) return false
     e.frame = this.frame
     let changed = false
     if (material.version !== e.version) {
@@ -191,8 +225,11 @@ export class StaticMeshes {
         changed = true
       }
     }
-    if (this.frame % FULL_EVERY === e.slot && this.readAll(material, e)) changed = true
-    e.changed = changed
+    if (this.frame - e.lastFull >= FULL_EVERY) {
+      e.lastFull = this.frame
+      if (this.readAll(material, e)) changed = true
+    }
+    if (changed) e.stamp++
     return changed
   }
 
@@ -244,18 +281,34 @@ export class StaticMeshes {
 
 interface Entry {
   mesh: THREE.Mesh
+  /** Frames left of looking at it every frame (after a change); 0: every CHECK_EVERY frames. */
+  hot: number
+  /** How often it changed since it was found (the first look counts as one, hence -1 at the start). */
+  changes: number
+  /** The mesh's matrixWorld numbers (the same array for the mesh's life), and their last values. */
+  elements: number[]
+  instanced: boolean
   matrix: Float64Array
   material: THREE.Material | null
+  materialEntry: MaterialEntry | null
+  /** The material's `stamp` when this mesh last looked. */
+  materialStamp: number
   geometry: THREE.BufferGeometry | null
-  attrs: THREE.BufferAttribute[]
+  /** The geometry's buffers (attributes, index, instance matrices), and their last versions. */
+  buffers: Versioned[]
   versions: Float64Array
+}
+
+interface Versioned {
+  version: number
 }
 
 interface MaterialEntry {
   frame: number
-  changed: boolean
-  /** The frame (of every FULL_EVERY) in which all its values are read. */
-  slot: number
+  /** Counts the changes seen. */
+  stamp: number
+  /** The frame in which all its values were last read. */
+  lastFull: number
   version: number
   values: Float64Array
   textures: THREE.Texture[]
@@ -263,6 +316,12 @@ interface MaterialEntry {
 }
 
 const RESCAN_FRAMES = 60
+/** A still mesh is looked at every this many frames: a change shows at most this many frames late. */
+const CHECK_EVERY = 4
+/** After a change, looked at every frame (and not static) until still for this many frames. */
+const HOT_FRAMES = 8
+/** A mesh that changed this often is animated: left to three's own checks. */
+const VOLATILE_CHANGES = 4
 const SCENE_VALUES = 9
 const NUMBERS = ['roughness', 'metalness', 'emissiveIntensity', 'envMapIntensity', 'lightMapIntensity', 'aoMapIntensity', 'bumpScale', 'displacementScale', 'displacementBias', 'reflectivity', 'refractionRatio', 'size', 'rotation']
 const COLORS = ['color', 'emissive', 'specular', 'sheenColor']
