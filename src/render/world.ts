@@ -102,9 +102,9 @@ function weatherVenue(v: Venue): Venue {
       // Under white LED floodlights the turf is a deeper, duller blue than in the sun (frames of
       // evening matches: the camera opens up for a few hundred lux, the colour doesn't come back);
       // the pools in front of the masts brighten it again (floodPools). Wet it is darker still.
-      turfA: '#26518d',
-      turfB: '#254f89',
-      runoff: 0x254f89,
+      turfA: '#2c5187',
+      turfB: '#2b4f83',
+      runoff: 0x2b4f83,
       ...wet,
       // Not black: a deep blue sky, paler towards the horizon where the town's light glows. (The
       // sky shader shows these darker than written, as if they were linear: they show as about
