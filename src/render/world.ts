@@ -105,7 +105,8 @@ function weatherVenue(v: Venue): Venue {
       turfA: '#2c5187',
       turfB: '#2b4f83',
       runoff: 0x2b4f83,
-      ...wet,
+      // Wet under the floodlights: darker than dry, and the water brings back a little colour.
+      ...(WEATHER.rain ? { turfA: '#1a4584', turfB: '#19437f', runoff: 0x19437f } : {}),
       // Not black: a deep blue sky, paler towards the horizon where the town's light glows. (The
       // sky shader shows these darker than written, as if they were linear: they show as about
       // #0c1630 and #26304a; low rain clouds catch more of the light.)
