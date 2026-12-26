@@ -8,6 +8,7 @@ import type { OpponentTeam } from '../sim/teams'
 import { loadBodyLod, type BodyTemplate, type ModelBody } from './body'
 import { bodyDetail, FAR_LOD_LEVEL, NO_SHADOW_LEVEL } from './quality'
 import { ShadowProxy } from './shadowproxy'
+import { InstanceBatch } from './batch'
 import { blobTexture, identityOf, Rig } from './rig'
 import { FLUO, glowing } from './glow'
 import { Spray } from './spray'
@@ -30,6 +31,10 @@ import { Umpire } from './umpire'
 const BALL_GROWTH = 0.0019
 /** New bodies made per frame at most when switching models (the rest follow in the next frames). */
 const NEW_BODIES_PER_FRAME = 3
+/** Each player's contact shadow: a soft dark disc on the turf, in the player's frame. */
+const BLOB = new THREE.PlaneGeometry(1.1, 1.1)
+const BLOB_LOCAL = new THREE.Matrix4().makeRotationX(-Math.PI / 2).setPosition(0, 0.02, 0)
+const _m = new THREE.Matrix4()
 /** Shadow stand-ins made per frame at most (shadowproxy.ts; the first of a kind merges its geometry). */
 const NEW_PROXIES_PER_FRAME = 4
 
@@ -50,6 +55,13 @@ export class Actors {
   private newProxies = 0
   /** Each full-detail body's shadow stand-in (null: none could be made for it). */
   private readonly proxies = new WeakMap<ModelBody, ShadowProxy | null>()
+  /**
+   * The players' sticks and contact shadows, each kind drawn as one instanced mesh (batch.ts)
+   * instead of 22 objects (the sticks twice: also in the shadow pass). The stick each rig holds.
+   */
+  private readonly sticks: InstanceBatch
+  private readonly blobs: InstanceBatch
+  private readonly stickOf = new WeakMap<Rig, THREE.Mesh>()
   /** The umpire nearest the ball when the whistle went: the camera zooms in on them. */
   private focus: Umpire | null = null
   private readonly ring: THREE.Mesh
@@ -79,6 +91,8 @@ export class Actors {
     this.contact = contact
     this.scene = scene
     this.opponent = match.opponent
+    this.sticks = new InstanceBatch(scene, (m) => (m.castShadow = true))
+    this.blobs = new InstanceBatch(scene)
     this.rigs = match.players.map((p) => this.makeRig(p))
 
     this.ring = new THREE.Mesh(
@@ -140,10 +154,14 @@ export class Actors {
   private makeRig(p: Player): Rig {
     // Until the female model is in, girls are drawn as simple figures (with a skirt).
     const rig = new Rig(p, this.opponent, lookOf(p).female ? this.female : this.template)
-    const shadow = new THREE.Mesh(new THREE.PlaneGeometry(1.1, 1.1), this.contact)
-    shadow.rotation.x = -Math.PI / 2
-    shadow.position.y = 0.02
-    rig.root.add(shadow)
+    // The stick is drawn with the others (one batch per stick colour); the rig still moves its
+    // holder. The fluo stick (three materials) stays a mesh of its own.
+    const stick = rig.stick.children[0] as THREE.Mesh | undefined
+    if (stick?.isMesh && !Array.isArray(stick.material) && rig.stick.children.length === 1) {
+      rig.stick.remove(stick)
+      stick.updateMatrix()
+      this.stickOf.set(rig, stick)
+    }
     rig.root.matrixAutoUpdate = false
     this.scene.add(rig.root)
     return rig
@@ -380,6 +398,8 @@ export class Actors {
     this.t += dt
     this.newBodies = 0
     this.newProxies = 0
+    this.sticks.begin()
+    this.blobs.begin()
     this.dressBall()
     if (match.opponent !== this.opponent) {
       // A different opponent was picked: dress their players in the new kit.
@@ -415,6 +435,12 @@ export class Actors {
       rig.setMask(match.isMasked(i))
       rig.body?.setDetail(d2 < this.detailRange * this.detailRange)
       this.shadowProxy(rig.body, rig.model, p.role === 'GK', d2)
+      const stick = this.stickOf.get(rig)
+      if (stick) {
+        rig.stick.updateMatrix()
+        this.sticks.add(stick.geometry, stick.material as THREE.Material, _m.multiplyMatrices(rig.root.matrix, rig.stick.matrix).multiply(stick.matrix))
+      }
+      this.blobs.add(BLOB, this.contact, _m.multiplyMatrices(rig.root.matrix, BLOB_LOCAL))
 
       const isMe = p.index === match.controlled
       const charging = isMe && (match.charging || match.passCharging)
@@ -427,6 +453,9 @@ export class Actors {
         ;(rig.aim.material as THREE.MeshBasicMaterial).color.setHex(match.charging ? 0xff6b3d : 0xffe08a)
       }
     })
+
+    this.sticks.end()
+    this.blobs.end()
 
     const me = match.players[match.controlled]
     // Not during the walk-out and the goal celebration: nothing to steer then.
