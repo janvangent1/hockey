@@ -253,6 +253,8 @@ function nodeMaterial(slots: Slot[]): THREE.Material {
   if (slots.some((s) => s.cutout)) {
     m.opacityNode = alpha
     m.alphaTest = 0.5
+    // Soft hair edges from the multisampling, as on the full model (realbody.ts prepare).
+    m.alphaToCoverage = true
   }
   return m
 }
@@ -260,7 +262,10 @@ function nodeMaterial(slots: Slot[]): THREE.Material {
 /** WebGL: the same as `nodeMaterial`, as GLSL on a standard material. */
 function glslMaterial(slots: Slot[]): THREE.Material {
   const m = new THREE.MeshStandardMaterial({ side: THREE.DoubleSide })
-  if (slots.some((s) => s.cutout)) m.alphaTest = 0.5
+  if (slots.some((s) => s.cutout)) {
+    m.alphaTest = 0.5
+    m.alphaToCoverage = true
+  }
   const uniforms: Record<string, THREE.IUniform> = {}
   const decl: string[] = ['varying float vLodPart;', 'varying vec2 vLodUv;', 'varying vec3 vLodHair;']
   const body: string[] = ['float lodPart = floor(vLodPart + 0.5);']

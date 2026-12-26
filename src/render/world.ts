@@ -71,17 +71,42 @@ function weatherVenue(v: Venue): Venue {
       surround: 0x5a7c40,
     }
   }
+  if (WEATHER.cloudy) {
+    // Dry overcast: as the rain's grey sky (below) but drier and clearer: the turf keeps its dry
+    // blue, a little duller without the sun; soft shadows from a sun behind the clouds, the far
+    // side of the ground only slightly hazy.
+    return {
+      ...v,
+      turfA: '#225da6',
+      turfB: '#215ba2',
+      runoff: 0x215ba2,
+      skyTop: 0xc6cbd1,
+      skyHorizon: 0xdfe2e5,
+      fog: 0xbcc2c8,
+      sun: 0xeef2f6,
+      sunIntensity: 0.9,
+      sunPos: [-18, 72, -28],
+      hemi: 0xd6dce4,
+      hemiIntensity: 0.95,
+      env: 0.95,
+      fill: 0,
+      surround: 0x557a48,
+    }
+  }
   if (!WEATHER.night && !WEATHER.rain) return v
   // Wet turf is darker and more saturated, as a wet cloth (photos of rain matches).
   const wet = WEATHER.rain ? { turfA: '#0f50ad', turfB: '#0e4da7', runoff: 0x0e4ca3 } : {}
   if (WEATHER.night) {
     return {
       ...v,
-      // Under white LED floodlights the turf looks a little paler and greyer than in the sun
-      // (frames of evening matches), and wet it is darker again.
-      turfA: '#2862b4',
-      turfB: '#265fb0',
-      ...wet,
+      // Under white LED floodlights the turf is a deeper, duller blue than in the sun (frames of
+      // evening matches: the camera opens up for a few hundred lux, the colour doesn't come back);
+      // the pools in front of the masts brighten it again (floodPools). Wet it is darker still.
+      turfA: '#2c5187',
+      turfB: '#2b4f83',
+      runoff: 0x2b4f83,
+      // Wet under the floodlights: darker than dry, and the water brings back a little colour.
+      ...(WEATHER.rain ? { turfA: '#1a4584', turfB: '#19437f', runoff: 0x19437f } : {}),
       // Not black: a deep blue sky, paler towards the horizon where the town's light glows. (The
       // sky shader shows these darker than written, as if they were linear: they show as about
       // #0c1630 and #26304a; low rain clouds catch more of the light.)
@@ -151,7 +176,7 @@ export function buildWorld(scene: THREE.Scene, opponent: OpponentTeam): World {
   const v = MODE.indoor ? (glow ? glowVenue(VENUES.hall) : VENUES.hall) : weatherVenue(VENUES.gantoise)
   // The light from the sky and its reflections (envlight.ts): a real sky by day, an overcast in
   // the rain, the floodlights in the evening, the lamps of the hall (almost none in the dark one).
-  useEnvironment(scene, glow ? 'glow' : MODE.indoor ? 'hall' : WEATHER.night ? 'night' : WEATHER.rain ? 'rain' : 'day')
+  useEnvironment(scene, glow ? 'glow' : MODE.indoor ? 'hall' : WEATHER.night ? 'night' : WEATHER.rain || WEATHER.cloudy ? 'rain' : 'day')
   scene.environmentIntensity = v.env
   OPP.shirt = opponent.shirt
   OPP.text = opponent.name.toUpperCase()
@@ -165,10 +190,10 @@ export function buildWorld(scene: THREE.Scene, opponent: OpponentTeam): World {
   scene.background = new THREE.Color(v.skyHorizon)
   // Rain hangs in the air: the far side of the ground fades into a grey mist. At night the dark
   // closes in beyond the floodlit pitch.
-  const [fogNear, fogFar] = MODE.indoor ? [150, 360] : WEATHER.night ? (WEATHER.rain ? [35, 200] : [45, 240]) : WEATHER.rain ? [55, 250] : [150, 360]
+  const [fogNear, fogFar] = MODE.indoor ? [150, 360] : WEATHER.night ? (WEATHER.rain ? [35, 200] : [45, 240]) : WEATHER.rain ? [55, 250] : WEATHER.cloudy ? [90, 330] : [150, 360]
   scene.fog = new THREE.Fog(v.fog, fogNear, fogFar)
   // Clouds outdoors (sky.ts), at night a dim deck lit from below by the town; none in the hall.
-  const clouds = !MODE.indoor ? skyLook(WEATHER.rain, WEATHER.night, WEATHER.dusk) : null
+  const clouds = !MODE.indoor ? skyLook(WEATHER.rain, WEATHER.night, WEATHER.dusk, WEATHER.cloudy) : null
   root.add(skyDome(v, clouds))
 
   // The sky's light now comes from the environment (whose ground is the blue turf, so the players'
@@ -190,7 +215,7 @@ export function buildWorld(scene: THREE.Scene, opponent: OpponentTeam): World {
   sun.shadow.normalBias = 0.03
   sun.shadow.radius = 3
   // Under a grey sky the shadows are faint; under the floodlights each mast's shadow is one of several.
-  if (!MODE.indoor) sun.shadow.intensity = WEATHER.rain && !WEATHER.night ? 0.4 : WEATHER.night ? 0.7 : 1
+  if (!MODE.indoor) sun.shadow.intensity = (WEATHER.rain || WEATHER.cloudy) && !WEATHER.night ? 0.4 : WEATHER.night ? 0.7 : 1
   root.add(sun)
   root.add(sun.target)
   const fitShadow = shadowFitter(sun, v.sunPos)
@@ -222,7 +247,10 @@ export function buildWorld(scene: THREE.Scene, opponent: OpponentTeam): World {
   const pitchMap = pitchTexture(v)
   // Under the floodlights the turf is brightest in front of the masts.
   const floodlit = !MODE.indoor && WEATHER.night
-  if (floodlit) floodPools(pitchMap)
+  // At dusk the floodlights are on too, as clubs switch them on before the sun is gone; the low
+  // sun still lights most of the pitch, so their pools show only faintly.
+  const dusk = !MODE.indoor && WEATHER.dusk
+  if (floodlit || dusk) floodPools(pitchMap, floodlit ? 1 : 0.35)
   const pitch = new THREE.Mesh(
     new THREE.PlaneGeometry(PITCH.length, PITCH.width),
     new THREE.MeshStandardMaterial({
@@ -277,10 +305,10 @@ export function buildWorld(scene: THREE.Scene, opponent: OpponentTeam): World {
     root.add(rain.object)
     parts.push(rain)
   }
-  if (floodlit || (!MODE.indoor && WEATHER.rain)) {
+  if (floodlit || dusk || (!MODE.indoor && WEATHER.rain)) {
     // Glare round the lamp heads, their glints in the turf, the players' several shadows. On a
-    // dark, rainy day the floodlights are on too (their glints show in the wet turf).
-    const lights = new Floodlit(WEATHER.rain, WEATHER.night, 32)
+    // dark, rainy day and at dusk the floodlights are on too (glare and glints, no shadows of their own).
+    const lights = new Floodlit(WEATHER.rain, WEATHER.night, 32, dusk)
     root.add(lights.object)
     parts.push({ update: (_dt, match, camera) => lights.update(match, camera), setDetail: (level) => lights.setDetail(level) })
   }
