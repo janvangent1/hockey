@@ -1,7 +1,7 @@
 import * as THREE from 'three'
 import { GFX } from './gfx'
 import { OWN_MATERIALS } from './realbody'
-import { aoNode, litColor, litEmissive } from './playerlight'
+import { aoNode, INSIDE, litColor, litEmissive } from './playerlight'
 
 /*
  * The plain pieces of a full-detail realistic player as one mesh (WebGPU).
@@ -74,6 +74,8 @@ function plainLook(material: THREE.Material | THREE.Material[]): Look | null {
   const m = material as THREE.MeshStandardMaterial & { isNodeMaterial?: boolean }
   if (m.type !== 'MeshStandardMaterial' || m.isNodeMaterial) return null
   if (m.onBeforeCompile !== THREE.Material.prototype.onBeforeCompile) return null
+  // A darker inside (a skirt, playerlight.ts INSIDE): drawn on its own.
+  if (m.userData[INSIDE] !== undefined) return null
   const d = DEFAULTS
   // Anything but colour, glow, roughness and metalness must be as on a new material.
   if (m.map || m.normalMap || m.bumpMap || m.roughnessMap || m.metalnessMap || m.emissiveMap || m.alphaMap || m.aoMap || m.lightMap || m.envMap || m.displacementMap) return null

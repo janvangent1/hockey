@@ -236,8 +236,22 @@ function nodeCopy(src: THREE.MeshStandardMaterial): THREE.Material {
   ;(m as unknown as { receivedShadowNode: unknown }).receivedShadowNode = receivedShadow()
   m.aoNode = aoNode()
   m.colorNode = nodes().color
+  const inside = insideOf(src)
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  if (inside !== null) m.colorNode = nodes().color.mul((GFX.tsl as any).select((GFX.tsl as any).frontFacing, 1, inside))
   m.emissiveNode = nodes().emissive
   return m
+}
+
+/**
+ * userData key on a two-sided material (a skirt): how bright its inside is drawn, against the
+ * outside. Its back faces were lit like its front: where the hem lifts (running, bending) its
+ * inside was as bright as the outside, in the shade of the cloth and the legs.
+ */
+export const INSIDE = 'inside'
+function insideOf(m: THREE.Material): number | null {
+  const v = m.userData[INSIDE]
+  return typeof v === 'number' ? v : null
 }
 
 /** Exactly WebGPU's terms, as GLSL (see `nodes`). Uniforms shared by every material. */
@@ -264,6 +278,7 @@ const GLSL_LIGHT = `
 function litGlsl(m: THREE.MeshStandardMaterial): void {
   done.add(m)
   const skin = m.userData.skin !== undefined
+  const inside = insideOf(m)
   const before = m.onBeforeCompile
   const own = m.customProgramCacheKey.bind(m)
   m.onBeforeCompile = (shader, renderer) => {
@@ -275,10 +290,10 @@ function litGlsl(m: THREE.MeshStandardMaterial): void {
     shader.fragmentShader = shader.fragmentShader
       .replace('#include <common>', `#include <common>\n${skin ? '#define PLAYER_SKIN\n' : ''}uniform vec3 uKeyDir;\nuniform vec3 uKeyColor;\nuniform float uPlayerLit;\nvarying float vPlayerAo;`)
       // Just before the lighting: the material's own emissive (whatever its shader made of it) is set.
-      .replace('#include <lights_physical_fragment>', `${GLSL_LIGHT}\n#include <lights_physical_fragment>`)
+      .replace('#include <lights_physical_fragment>', `${inside !== null ? `diffuseColor.rgb *= gl_FrontFacing ? 1.0 : ${f(inside)};\n` : ''}${GLSL_LIGHT}\n#include <lights_physical_fragment>`)
       .replace('#include <aomap_fragment>', '#include <aomap_fragment>\nreflectedLight.indirectDiffuse *= vPlayerAo;\nreflectedLight.indirectSpecular *= vPlayerAo;')
   }
-  m.customProgramCacheKey = () => `${own()}|player-lit${skin ? '-skin' : ''}`
+  m.customProgramCacheKey = () => `${own()}|player-lit${skin ? '-skin' : ''}${inside !== null ? `-in${f(inside)}` : ''}`
   m.needsUpdate = true
 }
 

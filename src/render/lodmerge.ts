@@ -1,7 +1,7 @@
 import * as THREE from 'three'
 import { GFX } from './gfx'
 import { OWN_MATERIALS, type KitPart, type SkinPart } from './realbody'
-import { aoNode, litColor, litEmissive, scatterNode } from './playerlight'
+import { aoNode, INSIDE, litColor, litEmissive, scatterNode } from './playerlight'
 
 /*
  * The low-poly players (render/quality.ts `bodyDetail`) are drawn with one mesh and one material
@@ -33,6 +33,8 @@ interface Slot {
   /** The skin (realbody.ts skinMaterial): its glow from the map and the hair colour where hair
    * grows (the `_hair` attribute, merged as `lodHair`). */
   skin: SkinPart | null
+  /** How bright its inside (back faces) is drawn: 1, or less on a skirt (playerlight.ts INSIDE). */
+  inside: number
 }
 
 /** The fluo kit's glow (see realbody.ts numberedMaterial). */
@@ -103,11 +105,12 @@ function slotOf(material: THREE.Material | THREE.Material[]): Slot | null {
       cutout: false,
       number: { tex: kit.numberTex, rect: kit.rect },
       skin: null,
+      inside: 1,
     }
   }
   const skin = material.userData.skin as SkinPart | undefined
   if (skin) {
-    return { map: skin.map, color: skin.tone, roughness: skin.roughness, metalness: 0, emissive: new THREE.Color(0, 0, 0), glow: 0, cutout: false, number: null, skin }
+    return { map: skin.map, color: skin.tone, roughness: skin.roughness, metalness: 0, emissive: new THREE.Color(0, 0, 0), glow: 0, cutout: false, number: null, skin, inside: 1 }
   }
   const m = material as THREE.MeshStandardMaterial & { isNodeMaterial?: boolean }
   if (!m.isMeshStandardMaterial || m.isNodeMaterial || m.type !== 'MeshStandardMaterial') return null
@@ -124,6 +127,7 @@ function slotOf(material: THREE.Material | THREE.Material[]): Slot | null {
     cutout: m.alphaTest > 0 && m.map !== null,
     number: null,
     skin: null,
+    inside: typeof m.userData[INSIDE] === 'number' ? m.userData[INSIDE] : 1,
   }
 }
 
@@ -138,7 +142,8 @@ function sameSlot(a: Slot, b: Slot): boolean {
     a.cutout === b.cutout &&
     a.number?.tex === b.number?.tex &&
     a.number?.rect === b.number?.rect &&
-    a.skin === b.skin
+    a.skin === b.skin &&
+    a.inside === b.inside
   )
 }
 
@@ -215,7 +220,7 @@ function nodeMaterial(slots: Slot[]): THREE.Material {
   const gpu = GFX.gpu as NonNullable<typeof GFX.gpu>
   const m = new gpu.MeshStandardNodeMaterial({ side: THREE.DoubleSide })
   Object.assign(m, { lodSlots: slots.map((s) => ({ ...s, pbr: new THREE.Vector2(s.roughness, s.metalness) })) })
-  const key = slots.map((s) => `${!!s.map}${s.cutout}${s.number ? s.number.rect.join(':') : '-'}${s.glow}${!!(s.skin && s.map)}`).join('|')
+  const key = slots.map((s) => `${!!s.map}${s.cutout}${s.number ? s.number.rect.join(':') : '-'}${s.glow}${!!(s.skin && s.map)}${s.inside}`).join('|')
   let nodes = lodGraphs.get(key)
   if (!nodes) {
     nodes = lodNodes(slots)
@@ -264,6 +269,7 @@ function lodNodes(slots: Slot[]): LodNodes {
       const inside = T.step(0, nuv.x).mul(T.step(nuv.x, 1)).mul(T.step(0, nuv.y)).mul(T.step(nuv.y, 1))
       c = T.mix(c, digit.rgb, digit.a.mul(inside))
     }
+    if (s.inside < 1) c = c.mul(T.select(T.frontFacing, 1, s.inside))
     let e = ref(i, 'emissive', 'color')
     if (s.glow > 0) e = e.add(c.mul(s.glow))
     if (s.skin && tx) {
@@ -322,6 +328,7 @@ function glslMaterial(slots: Slot[]): THREE.Material {
         `  lodC${i}.rgb = mix(lodC${i}.rgb, d.rgb, d.a * inside); }`,
       )
     }
+    if (s.inside < 1) body.push(`if (!gl_FrontFacing) lodC${i}.rgb *= ${s.inside.toFixed(3)};`)
     body.push(`vec3 lodE${i} = uLodEmissive${i}${s.glow > 0 ? ` + lodC${i}.rgb * ${s.glow.toFixed(3)}` : ''};`)
     if (s.skin && s.map) {
       uniforms[`uLodHair${i}`] = { value: s.skin.hair }

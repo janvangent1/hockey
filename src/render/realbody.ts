@@ -3,7 +3,7 @@ import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js'
 import { GFX } from './gfx'
 import { drawShirt, drawShorts, gantoiseKit, KNIT_TILE, knitTexture, PRINT_ALPHA, type KitDesign } from './kit'
 import { EYE_COLORS, FACE_AXES, type EyeColor, type Face, type HairStyle } from '../sim/looks'
-import { aoNode, ensureAo, litColor, litEmissive } from './playerlight'
+import { aoNode, ensureAo, INSIDE, litColor, litEmissive } from './playerlight'
 
 /*
  * The realistic players: MakeHuman bodies built in Blender (tools/blender/make_player.py) with a
@@ -127,7 +127,11 @@ export async function loadRealLod(
     loader.loadAsync(`${base}models/mh/keeper_${kind}_lod.glb`),
     fullUmpire ? loader.loadAsync(`${base}models/mh/umpire_${kind}_lod.glb`) : null,
   ])
-  for (const s of [gltf.scene, keeper.scene, umpire?.scene]) if (s) ensureAo(s)
+  for (const s of [gltf.scene, keeper.scene, umpire?.scene]) {
+    if (!s) continue
+    ensureAo(s)
+    fitKit(s)
+  }
   checkLod(gltf.scene, full, `${kind}_lod.glb`)
   checkLod(keeper.scene, fullKeeper, `keeper_${kind}_lod.glb`)
   borrowMaterials(gltf.scene, full)
@@ -233,7 +237,231 @@ function prepare(scene: THREE.Object3D): { bodyName: string; skin: THREE.Texture
   })
   // Every mesh has the occlusion the materials read (playerlight.ts), 1 where the model has none.
   ensureAo(scene)
+  fitKit(scene)
   return { bodyName, skin, skinBase }
+}
+
+/** How bright the skirt's inside is, against its outside. */
+const SKIRT_INSIDE = 0.4
+
+/** How far below the top of the shorts the shirt follows them fully (m); above, it blends back. */
+const HEM_FOLLOW = 0.06
+
+/** Over how far of the cloth under it each point of the shirt takes the weights (m). */
+const HEM_REACH = 0.07
+
+/** How far round each point of the skirt its share of the thighs is averaged (m). */
+const SKIRT_BLUR = 0.05
+
+/** Over this depth round the skirt's middle (m), front to back, it changes from its own weights to the seat's. */
+const SKIRT_BACK = 0.06
+
+/**
+ * The kit's layers moving together when the hips bend deep (a player's crouch): the skirt's back
+ * with the seat of the shorts under it, then the shirt's lower part with what it hangs over. Once
+ * per loaded model (full or low-poly; the geometry is shared by every player dressed from it).
+ */
+function fitKit(root: THREE.Object3D): void {
+  const meshes: THREE.SkinnedMesh[] = []
+  root.traverse((o) => {
+    const mesh = o as THREE.SkinnedMesh
+    if (mesh.isSkinnedMesh && /^kit_(shirt|skirt)/.test(mesh.name)) meshes.push(mesh)
+  })
+  for (const m of meshes) if (m.name.startsWith('kit_skirt')) skirtFollowsSeat(m)
+  for (const m of meshes) if (m.name.startsWith('kit_shirt')) shirtFollowsShorts(m)
+}
+
+/** The vertices of the meshes in `under`, in the space of `mesh`, with their skin. */
+function clothUnder(mesh: THREE.SkinnedMesh, under: RegExp): { at: number[]; bones: number[]; weights: number[]; top: number } | null {
+  const meshes = (mesh.parent?.children ?? []).filter((c): c is THREE.SkinnedMesh => (c as THREE.SkinnedMesh).isSkinnedMesh && under.test(c.name))
+  if (!meshes.length) return null
+  const into = new THREE.Matrix4()
+  const v = new THREE.Vector3()
+  const at: number[] = []
+  const bones: number[] = []
+  const weights: number[] = []
+  let top = -Infinity
+  mesh.updateMatrix()
+  for (const u of meshes) {
+    u.updateMatrix()
+    into.copy(mesh.matrix).invert().multiply(u.matrix)
+    const a = u.geometry.attributes
+    for (let i = 0; i < a.position.count; i++) {
+      v.fromBufferAttribute(a.position, i).applyMatrix4(into)
+      at.push(v.x, v.y, v.z)
+      for (let k = 0; k < 4; k++) {
+        bones.push(a.skinIndex.getComponent(i, k))
+        weights.push(a.skinWeight.getComponent(i, k))
+      }
+      top = Math.max(top, v.y)
+    }
+  }
+  return { at, bones, weights, top }
+}
+
+/**
+ * The four points of `at` (x, y, z after each other) nearest to (x, y, z): their indices into
+ * `near`, and into `share` how much each counts (by inverse distance, summing to 1).
+ */
+function nearest4(at: number[], x: number, y: number, z: number, near: number[], share: number[]): void {
+  share.fill(Infinity)
+  for (let j = 0; j < at.length / 3; j++) {
+    const d = (at[j * 3] - x) ** 2 + (at[j * 3 + 1] - y) ** 2 + (at[j * 3 + 2] - z) ** 2
+    if (d >= share[3]) continue
+    let k = 3
+    while (k > 0 && share[k - 1] > d) {
+      share[k] = share[k - 1]
+      near[k] = near[k - 1]
+      k--
+    }
+    share[k] = d
+    near[k] = j
+  }
+  let sum = 0
+  for (let k = 0; k < 4; k++) {
+    share[k] = 1 / (Math.sqrt(share[k]) + 1e-4)
+    sum += share[k]
+  }
+  for (let k = 0; k < 4; k++) share[k] /= sum
+}
+
+/**
+ * The points of `at` within `radius` of (x, y, z), each counting less further off (summing to 1):
+ * pushed onto `near` and `share` (cleared first). With none that close, the nearest four.
+ */
+function around(at: number[], x: number, y: number, z: number, radius: number, near: number[], share: number[]): void {
+  near.length = 0
+  share.length = 0
+  let sum = 0
+  for (let j = 0; j < at.length / 3; j++) {
+    const d = Math.sqrt((at[j * 3] - x) ** 2 + (at[j * 3 + 1] - y) ** 2 + (at[j * 3 + 2] - z) ** 2)
+    if (d >= radius) continue
+    const w = (1 - d / radius) ** 2
+    near.push(j)
+    share.push(w)
+    sum += w
+  }
+  if (!near.length) {
+    near.push(0, 0, 0, 0)
+    share.push(0, 0, 0, 0)
+    nearest4(at, x, y, z, near, share)
+    return
+  }
+  for (let k = 0; k < share.length; k++) share[k] /= sum
+}
+
+/**
+ * The women's skirt hangs from the pelvis, the thighs taking over a little towards its hem
+ * (tools/blender/make_player.py, add_skirt). The pelvis tips far forward in a crouch, and the back
+ * of the skirt with it: it kinked out stiffly behind the hips instead of lying over the seat. The
+ * seat of the shorts under it moves mostly with the thighs (the skin's weights). So the back of
+ * the skirt takes as much thigh as the seat has under it (when that is more than its own), over
+ * SKIRT_BACK round its middle; the front keeps its own (taking the shorts' weights there tore it
+ * between the legs). The thighs share it smoothly from side to side, as before.
+ */
+function skirtFollowsSeat(skirt: THREE.SkinnedMesh): void {
+  const g = skirt.geometry
+  if (g.userData.followsSeat) return
+  const under = clothUnder(skirt, /^kit_shorts/)
+  const names = skirt.skeleton?.bones.map((b) => b.name) ?? []
+  const pelvis = names.indexOf('pelvis')
+  const left = names.indexOf('thigh_l')
+  const right = names.indexOf('thigh_r')
+  if (!under || pelvis < 0 || left < 0 || right < 0) return
+  const thigh = (bone: number) => bone === left || bone === right
+  const pos = g.attributes.position
+  const skinIndex = g.attributes.skinIndex
+  const skinWeight = g.attributes.skinWeight
+  let cx = 0
+  let cz = 0
+  for (let i = 0; i < pos.count; i++) {
+    cx += pos.getX(i) / pos.count
+    cz += pos.getZ(i) / pos.count
+  }
+  const near = [0, 0, 0, 0]
+  const share = [0, 0, 0, 0]
+  const legs: number[] = []
+  for (let i = 0; i < pos.count; i++) {
+    const z = pos.getZ(i)
+    let own = 0
+    for (let k = 0; k < 4; k++) if (thigh(skinIndex.getComponent(i, k))) own += skinWeight.getComponent(i, k)
+    // (The model faces +z: the back is towards -z.)
+    const back = THREE.MathUtils.clamp((cz - z) / SKIRT_BACK + 0.5, 0, 1)
+    let seat = 0
+    if (back > 0) {
+      nearest4(under.at, pos.getX(i), pos.getY(i), z, near, share)
+      for (let k = 0; k < 4; k++) for (let c = 0; c < 4; c++) if (thigh(under.bones[near[k] * 4 + c])) seat += under.weights[near[k] * 4 + c] * share[k]
+    }
+    legs.push(Math.min(1, own + Math.max(0, seat - own) * back))
+  }
+  // Averaged over SKIRT_BLUR round each point: the seat's weights change sharply at the cleft,
+  // and the skirt over it followed it in a dent.
+  const blurred = legs.map((_, i) => {
+    let sum = 0
+    let n = 0
+    for (let j = 0; j < pos.count; j++) {
+      const d = (pos.getX(j) - pos.getX(i)) ** 2 + (pos.getY(j) - pos.getY(i)) ** 2 + (pos.getZ(j) - pos.getZ(i)) ** 2
+      if (d > SKIRT_BLUR * SKIRT_BLUR) continue
+      sum += legs[j]
+      n++
+    }
+    return sum / n
+  })
+  for (let i = 0; i < pos.count; i++) {
+    const leg = blurred[i]
+    const side = THREE.MathUtils.clamp((pos.getX(i) - cx) / 0.15, -1, 1)
+    skinIndex.setXYZW(i, pelvis, left, right, 0)
+    skinWeight.setXYZW(i, 1 - leg, leg * (0.5 + 0.5 * side), leg * (0.5 - 0.5 * side), 0)
+  }
+  skinIndex.needsUpdate = true
+  skinWeight.needsUpdate = true
+  g.userData.followsSeat = true
+}
+
+/**
+ * The shirt's lower part hangs over the shorts (or the skirt), a few centimetres outside them
+ * (tools/blender/make_player.py, clear_hem). But it took its skin weights from the skin under it,
+ * blurred (hem_weights), and the shorts theirs unblurred: when the hips bent deep the shorts moved
+ * further back and down than the shirt over them and poked through its lower edge in ragged bits
+ * over the backside. So there each shirt vertex takes the weights of the cloth under it (of the
+ * shorts' and skirt's vertices within HEM_REACH, the nearer counting more: averaged that wide, so
+ * neighbouring points of the hem don't take different sides of the seat and pull it into tabs),
+ * fully from HEM_FOLLOW below the shorts' top down and blending back to its own above: the two
+ * then move together and the gap between them stays.
+ */
+function shirtFollowsShorts(shirt: THREE.SkinnedMesh): void {
+  const g = shirt.geometry
+  if (g.userData.followsShorts) return
+  const under = clothUnder(shirt, /^kit_(shorts|skirt)/)
+  if (!under) return
+  const pos = g.attributes.position
+  const skinIndex = g.attributes.skinIndex
+  const skinWeight = g.attributes.skinWeight
+  const near: number[] = []
+  const share: number[] = []
+  const mix = new Map<number, number>()
+  for (let i = 0; i < pos.count; i++) {
+    const y = pos.getY(i)
+    const t = THREE.MathUtils.clamp((under.top - y) / HEM_FOLLOW, 0, 1)
+    if (t <= 0) continue
+    around(under.at, pos.getX(i), y, pos.getZ(i), HEM_REACH, near, share)
+    mix.clear()
+    const add = (bone: number, w: number) => {
+      if (w > 0) mix.set(bone, (mix.get(bone) ?? 0) + w)
+    }
+    for (let c = 0; c < 4; c++) add(skinIndex.getComponent(i, c), skinWeight.getComponent(i, c) * (1 - t))
+    for (let k = 0; k < near.length; k++) for (let c = 0; c < 4; c++) add(under.bones[near[k] * 4 + c], under.weights[near[k] * 4 + c] * share[k] * t)
+    // The four strongest bones, normalised.
+    const best = [...mix].sort((p, q) => q[1] - p[1]).slice(0, 4)
+    const total = best.reduce((sum, e) => sum + e[1], 0)
+    for (let c = 0; c < 4; c++) {
+      skinIndex.setComponent(i, c, best[c]?.[0] ?? 0)
+      skinWeight.setComponent(i, c, best[c] ? best[c][1] / total : 0)
+    }
+  }
+  skinIndex.needsUpdate = true
+  skinWeight.needsUpdate = true
+  g.userData.followsShorts = true
 }
 
 /**
@@ -558,6 +786,8 @@ function dressRealPart(t: RealTemplate, kind: 'male' | 'female', look: RealLook,
     // Keepers wear padded pants instead.
     if (look.keeper) return 'drop'
     mesh.material = new THREE.MeshStandardMaterial({ color: look.shorts, roughness: 0.8, side: THREE.DoubleSide, emissive: look.glow ? new THREE.Color(look.shorts).multiplyScalar(0.85) : 0x000000 })
+    // Its inside darker (playerlight.ts): in the shade of the cloth where the hem lifts.
+    mesh.material.userData[INSIDE] = SKIRT_INSIDE
     mesh.castShadow = true
     return 'kit'
   }

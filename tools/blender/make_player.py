@@ -886,6 +886,12 @@ def add_skirt(rig, body):
     hem = calf.z + (thigh[0].z - calf.z) * 0.6
     mw = body.matrix_world
     ws = [mw @ v.co for v in body.data.vertices]
+    # The skin under the shorts and the shirt is gone by now (make_kit): measured there, the top
+    # half of the skirt had no width and closed into a point in front, and the bottom half's top
+    # stood out round the hips as a flat ring. The shorts lie on the skin there: measure them too.
+    shorts = bpy.data.objects.get("kit_shorts")
+    if shorts:
+        ws += [shorts.matrix_world @ v.co for v in shorts.data.vertices]
     centre_y = sum(w.y for w in ws if abs(w.z - pelvis.z) < 0.02) / max(1, sum(1 for w in ws if abs(w.z - pelvis.z) < 0.02))
     around, rows = 48, 10
     heights = [waist + (hem - waist) * k / (rows - 1) for k in range(rows)]
