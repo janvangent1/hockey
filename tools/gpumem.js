@@ -6,6 +6,7 @@
  *   gpuMemory()        totals by kind, and the largest live textures and buffers (MB)
  *   gpuMemory(true)    the same with the call stack that made each of them
  *   gpuPipelines()     render pipelines (programs) made so far, at once and in the background
+ *   gpuPipelinesSince(stacks)  the ones made at once since the last call: how long each took
  *
  * Only what the page asks WebGPU for: not the browser's own copies, staging memory or the
  * canvas's pictures (those show in the card's total, e.g. headless.mjs --vram).
@@ -60,10 +61,19 @@
   }
   // Programs (pipelines) made: right away (the page waits for them) or in the background.
   const pipelines = { sync: 0, async: 0 }
+  const made = []
   const createRenderPipeline = GPUDevice.prototype.createRenderPipeline
   GPUDevice.prototype.createRenderPipeline = function (d) {
     pipelines.sync++
-    return createRenderPipeline.call(this, d)
+    const t0 = performance.now()
+    const p = createRenderPipeline.call(this, d)
+    made.push({ ms: performance.now() - t0, label: d.label || '', vs: d.vertex?.module?.label || '', fs: d.fragment?.module?.label || '', targets: (d.fragment?.targets || []).map((t) => t.format).join('+'), samples: d.multisample?.count || 1, stack: who() })
+    return p
+  }
+  /** The pipelines made right away since the last call, with what they were for (and the stacks). */
+  window.gpuPipelinesSince = (stacks = false) => {
+    const list = made.splice(0)
+    return list.map((m) => `${m.ms.toFixed(0)} ms ${m.label} ${m.vs}/${m.fs} -> ${m.targets} x${m.samples}${stacks ? ' @ ' + m.stack : ''}`).join('\n')
   }
   const createRenderPipelineAsync = GPUDevice.prototype.createRenderPipelineAsync
   GPUDevice.prototype.createRenderPipelineAsync = function (d) {

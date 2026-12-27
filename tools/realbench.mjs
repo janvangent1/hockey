@@ -23,6 +23,7 @@
  * moment per scene and every quality level is drawn in turn (O/P) and saved: the same moment, the
  * same camera, so only the level differs. DIR/photo-<size>-<scene>-q<level>.png.
  *
+ * --stale (with --check): start as a returning visitor with level 2 saved and old slow-match marks.
  * --check: the start check (render/calibrate.ts) as on a first visit: the level it picks and what it
  * measured, then the match view's time per picture at every level (window.measureLevels).
  *
@@ -39,7 +40,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms))
-const opts = { browser: 'edge', url: '', sizes: '1280x720,1920x1080,2560x1440,full', levels: 'ultra,0,1,2,3', auto: 0, out: '', shots: false, headless: false, cycle: 0, photos: false, check: false, scenes: 'opstelling,spel,herhaling', flags: [] }
+const opts = { browser: 'edge', url: '', sizes: '1280x720,1920x1080,2560x1440,full', levels: 'ultra,0,1,2,3', auto: 0, out: '', shots: false, headless: false, cycle: 0, photos: false, check: false, stale: false, scenes: 'opstelling,spel,herhaling', flags: [] }
 for (let i = 2; i < process.argv.length; i++) {
   const a = process.argv[i]
   const v = () => process.argv[++i]
@@ -54,6 +55,7 @@ for (let i = 2; i < process.argv.length; i++) {
   else if (a === '--cycle') opts.cycle = Number(v())
   else if (a === '--photos') opts.photos = true
   else if (a === '--check') opts.check = true
+  else if (a === '--stale') opts.stale = true
   else if (a === '--scenes') opts.scenes = v()
   else if (a === '--flag') opts.flags.push(v())
   else throw new Error(`unknown option ${a}`)
@@ -420,7 +422,22 @@ async function startCheck(b, size) {
 
 async function checkRun(b, size) {
   await load(b, 'auto')
+  if (opts.stale) {
+    // A returning visitor: level 2 saved and slow-match marks on 0 and 1 from an hour ago.
+    await b.eval(`(() => { localStorage.setItem('fieldhockey.quality', '2'); localStorage.setItem('fieldhockey.qualityFails', JSON.stringify({ 0: Date.now() - 3600000, 1: Date.now() - 3600000 })); return true })()`)
+    await load(b, 'auto')
+  }
   const check = await startCheck(b, size)
+  if (opts.shots) {
+    // What a visitor sees right after the check: the menu over the stadium, then the match start.
+    const tag = `${b.name}-${size}-check`
+    await sleep(1000)
+    await b.shot(join(OUT, `${tag}-menu.png`))
+    await b.eval(`__bench.key('Enter', 'Enter')`)
+    await waitFor(b, `window.match.introAt >= 0`, 8000)
+    await sleep(2500)
+    await b.shot(join(OUT, `${tag}-match.png`))
+  }
   const all = JSON.parse(await b.eval(`measureLevels([-1, 0, 1, 2, 3, 4, 5, 6, 7]).then((r) => JSON.stringify(r))`))
   const line = Object.entries(all).sort((a, b) => a[0] - b[0]).map(([l, ms]) => `${l < 0 ? 'ultra' : l}: ${ms.toFixed(1)}`).join(' · ')
   console.log(`${b.name} ${size} per level (ms per picture): ${line}`)

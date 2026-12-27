@@ -959,6 +959,46 @@ function rebuildForQuality(): void {
 const qualityToast = document.createElement('div')
 qualityToast.className = 'qtoast'
 app.appendChild(qualityToast)
+
+/*
+ * The graphics card stopped drawing for this page (WebGPU device lost, WebGL context lost: a
+ * driver reset, the card's memory full while other programs hold much of it). Nothing it drew
+ * comes back, so the menu stood over a black screen. Load the page again, which starts the card
+ * afresh; lost again within two minutes of that, WebGPU gives way to WebGL, and if that is lost
+ * too, the player is told.
+ */
+const CARD_LOST_KEY = 'fieldhockey.cardLostAt'
+function cardLost(what: string): void {
+  console.error(`The graphics card stopped drawing (${what}).`)
+  let before = 0
+  try {
+    before = Number(sessionStorage.getItem(CARD_LOST_KEY) ?? 0)
+    sessionStorage.setItem(CARD_LOST_KEY, String(Date.now()))
+  } catch {
+    before = Date.now()
+  }
+  if (Date.now() - before > 120000) {
+    location.reload()
+    return
+  }
+  if (GFX.webgpu) {
+    fallBackToWebgl(new Error(what))
+    return
+  }
+  qualityToast.textContent = 'De grafische kaart is gestopt met tekenen. Herlaad de pagina (F5).'
+  qualityToast.classList.remove('show')
+  qualityToast.classList.add('stay')
+}
+if (GFX.webgpu) {
+  const r = renderer as unknown as { onDeviceLost: (info: { message?: string; reason?: string | null }) => void }
+  const report = r.onDeviceLost.bind(r)
+  r.onDeviceLost = (info) => {
+    report(info)
+    cardLost(`WebGPU: ${info.reason ?? ''} ${info.message ?? ''}`.trim())
+  }
+} else {
+  canvas.addEventListener('webglcontextlost', () => cardLost('WebGL context lost'))
+}
 // A first visit on a weaker chip (built into the processor, a phone or tablet) starts at a level it
 // can hold (render/gpu.ts firstQualityLevel) rather than at full detail, so the first minute of
 // play is not spent stuttering down to it.
@@ -1107,6 +1147,22 @@ function cardDone(): Promise<unknown> {
 }
 
 /**
+ * A measuring round that takes longer than this gives up (the check then fails and the quality
+ * adapts while playing): the frame loop waits while it measures, so a round that never finished
+ * (a card that stopped answering, a hidden window) left the screen frozen, black after a resize.
+ */
+const ROUND_LIMIT_MS = 3000
+function within<T>(p: Promise<T>): Promise<T> {
+  let timer = 0
+  return Promise.race([
+    p,
+    new Promise<never>((_, reject) => {
+      timer = window.setTimeout(() => reject(new Error(`a measuring round took over ${ROUND_LIMIT_MS} ms`)), ROUND_LIMIT_MS)
+    }),
+  ]).finally(() => clearTimeout(timer))
+}
+
+/**
  * The match view's time per picture at the current level (ms): a few rounds, each drawing the match
  * view three times and the menu's own picture once in one frame (so the screen keeps showing the
  * menu's view), then waiting for the card. The first round prepares what the view still needs and
@@ -1119,8 +1175,8 @@ async function measurePicture(): Promise<number> {
   try {
     checkCamera.update(match, 0)
     for (let round = 0; round < 6; round++) {
-      await cardDone()
-      const ms = await new Promise<number>((resolve, reject) => {
+      await within(cardDone())
+      const ms = await within(new Promise<number>((resolve, reject) => {
         requestAnimationFrame(() => {
           const pos = cam.position.clone()
           const turn = cam.quaternion.clone()
@@ -1150,7 +1206,7 @@ async function measurePicture(): Promise<number> {
             reject(err)
           }
         })
-      })
+      }))
       if (round > 0) times.push(ms)
     }
   } finally {
@@ -1319,17 +1375,49 @@ function withCarry(actions: InputActions): InputActions {
   }
 }
 
+/** Errors reported from failed frames so far (only the first few go to the console). */
+let frameErrors = 0
 function frame(now: number): void {
+  // One picture that fails must not stop the game for good (a frozen screen, black after the next
+  // resize): report it and carry on with the next frame.
+  try {
+    drawFrame(now)
+  } catch (err) {
+    if (frameErrors++ < 5) console.error('A frame failed; carrying on with the next one.', err)
+    resetRenderer()
+  }
+  requestAnimationFrame(frame)
+}
+
+/**
+ * Put the renderer back as it is between frames after a picture broke off halfway. three.js sets
+ * these during a picture and puts them back at its end: left as they were, the next pictures drew
+ * into the output target they also read from (WebGPU refuses every one of them) without tone
+ * mapping, a dark or black screen for good.
+ */
+function resetRenderer(): void {
+  try {
+    const r = renderer as unknown as { _currentRenderContext?: unknown; _currentRenderObjectFunction?: unknown }
+    if (GFX.webgpu) {
+      r._currentRenderContext = null
+      r._currentRenderObjectFunction = null
+    }
+    renderer.setRenderTarget(null)
+    renderer.toneMapping = THREE.NeutralToneMapping
+    renderer.outputColorSpace = THREE.SRGBColorSpace
+    renderer.xr.enabled = false
+    // A time query begun for the broken picture (WebGL) is closed.
+    post.gpu.end()
+  } catch (err) {
+    console.error('Could not reset the renderer after a failed frame.', err)
+  }
+}
+
+function drawFrame(now: number): void {
   // The start check is drawing its own pictures (see measurePicture).
-  if (measuring) {
-    requestAnimationFrame(frame)
-    return
-  }
+  if (measuring) return
   // Slowest devices: draw every other screen refresh (the match still runs at full speed).
-  if (!quality.shouldDraw(now)) {
-    requestAnimationFrame(frame)
-    return
-  }
+  if (!quality.shouldDraw(now)) return
   const frameMs = now - last
   const t0 = performance.now()
   const dt = Math.min(0.05, (now - last) / 1000) * debug.timeScale
@@ -1360,7 +1448,6 @@ function frame(now: number): void {
     perf.report(now, frameMs, t1 - t0, performance.now() - t1, 0)
     qualityTick()
     if (g.menuMode === null) quality.sample(now, frameMs, post.gpu.ms)
-    requestAnimationFrame(frame)
     return
   }
   if (!two) aimWithMouse(g, actions)
@@ -1515,7 +1602,6 @@ function frame(now: number): void {
   perf.report(now, frameMs, t1 - t0, t2 - t1, playersMs)
   qualityTick()
   if (g.menuMode === null) quality.sample(now, frameMs, post.gpu.ms)
-  requestAnimationFrame(frame)
 }
 
 // The page opens on the start menu: begin straight in the aerial view. WebGPU starts in the

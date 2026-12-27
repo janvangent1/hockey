@@ -1777,6 +1777,11 @@ body.training .status {
   animation: qtoast 3.5s ease forwards;
 }
 
+.qtoast.stay {
+  opacity: 1;
+  z-index: 50;
+}
+
 @keyframes qtoast {
   0% { opacity: 0; }
   10% { opacity: 1; }
