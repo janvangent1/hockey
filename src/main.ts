@@ -1051,7 +1051,9 @@ function startCheck(): void {
     start: Math.max(best, quality.level),
     best,
     worst: MAX_QUALITY_LEVEL,
-    allowed: (level) => !quality.failedLately(level),
+    // Every level: it decides on what it measures now, with its own room to spare, not on a
+    // level having been too slow in an earlier match (see quality.calibrated).
+    allowed: () => true,
     stepUpCost: (level) => (level < 0 ? ultraCost(basePixelRatio, ultraRatio()) : STEP_UP_COST[level] ?? 1.3),
     apply: (level) => quality.preview(level, performance.now()),
     settled: () => !drawPending(),

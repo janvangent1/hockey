@@ -490,12 +490,24 @@ export class AutoQuality {
     if (level !== this.level) this.set(level, now, false)
   }
 
-  /** The start check chose `level` (`note`: what it measured, for the diagnostics line). */
+  /**
+   * The start check chose `level` (`note`: what it measured, for the diagnostics line). It measured
+   * the card as it is now: a level it found fitting, and every cheaper one, is no longer held
+   * against this device for having been too slow in an earlier match (e.g. with other programs
+   * filling the card then), which had kept the next visits low for a day.
+   */
   calibrated(level: number, now: number, note: string): void {
     this.trial = null
     this.probe = null
     this.fastWindows = 0
     this.reason = note
+    for (const lv of [...this.fails.keys()]) {
+      if (lv < level) continue
+      this.fails.delete(lv)
+      this.blockedUntil.delete(lv)
+      this.retryWait.delete(lv)
+      this.rememberFail(lv, false)
+    }
     if (level !== this.level) this.set(level, now)
     else this.storage.setItem(STORAGE_KEY, String(level))
   }

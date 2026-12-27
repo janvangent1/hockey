@@ -744,4 +744,17 @@ function qualityChecks(failures: string[]): void {
     check('quality: P steps down by hand to the lowest level', worst === MAX_QUALITY_LEVEL, failures)
     check('quality: a level chosen by hand is kept while slow and not saved', q.level === chosen && q.manual && store.get('fieldhockey.quality') === '1', failures)
   }
+  {
+    // Levels too slow in an earlier match (other programs filled the card then): the start check
+    // measures the card as it is now, and a level it picks is no longer held against the device.
+    const store = new Map<string, string>([
+      ['fieldhockey.quality', '2'],
+      ['fieldhockey.qualityFails', JSON.stringify({ 0: Date.now(), 1: Date.now() })],
+    ])
+    const storage = { getItem: (k: string) => store.get(k) ?? null, setItem: (k: string, v: string) => void store.set(k, v), removeItem: (k: string) => void store.delete(k) }
+    const q = new AutoQuality({ apply: () => {}, notify: () => {}, ultraCost: () => 1.2 }, true, { storage, search: '', now: 0 })
+    const before = q.failedLately(0) && q.failedLately(1)
+    q.calibrated(0, 1000, 'test')
+    check('quality: the start check clears earlier slow-match marks for the level it picks and cheaper ones', before && !q.failedLately(0) && !q.failedLately(1) && q.level === 0 && !store.has('fieldhockey.qualityFails'), failures)
+  }
 }
