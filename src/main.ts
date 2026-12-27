@@ -202,7 +202,13 @@ function shadeGround(): void {
 }
 /** Build the stadium (or hall) again, e.g. for another opponent's colours, the other field or the weather. */
 function rebuildWorld(opponent: OpponentTeam): void {
-  world.dispose()
+  const old = world
+  old.dispose()
+  // Programs still being prepared for the old stadium (warmUp) upload its textures as they go,
+  // after it was taken down: those stayed on the card for good (a second copy of the pitch's
+  // 4096 texture, 50 MB, when the realistic scenery arrived during the first one). Once they are
+  // done it is taken down once more, which frees whatever they put back.
+  if (compiling.size) void Promise.allSettled([...compiling]).then(() => old.dispose())
   world = buildWorld(scene, opponent)
   setKeyLight(scene)
   shadeDue = true
@@ -219,6 +225,8 @@ function rebuildWorld(opponent: OpponentTeam): void {
  */
 let warming = 0
 let warmUntil = 0
+/** The program preparations still running (see rebuildWorld). */
+const compiling = new Set<Promise<unknown>>()
 function warmUp(): void {
   // A second later: new bodies come in a few per frame (actors.ts), and the drone camera of the
   // menu then shows each player as the model it will have.
@@ -227,10 +235,19 @@ function warmUp(): void {
   if (!r.compileAsync) return
   warming++
   warmUntil = performance.now() + 6000
-  r.compileAsync(scene, camera.camera)
+  // Into the picture chain's scene target (render/post.ts compileTarget): the same programs, and
+  // no output target of the renderer's own made for it.
+  const target = post.compileTarget
+  const before = renderer.getRenderTarget()
+  if (target) renderer.setRenderTarget(target as THREE.WebGLRenderTarget)
+  const job = r.compileAsync(scene, camera.camera)
+  if (target) renderer.setRenderTarget(before)
+  compiling.add(job)
+  job
     .catch(() => {})
     .finally(() => {
       warming = Math.max(0, warming - 1)
+      compiling.delete(job)
     })
 }
 /** Still compiling: skip drawing this frame (the last picture stays). */

@@ -18,6 +18,9 @@
  * --seed N makes Math.random a fixed sequence from the page's first script on (comparable
  * screenshots before and after a change: same teams, same line-up).
  *
+ * --init FILE runs the script in FILE in the page before any of its own (e.g. tools/gpumem.js, which
+ * keeps count of what WebGPU puts on the graphics card: window.gpuMemory()).
+ *
  * --mobile acts as a phone: the --size viewport (e.g. --size 390x844 or 844x390), sharp pixels and a
  * touch screen, so the game shows its touch layout. A --click is then a tap.
  *
@@ -30,6 +33,8 @@
  *   --measure S       measure for S seconds: drawn frames, main-thread load, CPU of the browser
  *   --profile S       record the page's JavaScript for S seconds and list the functions that took
  *                     the most time (readable names with the Vite dev server: --url)
+ *   --vram LABEL      print the graphics card's memory in use (NVIDIA, nvidia-smi), and how much
+ *                     more than before the browser started: what the page holds on the card
  *
  * The browser runs on the graphics card. It never gets --disable-gpu: that makes the browser draw
  * on the processor, which takes about the whole CPU of this PC at a quarter of the frame rate.
@@ -51,11 +56,21 @@ const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 const LIGHT = { kwaliteit: '6', fps: '30' }
 const SOFTWARE = /swiftshader|llvmpipe|basic render|software/i
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms))
+/** The graphics card's memory in use (MiB, the whole card, every program), or null without nvidia-smi. */
+function vram() {
+  try {
+    return Number(execFileSync('nvidia-smi', ['--query-gpu=memory.used', '--format=csv,noheader,nounits'], { encoding: 'utf8' }).split('\n')[0])
+  } catch {
+    return null
+  }
+}
+/** Before the browser starts (see --vram). */
+const VRAM_START = process.argv.includes('--vram') ? vram() : null
 
 // ------------------------------------------------------------------ arguments
 
-const opts = { url: '', full: false, uncapped: false, size: '1280x720', mobile: false, allowSoftware: false, seed: '', steps: [] }
-const STEP_ARGS = new Set(['--wait', '--click', '--key', '--eval', '--shot', '--measure', '--profile'])
+const opts = { url: '', full: false, uncapped: false, size: '1280x720', mobile: false, allowSoftware: false, seed: '', init: '', steps: [] }
+const STEP_ARGS = new Set(['--wait', '--click', '--key', '--eval', '--shot', '--measure', '--profile', '--vram'])
 {
   const argv = process.argv.slice(2)
   for (let i = 0; i < argv.length; i++) {
@@ -70,6 +85,7 @@ const STEP_ARGS = new Set(['--wait', '--click', '--key', '--eval', '--shot', '--
     else if (a === '--allow-software') opts.allowSoftware = true
     else if (a === '--mobile') opts.mobile = true
     else if (a === '--seed') opts.seed = value()
+    else if (a === '--init') opts.init = value()
     else if (a === '--uncapped') opts.uncapped = true
     else if (STEP_ARGS.has(a)) opts.steps.push([a.slice(2), value()])
     else if (a === '--help' || a === '-h') {
@@ -345,6 +361,7 @@ async function main() {
     const source = `{ let a = ${Number(opts.seed) >>> 0}; Math.random = () => { a = (a + 0x6d2b79f5) | 0; let t = Math.imul(a ^ (a >>> 15), 1 | a); t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t; return ((t ^ (t >>> 14)) >>> 0) / 4294967296 } }`
     await page.send('Page.addScriptToEvaluateOnNewDocument', { source })
   }
+  if (opts.init) await page.send('Page.addScriptToEvaluateOnNewDocument', { source: readFileSync(opts.init, 'utf8') })
   console.log(`open ${url}`)
   await page.send('Page.navigate', { url })
   for (let i = 0; i < 120; i++) {
@@ -366,6 +383,10 @@ async function main() {
     else if (kind === 'eval') console.log(`eval: ${JSON.stringify(await page.eval(value))}`)
     else if (kind === 'measure') await measure(page, Number(value))
     else if (kind === 'profile') await profileJs(page, Number(value))
+    else if (kind === 'vram') {
+      const now = vram()
+      console.log(`vram ${value}: ${now ?? 'n/a'} MiB${now !== null && VRAM_START !== null ? ` (+${now - VRAM_START} since start)` : ''}`)
+    }
     else if (kind === 'shot') {
       const data = (await page.send('Page.captureScreenshot', { format: 'png' })).data
       writeFileSync(value, Buffer.from(data, 'base64'))

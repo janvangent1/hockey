@@ -139,7 +139,32 @@ function gradeWebglMaterials(): void {
 export interface PostChain {
   /** Draw a picture with this configuration; `focus` is the distance to keep sharp (m). */
   render(config: PostConfig, focus: number): void
+  /** Where the scene is drawn (its colour format, samples and depth), once it has been drawn. */
+  readonly sceneTarget: THREE.RenderTarget | null
   dispose(): void
+}
+
+/**
+ * WebGPU three.js draws a picture with tone mapping into an output target of its own (canvas-sized,
+ * half-float colour and depth, with the MSAA samples: 245 MB at 3440x1440) and then onto the
+ * screen. The chain draws the scene into its own pass and tone-maps in its final pass, so that
+ * target is only made by the first pictures before the chain has loaded, and by preparing programs
+ * without a target, and was then kept for good: freed here (whenever it turns up while the chain
+ * draws; a cheap check of a map).
+ */
+function freeOutputTarget(renderer: THREE.WebGLRenderer): void {
+  const r = renderer as unknown as { _frameBufferTargets?: Map<unknown, THREE.RenderTarget>; _quadCache?: Map<unknown, { quad: { material: THREE.Material } }> }
+  const targets = r._frameBufferTargets
+  if (!targets || targets.size === 0) return
+  for (const [key, target] of targets) {
+    target.dispose()
+    targets.delete(key)
+    const quad = r._quadCache?.get(target)
+    if (quad) {
+      quad.quad.material.dispose()
+      r._quadCache?.delete(target)
+    }
+  }
 }
 
 /**
@@ -214,6 +239,16 @@ export class Post {
       this.renderer.render(this.scene, this.camera)
     }
     this.gpu.end()
+    if (this.chain && needsChain) freeOutputTarget(this.renderer)
+  }
+
+  /**
+   * The target to prepare programs for (renderer.compileAsync, main.ts warmUp): the chain's scene
+   * pass once there is one, so the renderer needn't make its own output target for it (see
+   * freeOutputTarget). Null until then, and on WebGL.
+   */
+  get compileTarget(): THREE.RenderTarget | null {
+    return this.chain?.sceneTarget ?? null
   }
 
   /** The passes are a separate download, fetched the first time one is needed. */
