@@ -1,6 +1,6 @@
 import * as THREE from 'three'
 import { applyBake, exportBakeGroups } from './baked'
-import { shadeGround } from './groundshade'
+import { shadeGround, type SunAt } from './groundshade'
 import { followSurface, surface } from './surfaces'
 import { GFX } from './gfx'
 import { isTouchDevice } from '../input/touch'
@@ -53,6 +53,11 @@ export interface World {
    * Resolves whether it did.
    */
   shadeGround(renderer: THREE.WebGLRenderer): Promise<boolean>
+  /**
+   * How much of the sun reaches a point (x, height y, z), 0 to 1, from the stadium's shadows
+   * thrown on the pitch (groundshade.ts); 1 until they are drawn and when there are none.
+   */
+  sunAt(x: number, y: number, z: number): number
 }
 
 /**
@@ -362,6 +367,7 @@ export function buildWorld(scene: THREE.Scene, opponent: OpponentTeam): World {
   // Players are wet in the rain (wetness.ts); checked now and then, as players come and go.
   const wet = !MODE.indoor && WEATHER.rain
   let wetCheck = 0
+  let sunAt: SunAt | null = null
   return {
     root,
     courts: { tennis: [...COURT_SPOTS.tennis], padel: [...COURT_SPOTS.padel] },
@@ -438,7 +444,14 @@ export function buildWorld(scene: THREE.Scene, opponent: OpponentTeam): World {
       // Only a clear sky's sun throws clear shadows (the floodlights at night many faint ones).
       if (MODE.indoor || glow || WEATHER.night || WEATHER.rain || WEATHER.cloudy || shaded) return Promise.resolve(false)
       shaded = true
-      return shadeGround(renderer, root, sun, { pitch: { texture: pitchMap, length: PITCH.length, width: PITCH.width }, runoff: { mesh: runoff, length: runoffSize[0], width: runoffSize[1] } }, `${WEATHER.id}|${realProps() !== null}`, () => disposed)
+      return shadeGround(renderer, root, sun, { pitch: { texture: pitchMap, length: PITCH.length, width: PITCH.width }, runoff: { mesh: runoff, length: runoffSize[0], width: runoffSize[1] } }, `${WEATHER.id}|${realProps() !== null}`, () => disposed).then((at) => {
+        if (at) sunAt = at
+        return at !== null
+      })
+    },
+    sunAt(x, y, z) {
+      // The shadows' own strength (fainter under a grey sky) as on the real-time ones.
+      return sunAt ? 1 - sun.shadow.intensity * (1 - sunAt(x, y, z)) : 1
     },
     dispose() {
       disposed = true

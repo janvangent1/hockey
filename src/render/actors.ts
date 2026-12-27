@@ -11,6 +11,7 @@ import { bodyDetail, FAR_LOD_LEVEL, NO_SHADOW_LEVEL } from './quality'
 import { ShadowProxy } from './shadowproxy'
 import { InstanceBatch } from './batch'
 import { blobTexture, identityOf, Rig, sunShadowTexture } from './rig'
+import { SUNLIT } from './playerlight'
 import { keyLight } from './playerlight'
 import { FLUO, glowing } from './glow'
 import { Spray } from './spray'
@@ -500,6 +501,7 @@ export class Actors {
       rig.setMask(match.isMasked(i))
       rig.body?.setDetail(d2 < this.detailRange * this.detailRange)
       this.shadowProxy(rig.body, rig.model, p.role === 'GK' ? 'keeper' : 'player', d2)
+      rig.root.userData[SUNLIT] = this.sunAt(p.x, CHEST, p.z)
       const stick = this.stickOf.get(rig)
       if (stick) {
         // The stick's place in the world: its holder in the player's frame (rolled in a keeper's
@@ -612,6 +614,13 @@ export class Actors {
       const d2 = this.camPos.distanceToSquared(u.root.position)
       u.body.setDetail(d2 < this.detailRange * this.detailRange)
       this.shadowProxy(u.body, u.model, 'umpire', d2)
+      u.root.userData[SUNLIT] = this.sunAt(u.root.position.x, CHEST, u.root.position.z)
     }
   }
+
+  /** How much sun reaches a point (main.ts: the stadium's shadows, world.ts `sunAt`). */
+  sunAt: (x: number, y: number, z: number) => number = () => 1
 }
+
+/** The height (m) at which a figure counts as in the sun or in the stadium's shadow. */
+const CHEST = 1.1

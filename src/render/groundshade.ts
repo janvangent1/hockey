@@ -118,33 +118,65 @@ export interface GroundShadeTarget {
   runoff: { mesh: THREE.Mesh; length: number; width: number }
 }
 
+/** A shadow picture, and how lit each of its pixels is (0 in full shadow, 1 in the sun). */
+interface Drawn {
+  canvas: HTMLCanvasElement
+  lit: Float32Array
+}
+
 /**
  * The shadow pictures drawn so far, by what they were drawn for (the weather, the scenery; a few,
- * 2.6 MB each): a stadium built again for another opponent or quality level has the same
+ * 5 MB each): a stadium built again for another opponent or quality level has the same
  * shadows, and only paints them.
  */
-const drawn = new Map<string, HTMLCanvasElement>()
+const drawn = new Map<string, Drawn>()
+
+/** How much of the sun reaches a point above the ground, from the stadium's shadows (see `sunAt`). */
+export type SunAt = (x: number, y: number, z: number) => number
 
 /**
  * Throw the stadium's shadows onto the turf and the run-off (see the top). `root` holds the
  * stadium; everything else in the scene (the players, the ball) is left out. `key` names what the
- * shadows depend on (see `drawn`). Resolves false when `stale()` says the stadium was taken down
- * meanwhile (nothing changed then).
+ * shadows depend on (see `drawn`). Resolves to how much sun reaches a point (`sunAt`), or null
+ * when `stale()` says the stadium was taken down meanwhile (nothing changed then).
  */
-export async function shadeGround(renderer: THREE.WebGLRenderer, root: THREE.Object3D, sun: THREE.DirectionalLight, target: GroundShadeTarget, key: string, stale: () => boolean): Promise<boolean> {
+export async function shadeGround(renderer: THREE.WebGLRenderer, root: THREE.Object3D, sun: THREE.DirectionalLight, target: GroundShadeTarget, key: string, stale: () => boolean): Promise<SunAt | null> {
   let shade = drawn.get(key) ?? null
   if (!shade) {
     shade = await drawShade(renderer, root, sun, target, stale)
-    if (!shade) return false
+    if (!shade) return null
     drawn.set(key, shade)
   }
-  if (stale()) return false
-  paint(shade, target)
-  return true
+  if (stale()) return null
+  paint(shade.canvas, target)
+  return sunAt(shade, sun, target)
+}
+
+/**
+ * How much of the sun reaches a point at height y above (x, z): the stadium casts no real-time
+ * shadows (see the top), so the players would stand in the sun in the middle of a stand's long
+ * shadow. A point is lit where the ground point its sunbeam would reach lies lit (as if nothing
+ * stood between the two, true for a player away from the stands). Outside the picture: in the sun.
+ */
+function sunAt(shade: Drawn, sun: THREE.DirectionalLight, target: GroundShadeTarget): SunAt {
+  const toSun = sun.position.clone().sub(sun.target.position).normalize()
+  const kx = toSun.x / toSun.y
+  const kz = toSun.z / toSun.y
+  const halfX = target.runoff.length / 2
+  const halfZ = target.runoff.width / 2
+  const w = shade.canvas.width
+  const h = shade.canvas.height
+  return (x, y, z) => {
+    const px = Math.floor(((x - kx * y + halfX) / (2 * halfX)) * w)
+    // (+z at the top, as on the pitch's canvas.)
+    const py = Math.floor(((halfZ - (z - kz * y)) / (2 * halfZ)) * h)
+    if (px < 0 || py < 0 || px >= w || py >= h) return 1
+    return shade.lit[py * w + px]
+  }
 }
 
 /** The shadow picture: the run-off's area with the shade on the texture's scale, +z at the top. */
-async function drawShade(renderer: THREE.WebGLRenderer, root: THREE.Object3D, sun: THREE.DirectionalLight, target: GroundShadeTarget, stale: () => boolean): Promise<HTMLCanvasElement | null> {
+async function drawShade(renderer: THREE.WebGLRenderer, root: THREE.Object3D, sun: THREE.DirectionalLight, target: GroundShadeTarget, stale: () => boolean): Promise<Drawn | null> {
   const toSun = sun.position.clone().sub(sun.target.position).normalize()
   if (toSun.y < 0.1) return null
   const halfX = target.runoff.length / 2
@@ -259,7 +291,7 @@ async function drawShade(renderer: THREE.WebGLRenderer, root: THREE.Object3D, su
     out[i * 4 + 3] = 255
   }
   ctx.putImageData(image, 0, 0)
-  return shade
+  return { canvas: shade, lit }
 }
 
 /** The shadow picture into the pitch's texture, and as the run-off's. */

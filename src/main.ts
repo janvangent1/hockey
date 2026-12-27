@@ -364,6 +364,8 @@ hud.selectRacketAuto(settings.racketAuto)
 const actors = new Actors(scene, match)
 // The low-poly players load when a lower level first needs them: prepare their programs too.
 actors.onModelLoaded = () => warmUp()
+// The stadium's shadows on the players (playerlight.ts SUNLIT).
+actors.sunAt = (x, y, z) => world.sunAt(x, y, z)
 /** "Mijn speler" on a fixed position: the darker turf where the position belongs. */
 const zoneView = new PositionZoneView(scene)
 const camera = new MatchCamera()

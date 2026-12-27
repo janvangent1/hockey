@@ -72,18 +72,41 @@ export function keyLight(): { dir: THREE.Vector3; shadow: number } {
   return { dir: KEY_DIR, shadow: KEY_SHADOW.value }
 }
 
+/**
+ * userData key on a player's (or umpire's) root: how much of the sun reaches them, 0 to 1 (set
+ * by actors.ts from the stadium's shadows on the pitch, world.ts `sunAt`). The stadium casts no
+ * real-time shadows, so in a stand's long shadow at dusk the players stood in full sunlight on
+ * dark turf. Their sun shadow, rim light and light through the skin follow it (WebGPU).
+ */
+export const SUNLIT = 'sunlit'
+/** The root each piece takes it from (found once per piece). */
+const sunRoot = new WeakMap<THREE.Object3D, THREE.Object3D>()
+function sunOf(o: THREE.Object3D): number {
+  let root = sunRoot.get(o)
+  if (!root) {
+    let x: THREE.Object3D | null = o
+    while (x && x.userData[SUNLIT] === undefined) x = x.parent
+    if (!x) return 1
+    root = x
+    sunRoot.set(o, x)
+  }
+  return root.userData[SUNLIT] as number
+}
+
 // ------------------------------------------------------------------ WebGPU (TSL)
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type Node = any
-let shared: { ao: Node; direct: Node; rim: Node; scatter: Node; emissive: Node; color: Node } | null = null
+let shared: { ao: Node; direct: Node; rim: Node; scatter: Node; emissive: Node; color: Node; sunlit: Node } | null = null
 function nodes(): NonNullable<typeof shared> {
   if (shared) return shared
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   const T = GFX.tsl as any
   const dir = T.uniform(KEY_DIR)
   const on = T.uniform(1).onRenderUpdate(() => STRENGTH.value)
-  const color = T.uniform(KEY_COLOR).mul(on)
+  // Per figure, as each is drawn (see SUNLIT).
+  const sunlit = T.uniform(1).onObjectUpdate(({ object }: { object: THREE.Object3D }) => sunOf(object))
+  const color = T.uniform(KEY_COLOR).mul(on).mul(sunlit)
   const ao = T.mix(T.float(1), T.attribute('_ao', 'float').mul(1 - AO_FLOOR).add(AO_FLOOR), on)
   const n = T.normalWorld
   const v = T.cameraPosition.sub(T.positionWorld).normalize()
@@ -98,8 +121,21 @@ function nodes(): NonNullable<typeof shared> {
   const extra = ndl.add(WRAP).div(1 + WRAP).clamp(0, 1).sub(ndl.clamp(0, 1))
   const scatter = color.mul(T.diffuseColor.rgb).mul(T.vec3(SCATTER.r, SCATTER.g, SCATTER.b)).mul(extra.mul(SCATTER_STRENGTH))
   const direct = T.mix(T.float(1), ao, AO_DIRECT)
-  shared = { ao, direct, rim, scatter, emissive: T.materialEmissive.add(rim), color: T.materialColor.mul(direct) }
+  shared = { ao, direct, rim, scatter, emissive: T.materialEmissive.add(rim), color: T.materialColor.mul(direct), sunlit }
   return shared
+}
+
+/**
+ * A player material's `receivedShadowNode`: the stadium's shadow (see SUNLIT) instead of the
+ * shadow map's. The players took no shadows before (receiveShadow off: on a figure the map's
+ * coarse shadow mostly showed as blotches of its own), and still take none from it: only the
+ * sun's share is what decides here.
+ */
+let shadowFn: Node = null
+function receivedShadow(): Node {
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  shadowFn ??= (GFX.tsl as any).Fn(() => nodes().sunlit)
+  return shadowFn
 }
 
 /** The occlusion to set as a player material's `aoNode`. */
@@ -153,7 +189,14 @@ export function lightPlayer(root: THREE.Object3D, keep: Set<THREE.Object3D>): vo
     if (!mesh.geometry.hasAttribute('_ao')) return
     const m = mesh.material as THREE.MeshStandardMaterial & { isNodeMaterial?: boolean }
     if (GFX.webgpu && GFX.gpu && GFX.tsl) {
-      if (m.isNodeMaterial || m.type !== 'MeshStandardMaterial') return
+      // (The shadow pass hands the stadium's shadow on through `receivedShadowNode`.)
+      mesh.receiveShadow = true
+      if (m.isNodeMaterial) {
+        const n = m as unknown as { receivedShadowNode: unknown }
+        n.receivedShadowNode ??= receivedShadow()
+        return
+      }
+      if (m.type !== 'MeshStandardMaterial') return
       let n = converted.get(m)
       if (!n) {
         n = nodeCopy(m)
@@ -190,6 +233,7 @@ function nodeCopy(src: THREE.MeshStandardMaterial): THREE.Material {
     flatShading: src.flatShading,
   })
   m.name = src.name
+  ;(m as unknown as { receivedShadowNode: unknown }).receivedShadowNode = receivedShadow()
   m.aoNode = aoNode()
   m.colorNode = nodes().color
   m.emissiveNode = nodes().emissive
