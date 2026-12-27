@@ -1,7 +1,6 @@
 /* eslint-disable @typescript-eslint/no-explicit-any */
 import type * as THREE from 'three'
 import { bloom } from 'three/examples/jsm/tsl/display/BloomNode.js'
-import { dof } from 'three/examples/jsm/tsl/display/DepthOfFieldNode.js'
 import { GFX } from './gfx'
 import { LOOK, type PostChain, type PostConfig } from './post'
 
@@ -25,6 +24,9 @@ export function makeGpuChain(renderer: THREE.WebGLRenderer, scene: THREE.Scene, 
   const range = T.uniform(LOOK.dof.range)
   const bokeh = T.uniform(LOOK.dof.bokeh)
   let bloomNode: any = null
+  /** The picture's size in pixels, for the blur's steps (see `makeFarBlur`). */
+  const blurSize = T.uniform(new gpu.Vector2(1, 1))
+  let farBlur: ((color: any) => any) | null = null
 
   const g = LOOK.grade
   const grade = T.Fn(([c0]: [any]) => {
@@ -45,8 +47,8 @@ export function makeGpuChain(renderer: THREE.WebGLRenderer, scene: THREE.Scene, 
     if (c.dof) {
       // Only the background goes soft: things in front of the focus count as in focus (a TV
       // camera's foreground is rarely blurred, and the near blur softened the pitch lines).
-      const viewZ = T.min(scenePass.getViewZNode(), focus.negate())
-      color = dof(color, viewZ, focus, range, bokeh)
+      farBlur ??= makeFarBlur(scenePass, focus, range, bokeh, blurSize)
+      color = farBlur(color)
     }
     if (c.bloom) {
       // The glow comes from the plain scene: the same node serves every combination.
@@ -76,6 +78,8 @@ export function makeGpuChain(renderer: THREE.WebGLRenderer, scene: THREE.Scene, 
       range.value = LOOK.dof.range
       // The blur is counted in pixels: the same share of the picture on any screen.
       bokeh.value = (LOOK.dof.bokeh * r.getDrawingBufferSize(drawing).y) / 1080
+      blurSize.value.set(1 / drawing.x, 1 / drawing.y)
+      blurScale = Math.min(0.5, BLUR_ROWS / Math.max(1, drawing.y))
       pipeline.render()
     },
     dispose() {
@@ -83,4 +87,83 @@ export function makeGpuChain(renderer: THREE.WebGLRenderer, scene: THREE.Scene, 
       pipelines.clear()
     },
   }
+}
+
+
+/**
+ * The depth of field blurs at half the picture's resolution on a 1080p screen (540 rows) and at
+ * no more rows than that on larger ones: a soft background needs no more, and the softness is
+ * then the same share of the picture on any screen.
+ */
+const BLUR_ROWS = 540
+let blurScale = 0.5
+
+/**
+ * Depth of field for the background only (a TV camera's foreground is rarely blurred, and the near
+ * blur softened the pitch lines): the far half of three.js's DepthOfFieldNode, with the same
+ * disc-shaped blur of 64 samples and the 16-sample widening, both at the reduced resolution, and
+ * the blend into the sharp picture done in the final pass. three.js's own one also ran a near
+ * field nobody saw, and four passes over the whole picture (its blur map, a blur of that map, the
+ * blend): about 6 ms of the card per picture in a replay at ultra on a 3440x1440 screen (6.9
+ * million pixels drawn).
+ */
+function makeFarBlur(scenePass: any, focus: any, range: any, bokeh: any, invSize: any): (color: any) => any {
+  const T = GFX.tsl as any
+  // Vogel's method, as three.js's: 80 points evenly spread over a disc, every fifth one for the widening.
+  const GOLDEN_ANGLE = 2.39996323
+  const SAMPLES = 80
+  const points64: unknown[] = []
+  const points16: unknown[] = []
+  const Vector2 = (GFX.gpu as any).Vector2
+  for (let i = 0; i < SAMPLES; i++) {
+    const theta = i * GOLDEN_ANGLE
+    const rr = Math.sqrt(i) / Math.sqrt(SAMPLES)
+    ;(i % 5 === 0 ? points16 : points64).push(new Vector2(rr * Math.cos(theta), rr * Math.sin(theta)))
+  }
+  const kernel64 = T.uniformArray(points64)
+  const kernel16 = T.uniformArray(points16)
+  const beauty = scenePass.getTextureNode('output')
+  // How out of focus the background is here: 0 at the focus and in front of it, 1 from `range` behind.
+  const farCoC = T.Fn(() => smooth(T, scenePass.getViewZNode().negate().sub(focus), range))
+  const disc = T.Fn(() => {
+    const at = T.uv()
+    const coc = farCoC()
+    const step = invSize.mul(bokeh).mul(coc)
+    const acc = T.vec3(0).toVar()
+    T.Loop(64, ({ i }: { i: any }) => {
+      acc.addAssign(beauty.sample(at.add(step.mul(kernel64.element(i)))).rgb)
+    })
+    return T.vec4(acc.div(64), coc)
+  })
+  const blurred = T.rtt(disc(), null, null, { resolutionScale: blurScale })
+  const widen = T.Fn(() => {
+    const at = T.uv()
+    const col = blurred.sample(at).toVar()
+    const most = col.rgb.toVar()
+    const step = invSize.mul(bokeh).mul(col.a)
+    T.Loop(16, ({ i }: { i: any }) => {
+      most.assign(T.max(blurred.sample(at.add(step.mul(kernel16.element(i)))).rgb, most))
+    })
+    return T.vec4(most, col.a)
+  })
+  const far = T.rtt(widen(), null, null, { resolutionScale: blurScale })
+  // Each frame: the resolution follows the screen (only changes with it).
+  const follow = (n: any) => {
+    const update = n.updateBefore.bind(n)
+    n.updateBefore = (frame: unknown) => {
+      if (n.getResolutionScale() !== blurScale) n.setResolutionScale(blurScale)
+      return update(frame)
+    }
+  }
+  follow(blurred)
+  follow(far)
+  return (color: any) => {
+    const f = far.sample(T.uv())
+    return T.vec4(T.mix(color.rgb, f.rgb, T.min(f.a, 0.5).mul(2)), color.a)
+  }
+}
+
+/** smoothstep(0, range, max(d, 0)), as three.js's blur map (behind the focus only). */
+function smooth(T: any, d: any, range: any): any {
+  return T.smoothstep(0, range, T.max(d, 0))
 }
