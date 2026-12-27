@@ -13,6 +13,7 @@ import { PositionCoach, positionZone } from './position-coach'
 import { skillsOf, specialityOf } from './skills'
 import { levelOf } from './difficulty'
 import { detectOs, firstQualityLevel, gpuAdvice, gpuKind } from '../render/gpu'
+import { chosenLevel, fitMs, nextLevel, STEP_UP_COST } from '../render/calibrate'
 import { BASIS_EAST, emptyActions, type InputActions, type Player } from './types'
 
 function check(name: string, ok: boolean, failures: string[], detail = ''): void {
@@ -641,6 +642,32 @@ function runChecks(): string[] {
     check('gpu: a real card and a Mac with its own chip start at full detail', first('ANGLE (NVIDIA, NVIDIA Quadro T2000 Direct3D11)', false, 3440, 1440) === 0 && first('Apple M2', false, 1800, 1125) === 0, failures)
     check('gpu: an iPad or iPhone starts without shadows, other phones and tablets simpler still', first('Apple GPU', true, 1024, 1366) === 2 && first('qualcomm adreno-7xx', true, 412, 915) === 3 && first('', true, 800, 1280) === 3, failures)
     check('gpu: drawing without a card starts at the flat lighting', first('ANGLE (Google, Vulkan 1.3.0 (SwiftShader Device))', false, 1280, 720) === 6, failures)
+  }
+  {
+    // The start check (render/calibrate.ts): which level it measures next and which it picks.
+    const bounds = (best = -1, allowed = (_l: number) => true) => ({ best, worst: 7, allowed, stepUpCost: (l: number) => (l < 0 ? 1.8 : STEP_UP_COST[l] ?? 1.3) })
+    const run = (start: number, cost: Record<number, number>, b = bounds()) => {
+      const results = new Map<number, number>()
+      let level: number | null = start
+      while (level !== null) {
+        results.set(level, cost[level])
+        level = nextLevel(results, level, b)
+      }
+      return { level: chosenLevel(results, b), tried: [...results.keys()].join(',') }
+    }
+    const fast = run(0, { [-1]: 7, 0: 4 })
+    check('start check: a strong card climbs to ultra', fast.level === -1 && fast.tried === '0,-1', failures, JSON.stringify(fast))
+    const slow = run(3, { 3: 15, 4: 10 })
+    check('start check: too slow steps down until a level fits', slow.level === 4 && slow.tried === '3,4', failures, JSON.stringify(slow))
+    const up = run(3, { 3: 6, 2: 8, 1: 15 })
+    check('start check: room to spare tries better levels and keeps the last that fits', up.level === 2 && up.tried === '3,2,1', failures, JSON.stringify(up))
+    const tight = run(2, { 2: 13 })
+    check('start check: no better level when its extra work clearly would not fit', tight.level === 2 && tight.tried === '2', failures, JSON.stringify(tight))
+    const failedLately = run(2, { 2: 5 }, bounds(-1, (l) => l !== 1))
+    check('start check: a level too slow in a match lately is not tried', failedLately.level === 2, failures, JSON.stringify(failedLately))
+    const none = run(6, { 6: 30, 7: 30 })
+    check('start check: nothing fits: the lowest level', none.level === 7, failures, JSON.stringify(none))
+    check('start check: the lowest level may take two frames', fitMs(7) > 2 * fitMs(6) - 0.01 && fitMs(0) > 13 && fitMs(0) < 15, failures)
   }
   check('gpu: finds the operating system', detectOs('Win32', '') === 'windows' && detectOs('MacIntel', '') === 'mac' && detectOs('Linux x86_64', '') === 'linux' && detectOs('', 'Mozilla/5.0 (X11; CrOS x86_64)') === 'chromeos', failures)
 

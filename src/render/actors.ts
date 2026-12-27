@@ -50,6 +50,7 @@ export class Actors {
   /** The low-poly realistic models (see `setLevel`), loaded when a device first needs them. */
   private readonly lod: { male: BodyTemplate | null; female: BodyTemplate | null } = { male: null, female: null }
   private readonly lodLoading = { male: false, female: false }
+  private readonly lodFailed = { male: false, female: false }
   private level = 0
   private newBodies = 0
   private newProxies = 0
@@ -241,6 +242,15 @@ export class Actors {
     if (level >= FAR_LOD_LEVEL && this.template?.real) this.loadLod(this.template)
   }
 
+  /**
+   * Still changing what is drawn: the player model or the low-poly one is loading, or the last
+   * frame swapped bodies or shadow stand-ins (a few per frame). The start check waits for this.
+   */
+  get busy(): boolean {
+    const loading = (['male', 'female'] as const).some((k) => this.lodLoading[k] && !this.lod[k] && !this.lodFailed[k])
+    return !this.template || loading || this.newBodies > 0 || this.newProxies > 0
+  }
+
   /** A model loaded later (the low-poly one): main.ts prepares its programs behind the menu. */
   onModelLoaded: (() => void) | null = null
 
@@ -254,7 +264,10 @@ export class Actors {
         this.onModelLoaded?.()
       })
       // (Not tried again: the full model is drawn instead.)
-      .catch((err) => console.error('The low-poly player model could not be loaded.', err))
+      .catch((err) => {
+        this.lodFailed[kind] = true
+        console.error('The low-poly player model could not be loaded.', err)
+      })
   }
 
   /**

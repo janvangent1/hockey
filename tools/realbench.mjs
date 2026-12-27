@@ -23,6 +23,9 @@
  * moment per scene and every quality level is drawn in turn (O/P) and saved: the same moment, the
  * same camera, so only the level differs. DIR/photo-<size>-<scene>-q<level>.png.
  *
+ * --check: the start check (render/calibrate.ts) as on a first visit: the level it picks and what it
+ * measured, then the match view's time per picture at every level (window.measureLevels).
+ *
  * --headless runs Edge or Firefox without a window (the same measurements, to compare with the real window).
  * --flag F passes an extra switch to Edge (repeatable), e.g. to draw on the built-in chip:
  *   --flag --use-webgpu-power-preference=force-low-power
@@ -36,7 +39,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms))
-const opts = { browser: 'edge', url: '', sizes: '1280x720,1920x1080,2560x1440,full', levels: 'ultra,0,1,2,3', auto: 0, out: '', shots: false, headless: false, cycle: 0, photos: false, scenes: 'opstelling,spel,herhaling', flags: [] }
+const opts = { browser: 'edge', url: '', sizes: '1280x720,1920x1080,2560x1440,full', levels: 'ultra,0,1,2,3', auto: 0, out: '', shots: false, headless: false, cycle: 0, photos: false, check: false, scenes: 'opstelling,spel,herhaling', flags: [] }
 for (let i = 2; i < process.argv.length; i++) {
   const a = process.argv[i]
   const v = () => process.argv[++i]
@@ -50,6 +53,7 @@ for (let i = 2; i < process.argv.length; i++) {
   else if (a === '--headless') opts.headless = true
   else if (a === '--cycle') opts.cycle = Number(v())
   else if (a === '--photos') opts.photos = true
+  else if (a === '--check') opts.check = true
   else if (a === '--scenes') opts.scenes = v()
   else if (a === '--flag') opts.flags.push(v())
   else throw new Error(`unknown option ${a}`)
@@ -402,9 +406,31 @@ async function scenes(b, size, level) {
   } else console.log('no replay came')
 }
 
+/** The start check's result (it runs once everything has loaded, behind the menu). */
+async function startCheck(b, size) {
+  const t = Date.now()
+  if (!(await waitFor(b, `window.startCheck !== undefined`, 60000))) {
+    console.log(`${b.name} ${size} start check: no result`)
+    return null
+  }
+  const c = await b.eval(`JSON.stringify(window.startCheck)`)
+  console.log(`${b.name} ${size} start check: ${c} (waited ${((Date.now() - t) / 1000).toFixed(0)} s)`)
+  return JSON.parse(c)
+}
+
+async function checkRun(b, size) {
+  await load(b, 'auto')
+  const check = await startCheck(b, size)
+  const all = JSON.parse(await b.eval(`measureLevels([-1, 0, 1, 2, 3, 4, 5, 6, 7]).then((r) => JSON.stringify(r))`))
+  const line = Object.entries(all).sort((a, b) => a[0] - b[0]).map(([l, ms]) => `${l < 0 ? 'ultra' : l}: ${ms.toFixed(1)}`).join(' · ')
+  console.log(`${b.name} ${size} per level (ms per picture): ${line}`)
+  appendFileSync(RESULTS, JSON.stringify({ browser: b.name, size, level: 'check', check, all }) + '\n')
+}
+
 async function autoRun(b, size, seconds) {
   // A fresh profile: nothing remembered, the quality starts as on a first visit.
   await load(b, 'auto')
+  await startCheck(b, size)
   await b.eval(`__bench.key('Enter', 'Enter')`)
   await waitFor(b, `window.match.introAt >= 0`, 8000)
   await sleep(1000)
@@ -535,6 +561,11 @@ async function main() {
   for (const sz of opts.sizes.split(',')) {
     if (opts.photos) {
       try { await photos(launch, sz) } catch (e) { console.log(`${sz} photos: ${e.message}`) }
+      closeBrowser()
+      continue
+    }
+    if (opts.check) {
+      try { await checkRun(await launch(sz), sz) } catch (e) { console.log(`${sz} check: ${e.message}`) }
       closeBrowser()
       continue
     }

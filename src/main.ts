@@ -9,7 +9,7 @@ import type { Bindings } from './input/keymap'
 import { Hud, keyLetter, type MenuTab } from './render/hud'
 import { Actors } from './render/actors'
 import { buildWorld, type World } from './render/world'
-import { AutoQuality, LAMBERT_LEVEL, LITE_LEVEL, NO_SHADOW_LEVEL, ultraCost, ultraPixelRatio } from './render/quality'
+import { AutoQuality, LAMBERT_LEVEL, LITE_LEVEL, MAX_QUALITY_LEVEL, NO_SHADOW_LEVEL, ultraCost, ultraPixelRatio } from './render/quality'
 import { loadProps, setPropsLevel } from './render/props'
 import { Post } from './render/post'
 import { loadBodyTemplate, REALISTIC, type BodyTemplate } from './render/body'
@@ -18,6 +18,7 @@ import { Replay } from './render/replay'
 import { Announcer } from './render/announcer'
 import { fallBackToWebgl, GFX } from './render/gfx'
 import { drawingGpuName, firstQualityLevel, gpuKind } from './render/gpu'
+import { calibrate, describe, STEP_UP_COST } from './render/calibrate'
 import { Match } from './sim/match'
 import { INTRO } from './sim/ceremony'
 import { DIFFICULTIES, DIFFICULTY_ORDER, VERSUS, type DifficultyId } from './sim/difficulty'
@@ -292,6 +293,8 @@ const announcer = new Announcer()
 announcer.onSpeak = () => sound.duckCrowd()
 /** The player model, once loaded (tennis and padel use the same figures). */
 let bodyTemplate: BodyTemplate | null = null
+/** The player model and the realistic scenery have loaded (or failed): the start check may begin. */
+let loaded = false
 // The rigged player model loads in the background; until then the simple players are shown.
 // Add ?simpel to the address to keep the simple players (for slow computers or comparing).
 if (!new URLSearchParams(location.search).has('simpel')) {
@@ -308,13 +311,15 @@ if (!new URLSearchParams(location.search).has('simpel')) {
         loadProps()
           .then(() => rebuildWorld(match.opponent))
           .catch((err) => console.error('Realistic scenery could not be loaded, keeping the simple one.', err))
-      }
+          .finally(() => (loaded = true))
+      } else loaded = true
     })
     .catch((err) => {
       console.error('Player model could not be loaded, keeping simple players.', err)
       hud.setLoading(null)
+      loaded = true
     })
-}
+} else loaded = true
 /** The female model: loaded once a girls' or women's category is played (after the male one). */
 let femaleLoad: Promise<void> | null = null
 function loadFemale(): void {
@@ -988,6 +993,135 @@ window.addEventListener('resize', () => {
 const perf = new PerfMeter(app, renderer, () => quality, () => post.gpu, () => online.networkLine() + inputLine() + announcer.statusLine() + `\nnabewerking: ${post.summary}`)
 adviseGpu(hud, () => perf.gpuName())
 
+/*
+ * The start check (render/calibrate.ts): once everything has loaded, the match view is drawn a few
+ * times behind the start menu to see what this device can hold, and the match starts at that level.
+ * Not with a level or frame rate fixed in the address (tests), nor with ?geenmeting.
+ */
+let checkStarted = false
+/** The start check is drawing: the frame loop waits meanwhile (a fraction of a second at a time). */
+let measuring = false
+/** Something waits to be prepared or built: not a moment to measure. */
+const drawPending = () => holdPicture() || rebuildPending || drawAllAt !== Infinity || actors.busy
+/** The camera the match view is measured with (the player's own camera choice and zoom). */
+const checkCamera = new MatchCamera()
+const onStartMenu = () => g.menuMode === 'start' && online.role === null && !racket.active
+function startCheck(): void {
+  checkStarted = true
+  if (quality.locked || quality.manual || new URLSearchParams(location.search).has('geenmeting') || !onStartMenu()) return
+  const best = quality.bestLevel < 0 && post.gpu.supported ? quality.bestLevel : 0
+  const began = performance.now()
+  void calibrate({
+    start: Math.max(best, quality.level),
+    best,
+    worst: MAX_QUALITY_LEVEL,
+    allowed: (level) => !quality.failedLately(level),
+    stepUpCost: (level) => (level < 0 ? ultraCost(basePixelRatio, ultraRatio()) : STEP_UP_COST[level] ?? 1.3),
+    apply: (level) => quality.preview(level, performance.now()),
+    settled: () => !drawPending(),
+    measure: measurePicture,
+    active: () => onStartMenu() && !quality.manual,
+    nextFrame: () => new Promise((resolve) => requestAnimationFrame(resolve)),
+  })
+    .then((done) => {
+      if (!done || quality.manual) return
+      const note = `meting bij het laden (${describe(done.results)})`
+      console.info(`Start check: level ${done.level}; ${describe(done.results)} per picture`)
+      quality.calibrated(done.level, performance.now(), note)
+      // For the tests (test site): what it measured and how long it took.
+      if (TEST_SITE) Object.assign(window, { startCheck: { level: done.level, results: Object.fromEntries(done.results), seconds: (performance.now() - began) / 1000, loadedAt: began / 1000 } })
+    })
+    .catch((err) => console.warn('The start check failed; the quality adapts while playing instead.', err))
+}
+
+// Test site: measure the match view at given levels the way the start check does
+// (await measureLevels([0, 1, 2]) -> { level: ms }).
+if (TEST_SITE) {
+  Object.assign(window, {
+    measureLevels: async (levels: number[]) => {
+      const out: Record<number, number> = {}
+      for (const level of levels) {
+        quality.preview(level, performance.now())
+        let calm = 0
+        const until = performance.now() + 10000
+        while (calm < 10 && performance.now() < until) {
+          await new Promise((r) => requestAnimationFrame(r))
+          calm = drawPending() ? 0 : calm + 1
+        }
+        out[level] = await measurePicture()
+      }
+      return out
+    },
+  })
+}
+
+/** Wait until the graphics card has done everything handed to it so far. */
+const pixel = new Uint8Array(4)
+function cardDone(): Promise<unknown> {
+  if (GFX.webgpu) {
+    const device = (renderer as unknown as { backend?: { device?: { queue: { onSubmittedWorkDone(): Promise<void> } } } }).backend?.device
+    return device ? device.queue.onSubmittedWorkDone() : Promise.resolve()
+  }
+  // WebGL: reading back one pixel waits for the pictures before it.
+  const gl = renderer.getContext()
+  gl.readPixels(0, 0, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, pixel)
+  return Promise.resolve()
+}
+
+/**
+ * The match view's time per picture at the current level (ms): a few rounds, each drawing the match
+ * view three times and the menu's own picture once in one frame (so the screen keeps showing the
+ * menu's view), then waiting for the card. The first round prepares what the view still needs and
+ * doesn't count; the middle of the rest is the answer.
+ */
+async function measurePicture(): Promise<number> {
+  const cam = camera.camera
+  const times: number[] = []
+  measuring = true
+  try {
+    checkCamera.update(match, 0)
+    for (let round = 0; round < 6; round++) {
+      await cardDone()
+      const ms = await new Promise<number>((resolve, reject) => {
+        requestAnimationFrame(() => {
+          const pos = cam.position.clone()
+          const turn = cam.quaternion.clone()
+          const { focus, idle } = post
+          try {
+            const t0 = performance.now()
+            cam.position.copy(checkCamera.camera.position)
+            cam.quaternion.copy(checkCamera.camera.quaternion)
+            cam.updateMatrixWorld()
+            world.update(0, match, cam)
+            post.focus = null
+            post.idle = false
+            for (let k = 0; k < 3; k++) post.render()
+            cam.position.copy(pos)
+            cam.quaternion.copy(turn)
+            cam.updateMatrixWorld()
+            world.update(0, match, cam)
+            post.focus = focus
+            post.idle = idle
+            post.render()
+            cardDone().then(() => resolve((performance.now() - t0) / 4), reject)
+          } catch (err) {
+            cam.position.copy(pos)
+            cam.quaternion.copy(turn)
+            post.focus = focus
+            post.idle = idle
+            reject(err)
+          }
+        })
+      })
+      if (round > 0) times.push(ms)
+    }
+  } finally {
+    measuring = false
+  }
+  times.sort((a, b) => a - b)
+  return times[times.length >> 1]
+}
+
 /** The input line under F: which device plays, and whether mouse movements arrive while running. */
 function inputLine(): string {
   const m = controls.mouseMoves
@@ -1148,6 +1282,11 @@ function withCarry(actions: InputActions): InputActions {
 }
 
 function frame(now: number): void {
+  // The start check is drawing its own pictures (see measurePicture).
+  if (measuring) {
+    requestAnimationFrame(frame)
+    return
+  }
   // Slowest devices: draw every other screen refresh (the match still runs at full speed).
   if (!quality.shouldDraw(now)) {
     requestAnimationFrame(frame)
@@ -1330,6 +1469,7 @@ function frame(now: number): void {
     // Not while the teams walk out either: that is what it prepares for.
     if (performance.now() >= drawAllAt && !inPlay() && match.introAt < 0) drawEverything()
     post.render()
+    if (loaded && !checkStarted && !drawPending()) startCheck()
   }
   shown.endRender()
   const t2 = performance.now()

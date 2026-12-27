@@ -473,6 +473,33 @@ export class AutoQuality {
     return true
   }
 
+  /** Best level this device may use (ultra on computers, else 0). */
+  get bestLevel(): number {
+    return this.best
+  }
+
+  /** Whether `level` turned out too slow in a match lately (this visit, or remembered for a day). */
+  failedLately(level: number): boolean {
+    return (this.fails.get(level) ?? 0) > 0
+  }
+
+  /** The start check (render/calibrate.ts) tries `level`: switched to, not remembered. */
+  preview(level: number, now: number): void {
+    this.trial = null
+    this.probe = null
+    if (level !== this.level) this.set(level, now, false)
+  }
+
+  /** The start check chose `level` (`note`: what it measured, for the diagnostics line). */
+  calibrated(level: number, now: number, note: string): void {
+    this.trial = null
+    this.probe = null
+    this.fastWindows = 0
+    this.reason = note
+    if (level !== this.level) this.set(level, now)
+    else this.storage.setItem(STORAGE_KEY, String(level))
+  }
+
   /** Level `level` turned out too slow: retry it after a minute, then not again this visit. */
   private failed(level: number, now: number): void {
     this.rememberFail(level, true)
