@@ -8,6 +8,7 @@ import { AutoFullscreen } from './input/fullscreen'
 import type { Bindings } from './input/keymap'
 import { Hud, keyLetter, type MenuTab } from './render/hud'
 import { Actors } from './render/actors'
+import { OWN_SHADOW } from './render/shadowproxy'
 import { buildWorld, type World } from './render/world'
 import { AutoQuality, LAMBERT_LEVEL, LITE_LEVEL, MAX_QUALITY_LEVEL, NO_SHADOW_LEVEL, ultraCost, ultraPixelRatio } from './render/quality'
 import { loadProps, setPropsLevel } from './render/props'
@@ -231,6 +232,7 @@ function warmUp(): void {
   // A second later: new bodies come in a few per frame (actors.ts), and the drone camera of the
   // menu then shows each player as the model it will have.
   drawAllAt = performance.now() + 1000
+  restStarted = false
   const r = renderer as unknown as { compileAsync?: (s: THREE.Object3D, c: THREE.Camera) => Promise<unknown> }
   if (!r.compileAsync) return
   warming++
@@ -260,8 +262,8 @@ const holdPicture = (): boolean => warming > 0 && performance.now() < warmUntil
  * ever shows the real one. That one frame is slow, behind the menu, instead of the match start.
  */
 let drawAllAt = Infinity
-function drawEverything(): void {
-  drawAllAt = Infinity
+/** Show everything, cull nothing (and let every body cast its own shadow): returns the undo. */
+function revealAll(casters: boolean): () => void {
   const shown: THREE.Object3D[] = []
   const culled: THREE.Object3D[] = []
   const casting: THREE.Object3D[] = []
@@ -274,21 +276,70 @@ function drawEverything(): void {
       culled.push(o)
       o.frustumCulled = false
     }
-    // Far players cast their shadow through a stand-in (shadowproxy.ts); close up their own
-    // bodies do: prepare that shadow pass too.
-    if ((o as THREE.SkinnedMesh).isSkinnedMesh && !o.castShadow) {
+    // Far players cast their shadow through a stand-in (shadowproxy.ts); close up the pieces of
+    // their own bodies do: prepare that shadow pass too (not the brows and lashes, which never do).
+    if (casters && o.userData[OWN_SHADOW] && !o.castShadow) {
       casting.push(o)
       o.castShadow = true
     }
   })
+  return () => {
+    for (const o of shown) o.visible = false
+    for (const o of culled) o.frustumCulled = true
+    for (const o of casting) o.castShadow = false
+  }
+}
+/*
+ * Before that one picture, the programs of everything it draws are prepared in the background
+ * (compileAsync with everything shown), while the game goes on drawing: otherwise the picture made
+ * some 20 of them on the spot (1.6 s of standstill at 3440x1440, then over a second more while
+ * the card built them). The picture then only adds the shadow pass, whose programs the players
+ * share (render/gfx.ts). It waits for that preparation, at most a few seconds.
+ */
+let restRound = 0
+let restStarted = false
+let restDone = false
+let restUntil = 0
+function prepareRest(): void {
+  restStarted = true
+  restDone = true
+  const r = renderer as unknown as { compileAsync?: (s: THREE.Object3D, c: THREE.Camera) => Promise<unknown> }
+  if (!r.compileAsync) return
+  restDone = false
+  restUntil = performance.now() + 8000
+  const round = ++restRound
+  const undo = revealAll(false)
+  let job: Promise<unknown>
+  try {
+    // (What to draw is taken at once; only the programs are made later.)
+    job = r.compileAsync(scene, camera.camera)
+  } finally {
+    undo()
+  }
+  compiling.add(job)
+  job
+    .catch(() => {})
+    .finally(() => {
+      compiling.delete(job)
+      if (round === restRound) restDone = true
+    })
+}
+/** Time for the picture with everything (prepared first, see `prepareRest`)? */
+function everythingDue(now: number): boolean {
+  if (now < drawAllAt || inPlay() || match.introAt >= 0) return false
+  if (!restStarted) prepareRest()
+  return restDone || now >= restUntil
+}
+function drawEverything(): void {
+  drawAllAt = Infinity
+  restStarted = false
+  const undo = revealAll(true)
   try {
     post.render()
   } catch (err) {
     console.warn('Preparing everything for drawing failed; it is prepared on first sight instead.', err)
   } finally {
-    for (const o of shown) o.visible = false
-    for (const o of culled) o.frustumCulled = true
-    for (const o of casting) o.castShadow = false
+    undo()
   }
 }
 const match = new Match()
@@ -1644,7 +1695,7 @@ function drawFrame(now: number): void {
   const t1 = performance.now()
   if (!holdPicture()) {
     // Not while the teams walk out either: that is what it prepares for.
-    if (performance.now() >= drawAllAt && !inPlay() && match.introAt < 0) drawEverything()
+    if (everythingDue(performance.now())) drawEverything()
     post.render()
     if (shadeDue && !warming && drawAllAt === Infinity) shadeGround()
     if (loaded && !checkStarted && !drawPending()) startCheck()

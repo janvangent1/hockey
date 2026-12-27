@@ -1,6 +1,9 @@
 import * as THREE from 'three'
 import { PIECES_KEY } from './piecemerge'
 
+/** userData flag of the pieces that cast their own shadow close up (instead of the stand-in). */
+export const OWN_SHADOW = 'ownShadow'
+
 /*
  * Shadow stand-ins for the full-detail players. A realistic player casts its shadow with five to
  * seven skinned pieces (body, shirt, shorts, socks, hair, glove; a keeper's pads and helmet), and
@@ -87,6 +90,8 @@ export class ShadowProxy {
     } else mesh.frustumCulled = false
     mesh.visible = false
     base.parent?.add(mesh)
+    // Close up these cast the shadow themselves (main.ts prepares that shadow pass too).
+    for (const p of pieces) p.userData[OWN_SHADOW] = true
     return new ShadowProxy(mesh, pieces)
   }
 
