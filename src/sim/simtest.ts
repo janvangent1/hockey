@@ -349,6 +349,22 @@ function runChecks(): string[] {
   }
   check('starting bench changes between matches', benches.size > 1, failures)
   check('keeper changes between matches', keepers.size > 1, failures)
+  // The match started from the menu plays with the line-up the menu showed (no new player models at
+  // the push-back); the one after it draws a new one.
+  const who = (m: Match) => m.players.map((p) => `${p.name}#${p.number}`).join() + '|' + m.bench.map((b) => b.name).join() + '|' + m.benchOpp.map((b) => b.name).join()
+  let kept = 0
+  let redrawn = 0
+  for (let k = 0; k < 12; k++) {
+    const m = new Match()
+    const shown = who(m)
+    m.startMatch(true)
+    if (who(m) === shown) kept++
+    const first = who(m)
+    m.startMatch(true)
+    if (who(m) !== first) redrawn++
+  }
+  check('the first match keeps the line-up shown behind the menu', kept === 12, failures, `${kept} of 12`)
+  check('the next match draws a new line-up', redrawn > 6, failures, `${redrawn} of 12`)
   // Run until SUB_INTERVAL seconds of actual play have passed (stoppages don't count).
   const playedEnough = () => subs.sinceSub >= SUB_INTERVAL
   for (let i = 0; i < SUB_INTERVAL * 60 * 3 && subs.phase !== 'full' && !playedEnough(); i++) step(subs, 1)

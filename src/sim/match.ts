@@ -279,6 +279,16 @@ export class Match {
   }
 
   /**
+   * The line-up the players have now was drawn by a match behind the menu (one without a
+   * walk-out): the next match with a walk-out plays with it instead of shuffling again. Every
+   * new player on the pitch is a new model with its own materials and textures, made and drawn
+   * the moment the match starts (a quarter of a second of standstill at 3440x1440); the ones the
+   * menu showed are made already. Still a new line-up every match: the next one is drawn when
+   * that match starts, or by a new match behind the menu.
+   */
+  private lineupShown = false
+
+  /**
    * Grow or shrink the roster when the category's shape changed (8-a-side or 11-a-side).
    * Same-size switches (U10 and U12) keep the players, so a new match only reshuffles names.
    */
@@ -310,7 +320,10 @@ export class Match {
     this.intro = false
     this.introClock = 0
     this.scorerIndex = -1
+    const roster = this.players
     this.syncShape()
+    const keep = intro && this.lineupShown && this.players === roster
+    this.lineupShown = !intro
     this.stats.reset()
     this.receivedStats = null
     this.session = null
@@ -326,7 +339,7 @@ export class Match {
     this.endAfterGoal = false
     this.strokeLive = null
     this.highBall = null
-    squad.resetSquad(this)
+    squad.resetSquad(this, keep)
     if (this.mySlot >= 0) this.controlled = this.mySlot
     this.callAt = -Infinity
     this.askingFor = -1

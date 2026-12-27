@@ -155,12 +155,17 @@ function lineUpFirstTeam(m: Match, slots: Player[]): void {
 /**
  * Line-up for a new match: the whole squad is shuffled, so the keeper and who starts on the
  * bench change every match. Everyone keeps their own shirt number. The first teams play on their
- * own lines (see `lineUpFirstTeam`).
+ * own lines (see `lineUpFirstTeam`). `keep`: both teams keep the players (and benches) they have,
+ * drawn by the match behind the menu (see Match.startMatch).
  */
-export function resetSquad(m: Match): void {
-  m.bench = []
+export function resetSquad(m: Match, keep = false): void {
   parkForMode(m)
   placeMine(m)
+  m.stint.clear()
+  m.sinceSub = 0
+  m.subNotice = ''
+  if (keep) return
+  m.bench = []
   const slots = m.players.filter((p) => p.team === 0 && !m.parked.has(p.index))
   if (category().members.some((member) => member.line)) lineUpFirstTeam(m, slots)
   else {
@@ -172,9 +177,6 @@ export function resetSquad(m: Match): void {
     })
   }
   resetOpponentSquad(m)
-  m.stint.clear()
-  m.sinceSub = 0
-  m.subNotice = ''
 }
 
 /**
