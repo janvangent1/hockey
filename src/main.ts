@@ -205,16 +205,18 @@ function shadeGround(): void {
 function rebuildWorld(opponent: OpponentTeam): void {
   const old = world
   old.dispose()
-  // Programs still being prepared for the old stadium (warmUp) upload its textures as they go,
-  // after it was taken down: those stayed on the card for good (a second copy of the pitch's
-  // 4096 texture, 50 MB, when the realistic scenery arrived during the first one). Once they are
-  // done it is taken down once more, which frees whatever they put back.
-  if (compiling.size) void Promise.allSettled([...compiling]).then(() => old.dispose())
   world = buildWorld(scene, opponent)
   setKeyLight(scene)
   shadeDue = true
   world.setDetail(quality.level)
   warmUp()
+  // Programs still being prepared for the old stadium upload its textures as they go, after it
+  // was taken down: those stayed on the card until the next rebuild (a second copy of the pitch's
+  // 4096 texture, 50 MB, when the realistic scenery arrived during the first one; the preparation
+  // for the new stadium also brought back the old sun's shadow map, 32 MB). Once the preparations
+  // running now are done (the new stadium's too), it is taken down once more, which frees
+  // whatever they put back.
+  void Promise.allSettled([...compiling]).then(() => old.dispose())
 }
 
 /*
