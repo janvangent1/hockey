@@ -235,13 +235,9 @@ function warmUp(): void {
   if (!r.compileAsync) return
   warming++
   warmUntil = performance.now() + 6000
-  // Into the picture chain's scene target (render/post.ts compileTarget): the same programs, and
-  // no output target of the renderer's own made for it.
-  const target = post.compileTarget
-  const before = renderer.getRenderTarget()
-  if (target) renderer.setRenderTarget(target as THREE.WebGLRenderTarget)
+  // (Through the renderer's own output target, which render/post.ts frees again once no
+  // preparation is running: canFreeOutput below.)
   const job = r.compileAsync(scene, camera.camera)
-  if (target) renderer.setRenderTarget(before)
   compiling.add(job)
   job
     .catch(() => {})
@@ -370,6 +366,8 @@ function loadFemale(): void {
     .catch((err) => console.error('Female player model could not be loaded, keeping simple players.', err))
 }
 const post = new Post(renderer, scene, camera.camera, rendererReady)
+// A preparation in progress still draws into the renderer's output target.
+post.canFreeOutput = () => compiling.size === 0
 const controls = new Controls()
 controls.bindings = settings.bindings
 hud.bindings = settings.bindings

@@ -72,10 +72,6 @@ export function makeGpuChain(renderer: THREE.WebGLRenderer, scene: THREE.Scene, 
       bokeh.value = (LOOK.dof.bokeh * r.getDrawingBufferSize(drawing).y) / 1080
       pipeline.render()
     },
-    get sceneTarget() {
-      // Its samples are set at its first picture.
-      return pipelines.size > 0 ? (scenePass.renderTarget as THREE.RenderTarget) : null
-    },
     dispose() {
       for (const p of pipelines.values()) p.dispose()
       pipelines.clear()
