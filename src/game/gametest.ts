@@ -614,6 +614,8 @@ function qualityChecks(failures: string[]): void {
     calm?: (s: number) => boolean
     /** Storage shared between visits. */
     store?: Map<string, string>
+    /** The card's time times this at time s from the start (busy moments: a goal's close-up). */
+    busy?: (s: number) => number
   }
   const cost = 1.8
   const run = (c: Case) => {
@@ -632,7 +634,7 @@ function qualityChecks(failures: string[]): void {
       const cap = c.capHz ? 1000 / c.capHz : 0
       const end = now + (c.seconds ?? 150) * 1000
       while (now < end) {
-        const gpu = Number.isNaN(c.gpu0) ? NaN : c.gpu0 * (q.level < 0 ? cost : 1)
+        const gpu = Number.isNaN(c.gpu0) ? NaN : c.gpu0 * (q.level < 0 ? cost : 1) * (c.busy?.((now - start) / 1000) ?? 1)
         const slow = c.slowMs ? c.slowMs * Math.pow(0.8, Math.max(0, q.level)) : 0
         const work = Math.max(Number.isNaN(gpu) ? 0 : gpu, c.cpuMs ?? 0, slow)
         // Frames come at the screen's rhythm: every refresh, or every 2nd, 3rd ... when late.
@@ -670,6 +672,16 @@ function qualityChecks(failures: string[]): void {
   check('quality: a saved ultra the card can\'t hold goes back to level 0 and stays', r.level === 0 && r.levels.filter((l) => l === -1).length === 1, failures, show(r))
   r = run({ gpu0: NaN, saved: '-1' })
   check('quality: a saved ultra goes back when the card can no longer be measured', r.level === 0, failures, show(r))
+  // A goal's close-up: the card twice as busy for a few seconds, frames still on time (as measured
+  // at 3440x1440: 7.5 -> 15.3 of 16.4 ms). That alone sent ultra back for the rest of the visit.
+  r = run({ gpu0: 4.2, saved: '-1', busy: (s) => (s % 30 > 20 && s % 30 < 25 ? 2 : 1) })
+  check('quality: ultra stays through short busy moments while frames come on time', r.level === -1 && !r.levels.includes(0), failures, show(r))
+  // The same moments with frames coming late, again and again: back to level 0.
+  r = run({ gpu0: 4.2, saved: '-1', busy: (s) => (s % 15 > 6 ? 2.6 : 1) })
+  check('quality: ultra goes back when busy moments with late frames keep coming', r.level === 0, failures, show(r))
+  // One short slow moment at a level that is fine otherwise: no step down.
+  r = run({ gpu0: 6, saved: '0', busy: (s) => (s > 40 && s < 42 ? 4 : 1) })
+  check('quality: one short slow moment does not lower the level', !r.levels.some((l) => l > 0), failures, show(r))
   // A browser holding the frames back (Energy Saver, 30 Hz screen): no ultra, no needless lowering.
   r = run({ gpu0: 3, capHz: 30 })
   check('quality: a browser capped at 30 per second gets no ultra and keeps level 0', !r.levels.includes(-1) && r.level === 0, failures, show(r))

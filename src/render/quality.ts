@@ -143,6 +143,25 @@ const ULTRA_ROOM = 0.7
 const ULTRA_KEEP = 0.85
 /** A window needs the card's time for at least this share of its frames to count (it is read back later). */
 const GPU_SAMPLES = 0.5
+/**
+ * Not on one busy moment: a goal's close-up at ultra (depth of field) took the card 15 of 16.4 ms
+ * for one window while every frame still came on time (3440x1440, Quadro T2000), and that alone
+ * sent the level back for the rest of the visit. Decisions look at the last windows (2 s each):
+ */
+const HISTORY = 8
+/** Too slow in this many of the last SLOW_OF windows: one level lower. */
+const SLOW_WINDOWS = 2
+const SLOW_OF = 4
+/** One window this much slower than "too slow" (under about 20 frames a second): at once. */
+const VERY_SLOW = 2
+/**
+ * Ultra goes back when frames come late with the card over its share in 3 of the last 6 windows
+ * (a goal's celebration at ultra, about 54 frames a second for a few seconds, is not enough)...
+ */
+const ULTRA_LATE_WINDOWS = 3
+const ULTRA_LATE_OF = 6
+/** ... or when the card stays over its share in 6 of the last 8, frames on time or not (no room left). */
+const ULTRA_OVER_WINDOWS = 6
 
 /**
  * Ultra draws more pixels than the screen's own scale, for a smoother, sharper picture: at most 1.5
@@ -225,6 +244,8 @@ export class AutoQuality {
   ultraNote = ''
   /** Play is stopped (or not running): a better level may be tried now (see `setCalm`). */
   private calm = true
+  /** The last windows at this level, newest last (see HISTORY). */
+  private history: Array<{ slow: boolean; late: boolean; over: boolean }> = []
 
   /** The screen's refresh rate as measured (0 = not known yet). */
   get screenHz(): number {
@@ -365,9 +386,16 @@ export class AutoQuality {
     }
     // One frame at the screen's rhythm (60 per second when not known yet).
     const budget = this.screenMs < MAX_SCREEN_MS ? this.screenMs : 1000 / 60
-    // Ultra only while the card keeps room to spare, even when the frames still come on time:
-    // a card working at its limit stutters at the first busy moment.
-    if (this.level === ULTRA_LEVEL && !(gpu <= budget * ULTRA_KEEP)) {
+    const screen = halfRate ? (this.halfRateMs <= 50 ? this.halfRateMs : 0) : this.screenMs < MAX_SCREEN_MS ? this.screenMs : 0
+    const slowMs = Math.max(halfRate ? SLOW_MS_HALF_RATE : SLOW_MS, screen * 1.25, this.ceiling * 1.25)
+    // (Unknown card time counts as over.)
+    this.history.push({ slow: avg > slowMs, late: avg >= Math.max(FAST_MS, screen * 1.08), over: !(gpu <= budget * ULTRA_KEEP) })
+    if (this.history.length > HISTORY) this.history.shift()
+    const count = (of: number, test: (w: { slow: boolean; late: boolean; over: boolean }) => boolean) => this.history.slice(-of).filter(test).length
+    // Ultra only while the card keeps room to spare: a card working at its limit stutters at the
+    // first busy moment. But not on one such moment (see HISTORY): only when frames come late
+    // with it, or when the card stays at its limit most of the time.
+    if (this.level === ULTRA_LEVEL && (count(ULTRA_LATE_OF, (w) => w.late && w.over) >= ULTRA_LATE_WINDOWS || count(HISTORY, (w) => w.over) >= ULTRA_OVER_WINDOWS)) {
       this.failed(ULTRA_LEVEL, now)
       this.fastWindows = 0
       this.set(0, now)
@@ -407,12 +435,12 @@ export class AutoQuality {
     // A screen (or browser) that shows fewer than 60 frames a second: keeping up with it is smooth.
     // At the 30-per-second level the same holds for its own rhythm (e.g. 24 per second on a 48 Hz
     // screen), as long as that is at least 20 frames a second.
-    const screen = halfRate ? (this.halfRateMs <= 50 ? this.halfRateMs : 0) : this.screenMs < MAX_SCREEN_MS ? this.screenMs : 0
-    const slowMs = Math.max(halfRate ? SLOW_MS_HALF_RATE : SLOW_MS, screen * 1.25, this.ceiling * 1.25)
     const fastMs = Math.max(halfRate ? FAST_MS_HALF_RATE : FAST_MS, screen * 1.08, this.ceiling * 1.06)
     if (avg > slowMs) {
       this.fastWindows = 0
       if (this.level >= MAX_QUALITY_LEVEL) return
+      // One slow window may be a busy moment: lower only when it comes back soon, or is very slow.
+      if (avg <= slowMs * VERY_SLOW && count(SLOW_OF, (w) => w.slow) < SLOW_WINDOWS) return
       this.failed(this.level, now)
       this.probe = { from: this.level, avg }
       this.set(this.level + 1, now, false)
@@ -531,6 +559,7 @@ export class AutoQuality {
   /** `remember`: false while still trying levels, so leaving mid-try doesn't start the next visit low. */
   private set(level: number, now: number, remember = true): void {
     this.level = level
+    this.history = []
     // Switching can cause a hitch (e.g. rebuilding the stadium): don't measure that.
     this.settleUntil = now + 3000
     this.frames = 0
