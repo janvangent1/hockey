@@ -15,6 +15,12 @@ export function makeGpuChain(renderer: THREE.WebGLRenderer, scene: THREE.Scene, 
   const T = GFX.tsl as any
   const r = renderer as any
   const scenePass = T.pass(scene, camera)
+  // Labelled linear sRGB, as the renderer's own output target is (both hold the linear picture,
+  // so nothing is drawn differently): three keys its programs on the target's colour space too,
+  // so with "no colour space" here every program the background preparation (compileAsync, which
+  // draws into the renderer's target) had made was not used, and the whole stadium was made again
+  // at once on the first picture through this pass (some 60 programs, 3-4 s of standstill).
+  scenePass.renderTarget.texture.colorSpace = gpu.LinearSRGBColorSpace
   const focus = T.uniform(10)
   const range = T.uniform(LOOK.dof.range)
   const bokeh = T.uniform(LOOK.dof.bokeh)

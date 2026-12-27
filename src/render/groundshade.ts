@@ -131,10 +131,10 @@ const drawn = new Map<string, HTMLCanvasElement>()
  * shadows depend on (see `drawn`). Resolves false when `stale()` says the stadium was taken down
  * meanwhile (nothing changed then).
  */
-export async function shadeGround(renderer: THREE.WebGLRenderer, scene: THREE.Scene, root: THREE.Object3D, sun: THREE.DirectionalLight, target: GroundShadeTarget, key: string, stale: () => boolean): Promise<boolean> {
+export async function shadeGround(renderer: THREE.WebGLRenderer, root: THREE.Object3D, sun: THREE.DirectionalLight, target: GroundShadeTarget, key: string, stale: () => boolean): Promise<boolean> {
   let shade = drawn.get(key) ?? null
   if (!shade) {
-    shade = await drawShade(renderer, scene, root, sun, target, stale)
+    shade = await drawShade(renderer, root, sun, target, stale)
     if (!shade) return false
     drawn.set(key, shade)
   }
@@ -144,7 +144,7 @@ export async function shadeGround(renderer: THREE.WebGLRenderer, scene: THREE.Sc
 }
 
 /** The shadow picture: the run-off's area with the shade on the texture's scale, +z at the top. */
-async function drawShade(renderer: THREE.WebGLRenderer, scene: THREE.Scene, root: THREE.Object3D, sun: THREE.DirectionalLight, target: GroundShadeTarget, stale: () => boolean): Promise<HTMLCanvasElement | null> {
+async function drawShade(renderer: THREE.WebGLRenderer, root: THREE.Object3D, sun: THREE.DirectionalLight, target: GroundShadeTarget, stale: () => boolean): Promise<HTMLCanvasElement | null> {
   const toSun = sun.position.clone().sub(sun.target.position).normalize()
   if (toSun.y < 0.1) return null
   const halfX = target.runoff.length / 2
@@ -153,48 +153,39 @@ async function drawShade(renderer: THREE.WebGLRenderer, scene: THREE.Scene, root
   const rt = GFX.webgpu ? new THREE.RenderTarget(WIDTH, height, { depthBuffer: false }) : new THREE.WebGLRenderTarget(WIDTH, height, { depthBuffer: false })
   const camera = new SunProjection(halfX, halfZ, toSun)
 
-  // Only the stadium's still parts, each in its black stand-in.
+  // Only the stadium's still parts, each as a stand-in of its own in a scene of its own (the same
+  // geometry where it stands, in its black material): the stadium itself is left as it is, so its
+  // own programs stay as they are, and the stand-ins' programs can be prepared in the background.
   const cache = new Map<THREE.Material, THREE.Material | null>()
   const made = new Map<string, THREE.Material>()
-  const swapped: [THREE.Mesh, THREE.Material | THREE.Material[], boolean][] = []
-  const hidden: THREE.Object3D[] = []
-  for (const c of scene.children) {
-    if (c !== root && c.visible) {
-      c.visible = false
-      hidden.push(c)
-    }
-  }
-  root.traverse((o) => {
+  const stage = new THREE.Scene()
+  root.traverseVisible((o) => {
     const mesh = o as THREE.Mesh
-    if (!o.visible) return
-    const renderable = mesh.isMesh || (o as THREE.Points).isPoints || (o as THREE.Line).isLine || (o as THREE.Sprite).isSprite
-    if (!renderable) return
     // Skip: sprites, lines and points; what moves (people with bones); what already throws a real
     // shadow (the goals); and the sky (a dome round everything).
+    if (!mesh.isMesh || (o as THREE.SkinnedMesh).isSkinnedMesh || o.castShadow) return
     const geometry = mesh.geometry
     if (geometry && !geometry.boundingSphere) geometry.computeBoundingSphere()
-    const huge = (geometry?.boundingSphere?.radius ?? 0) > 150
-    if (!mesh.isMesh || (o as THREE.SkinnedMesh).isSkinnedMesh || o.castShadow || huge) {
-      o.visible = false
-      hidden.push(o)
-      return
-    }
+    if ((geometry?.boundingSphere?.radius ?? 0) > 150) return
     const mats = Array.isArray(mesh.material) ? mesh.material : [mesh.material]
     const black = mats.map((m) => shadowMaterial(m, cache, made))
-    if (black.every((b) => b === null)) {
-      o.visible = false
-      hidden.push(o)
-      return
-    }
+    if (black.every((b) => b === null)) return
     const stand = black.map((b) => b ?? INVISIBLE)
-    swapped.push([mesh, mesh.material, mesh.static === true])
-    mesh.material = Array.isArray(mesh.material) ? stand : stand[0]
-    // Still scenery skips WebGPU's change check (staticmesh.ts): not for this one picture.
-    mesh.static = false
+    const material = Array.isArray(mesh.material) ? stand : stand[0]
+    const many = mesh as THREE.InstancedMesh
+    let copy: THREE.Mesh
+    if (many.isInstancedMesh) {
+      const m = new THREE.InstancedMesh(geometry, material, many.count)
+      m.instanceMatrix = many.instanceMatrix
+      if (many.boundingSphere) m.boundingSphere = many.boundingSphere
+      copy = m
+    } else copy = new THREE.Mesh(geometry, material)
+    copy.matrixAutoUpdate = false
+    copy.matrix.copy(mesh.matrixWorld)
+    copy.frustumCulled = mesh.frustumCulled
+    stage.add(copy)
   })
 
-  const background = scene.background
-  const fog = scene.fog
   const before = renderer.getRenderTarget()
   const clear = new THREE.Color()
   renderer.getClearColor(clear)
@@ -202,12 +193,22 @@ async function drawShade(renderer: THREE.WebGLRenderer, scene: THREE.Scene, root
   const autoClear = renderer.autoClear
   let ok = true
   try {
-    scene.background = null
-    scene.fog = null
-    renderer.setRenderTarget(rt as THREE.WebGLRenderTarget)
-    renderer.setClearColor(0xffffff, 1)
-    renderer.autoClear = true
-    renderer.render(scene, camera)
+    // The stand-ins' programs first, in the background (made at once, they stopped the picture
+    // for a second or more). The target is taken when the preparation starts.
+    const prepare = (renderer as unknown as { compileAsync?: (s: THREE.Object3D, c: THREE.Camera) => Promise<unknown> }).compileAsync
+    if (prepare) {
+      renderer.setRenderTarget(rt as THREE.WebGLRenderTarget)
+      const job = prepare.call(renderer, stage, camera)
+      renderer.setRenderTarget(before)
+      await job
+    }
+    if (stale()) ok = false
+    else {
+      renderer.setRenderTarget(rt as THREE.WebGLRenderTarget)
+      renderer.setClearColor(0xffffff, 1)
+      renderer.autoClear = true
+      renderer.render(stage, camera)
+    }
   } catch (err) {
     console.warn('The stadium shadows on the pitch could not be drawn.', err)
     ok = false
@@ -215,13 +216,8 @@ async function drawShade(renderer: THREE.WebGLRenderer, scene: THREE.Scene, root
     renderer.setRenderTarget(before)
     renderer.setClearColor(clear, alpha)
     renderer.autoClear = autoClear
-    scene.background = background
-    scene.fog = fog
-    for (const o of hidden) o.visible = true
-    for (const [mesh, material, wasStatic] of swapped) {
-      mesh.material = material
-      mesh.static = wasStatic
-    }
+    // What three keeps for each stand-in goes with it (not the shared geometry or instances).
+    for (const c of stage.children) c.dispatchEvent({ type: 'dispose' } as never)
     for (const m of made.values()) m.dispose()
   }
   if (!ok) {

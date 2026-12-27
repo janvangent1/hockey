@@ -205,7 +205,12 @@ export class Post {
     this.grade = FORCE.grade ?? true
     if (!GFX.webgpu && this.grade) gradeWebglMaterials()
     // Which environment and how strong: chosen by the world for its venue and weather (buildWorld).
-    void ready.then(() => initEnvironment(renderer))
+    void ready.then(() => {
+      initEnvironment(renderer)
+      // The chain at once (WebGPU always draws through it, see render): the first pictures then
+      // go the same way as all later ones, and no program is made twice.
+      if (GFX.webgpu) this.loadChain()
+    })
   }
 
   /** How long the graphics card works on each picture (for the automatic quality). */

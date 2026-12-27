@@ -96,6 +96,12 @@ export const ULTRA_LEVEL = -1
 
 const STORAGE_KEY = 'fieldhockey.quality'
 const CEILING_KEY = 'fieldhockey.qualityCeiling'
+/**
+ * The level the last start check chose. The next visit opens at that level rather than at the one
+ * a match ended on (lower after one heavy moment, e.g. with other programs filling the card): the
+ * check measures that one first and, when it still fits, nothing switches while the page loads.
+ */
+const CHECKED_KEY = 'fieldhockey.qualityChecked'
 /** Levels that turned out too slow on this device, with when: { level: time in ms since 1970 }. */
 const FAILS_KEY = 'fieldhockey.qualityFails'
 /** How long a failed level is remembered across visits. */
@@ -257,7 +263,7 @@ export class AutoQuality {
     const fps = Number(params.get('fps'))
     this.capMs = fps > 0 ? 750 / Math.max(20, Math.min(240, fps)) : 0
     this.locked = (forced !== null && forced !== '') || this.capMs > 0
-    const saved = forced ?? this.storage.getItem(STORAGE_KEY) ?? (env.firstLevel ? String(env.firstLevel) : null)
+    const saved = forced ?? this.storage.getItem(CHECKED_KEY) ?? this.storage.getItem(STORAGE_KEY) ?? (env.firstLevel ? String(env.firstLevel) : null)
     const n = saved === 'ultra' ? ULTRA_LEVEL : Number(saved)
     this.level = Number.isFinite(n) ? Math.max(this.best, Math.min(MAX_QUALITY_LEVEL, Math.round(n))) : 0
     this.worstShown = this.level
@@ -508,6 +514,7 @@ export class AutoQuality {
       this.retryWait.delete(lv)
       this.rememberFail(lv, false)
     }
+    this.storage.setItem(CHECKED_KEY, String(level))
     if (level !== this.level) this.set(level, now)
     else this.storage.setItem(STORAGE_KEY, String(level))
   }

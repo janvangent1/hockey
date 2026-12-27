@@ -329,16 +329,38 @@ announcer.onSpeak = () => sound.duckCrowd()
 let bodyTemplate: BodyTemplate | null = null
 /** The player model and the realistic scenery have loaded (or failed): the start check may begin. */
 let loaded = false
+/*
+ * The loading line under the teams, in three steps: the players, then the scenery (the realistic
+ * stadium, its programs, its shadows on the pitch), then the check of what the graphics card can
+ * draw (startCheck). The start buttons wait for all of it, so the switches and pauses of loading
+ * happen while the player can see what is going on, not in the menu that looks ready.
+ */
+const PLAYERS_SHARE = 0.6
+const SCENERY_SHARE = 0.2
+let loadingDone = false
+function showLoading(fraction: number, text: string): void {
+  if (!loadingDone) hud.setLoading(fraction, text)
+}
+/** The players are in: the scenery step. Should anything after this hang, the buttons free up anyway. */
+function sceneryNext(): void {
+  showLoading(PLAYERS_SHARE, 'Omgeving laden…')
+  window.setTimeout(finishLoading, 30_000)
+}
+function finishLoading(): void {
+  if (loadingDone) return
+  loadingDone = true
+  hud.setLoading(null)
+}
 // The rigged player model loads in the background; until then the simple players are shown.
 // Add ?simpel to the address to keep the simple players (for slow computers or comparing).
 if (!new URLSearchParams(location.search).has('simpel')) {
-  hud.setLoading(0)
-  loadBodyTemplate((f) => hud.setLoading(f))
+  showLoading(0, 'Spelers laden… 0%')
+  loadBodyTemplate((f) => showLoading(PLAYERS_SHARE * f, `Spelers laden… ${Math.round(f * 100)}%`))
     .then((t) => {
       bodyTemplate = t
       actors.useBodies(t, match)
       warmUp()
-      hud.setLoading(null)
+      sceneryNext()
       loadFemale()
       // Then the realistic crowd and scenery (render/props.ts): the stadium is built again with them.
       if (REALISTIC) {
@@ -350,10 +372,13 @@ if (!new URLSearchParams(location.search).has('simpel')) {
     })
     .catch((err) => {
       console.error('Player model could not be loaded, keeping simple players.', err)
-      hud.setLoading(null)
+      sceneryNext()
       loaded = true
     })
-} else loaded = true
+} else {
+  sceneryNext()
+  loaded = true
+}
 /** The female model: loaded once a girls' or women's category is played (after the male one). */
 let femaleLoad: Promise<void> | null = null
 function loadFemale(): void {
@@ -937,6 +962,8 @@ const PIXEL_SCALE = [1, 1, 1, 1, 0.8, 0.65, 0.65, 0.5]
 /** Ultra (strong graphics cards): a sharper picture within limits, see render/quality.ts. */
 const ultraRatio = () => ultraPixelRatio(basePixelRatio, window.devicePixelRatio, window.innerWidth, window.innerHeight)
 let appliedLevel = -1
+/** The quality was applied once (at start): later switches prepare their programs (see apply). */
+let qualityApplied = false
 /** The level the stadium was last built for, and whether a rebuild waits for a stoppage. */
 let worldLevel = 0
 let rebuildPending = false
@@ -1016,6 +1043,10 @@ const quality = new AutoQuality(
           const m = (o as THREE.Mesh).material as THREE.Material | THREE.Material[] | undefined
           for (const mat of Array.isArray(m) ? m : m ? [m] : []) mat.needsUpdate = true
         })
+        // Every material gets a new program (with or without the shadows): prepared in the
+        // background while the last picture stays, rather than all at once on the next picture
+        // (1.3 to 1.8 s of standstill at 3440x1440, e.g. at each step of the start check).
+        if (qualityApplied) warmUp()
       }
       renderer.setPixelRatio(level < 0 ? ultraRatio() : basePixelRatio * PIXEL_SCALE[level])
       resize()
@@ -1044,6 +1075,7 @@ const quality = new AutoQuality(
   { storage: localStorage, search: location.search, now: performance.now(), firstLevel },
 )
 quality.start()
+qualityApplied = true
 // Test site (devhockey.*) and local builds only: O one quality level better, P one lower,
 // to compare levels and frame rates by hand. The stadium is rebuilt at once when needed.
 if (TEST_SITE) {
@@ -1084,9 +1116,15 @@ const checkCamera = new MatchCamera()
 const onStartMenu = () => g.menuMode === 'start' && online.role === null && !racket.active
 function startCheck(): void {
   checkStarted = true
-  if (quality.locked || quality.manual || new URLSearchParams(location.search).has('geenmeting') || !onStartMenu()) return
+  if (quality.locked || quality.manual || new URLSearchParams(location.search).has('geenmeting') || !onStartMenu()) {
+    finishLoading()
+    return
+  }
   const best = quality.bestLevel < 0 && post.gpu.supported ? quality.bestLevel : 0
   const began = performance.now()
+  const checking = PLAYERS_SHARE + SCENERY_SHARE
+  let measured = 0
+  showLoading(checking, 'Beeldkwaliteit bepalen…')
   void calibrate({
     start: Math.max(best, quality.level),
     best,
@@ -1097,7 +1135,13 @@ function startCheck(): void {
     stepUpCost: (level) => (level < 0 ? ultraCost(basePixelRatio, ultraRatio()) : STEP_UP_COST[level] ?? 1.3),
     apply: (level) => quality.preview(level, performance.now()),
     settled: () => !drawPending(),
-    measure: measurePicture,
+    measure: async () => {
+      const ms = await measurePicture()
+      // Usually one or two levels, at most five (calibrate.ts).
+      measured++
+      showLoading(checking + (1 - checking) * Math.min(0.9, measured / 3), 'Beeldkwaliteit bepalen…')
+      return ms
+    },
     active: () => onStartMenu() && !quality.manual,
     nextFrame: () => new Promise((resolve) => requestAnimationFrame(resolve)),
   })
@@ -1110,6 +1154,14 @@ function startCheck(): void {
       if (TEST_SITE) Object.assign(window, { startCheck: { level: done.level, results: Object.fromEntries(done.results), seconds: (performance.now() - began) / 1000, loadedAt: began / 1000 } })
     })
     .catch((err) => console.warn('The start check failed; the quality adapts while playing instead.', err))
+    // The buttons once the chosen level is on screen (its programs prepared, a stadium rebuilt).
+    .finally(() => whenDrawn(finishLoading))
+}
+/** Run `then` once nothing waits to be prepared or built any more (at most 5 s from now). */
+function whenDrawn(then: () => void): void {
+  const until = performance.now() + 5000
+  const wait = () => (drawPending() && performance.now() < until ? requestAnimationFrame(wait) : then())
+  requestAnimationFrame(wait)
 }
 
 // Test site: measure the match view at given levels the way the start check does

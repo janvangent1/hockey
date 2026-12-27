@@ -438,7 +438,7 @@ export function buildWorld(scene: THREE.Scene, opponent: OpponentTeam): World {
       // Only a clear sky's sun throws clear shadows (the floodlights at night many faint ones).
       if (MODE.indoor || glow || WEATHER.night || WEATHER.rain || WEATHER.cloudy || shaded) return Promise.resolve(false)
       shaded = true
-      return shadeGround(renderer, scene, root, sun, { pitch: { texture: pitchMap, length: PITCH.length, width: PITCH.width }, runoff: { mesh: runoff, length: runoffSize[0], width: runoffSize[1] } }, `${WEATHER.id}|${realProps() !== null}`, () => disposed)
+      return shadeGround(renderer, root, sun, { pitch: { texture: pitchMap, length: PITCH.length, width: PITCH.width }, runoff: { mesh: runoff, length: runoffSize[0], width: runoffSize[1] } }, `${WEATHER.id}|${realProps() !== null}`, () => disposed)
     },
     dispose() {
       disposed = true

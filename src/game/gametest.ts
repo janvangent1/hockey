@@ -756,5 +756,10 @@ function qualityChecks(failures: string[]): void {
     const before = q.failedLately(0) && q.failedLately(1)
     q.calibrated(0, 1000, 'test')
     check('quality: the start check clears earlier slow-match marks for the level it picks and cheaper ones', before && !q.failedLately(0) && !q.failedLately(1) && q.level === 0 && !store.has('fieldhockey.qualityFails'), failures)
+    // A match then went down to level 2: the next visit still opens at the checked level, so the
+    // check finds it fitting and nothing switches while the page loads.
+    store.set('fieldhockey.quality', '2')
+    const next = new AutoQuality({ apply: () => {}, notify: () => {}, ultraCost: () => 1.2 }, true, { storage, search: '', now: 0 })
+    check('quality: the next visit opens at the level the start check chose, not the one a match ended on', store.get('fieldhockey.qualityChecked') === '0' && next.level === 0, failures)
   }
 }
