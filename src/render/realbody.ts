@@ -3,6 +3,7 @@ import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js'
 import { GFX } from './gfx'
 import { drawShirt, drawShorts, gantoiseKit, KNIT_TILE, knitTexture, PRINT_ALPHA, type KitDesign } from './kit'
 import { EYE_COLORS, FACE_AXES, type EyeColor, type Face, type HairStyle } from '../sim/looks'
+import { aoNode, ensureAo, litColor, litEmissive } from './playerlight'
 
 /*
  * The realistic players: MakeHuman bodies built in Blender (tools/blender/make_player.py) with a
@@ -126,6 +127,7 @@ export async function loadRealLod(
     loader.loadAsync(`${base}models/mh/keeper_${kind}_lod.glb`),
     fullUmpire ? loader.loadAsync(`${base}models/mh/umpire_${kind}_lod.glb`) : null,
   ])
+  for (const s of [gltf.scene, keeper.scene, umpire?.scene]) if (s) ensureAo(s)
   checkLod(gltf.scene, full, `${kind}_lod.glb`)
   checkLod(keeper.scene, fullKeeper, `keeper_${kind}_lod.glb`)
   borrowMaterials(gltf.scene, full)
@@ -229,6 +231,8 @@ function prepare(scene: THREE.Object3D): { bodyName: string; skin: THREE.Texture
     m.roughness = Math.max(m.roughness, strands ? 0.7 : 0.6)
     m.metalness = 0
   })
+  // Every mesh has the occlusion the materials read (playerlight.ts), 1 where the model has none.
+  ensureAo(scene)
   return { bodyName, skin, skinBase }
 }
 
@@ -402,7 +406,8 @@ function numberedMaterialOf(
     const nodes = kitNodes(rect, glow, knit)
     m.colorNode = nodes.color
     m.roughnessNode = nodes.roughness
-    if (nodes.emissive) m.emissiveNode = nodes.emissive
+    m.emissiveNode = nodes.emissive
+    m.aoNode = aoNode()
     return m
   }
   const m = new THREE.MeshStandardMaterial({ map, roughness: KIT_ROUGHNESS, metalness: 0, side: THREE.DoubleSide })
@@ -484,9 +489,10 @@ function kitNodes(rect: [number, number, number, number], glow: boolean, knit: (
   // Times the material's colour and roughness, which the rain changes (wetness.ts).
   const color = T.mix(base, digit.rgb, onDigit).mul(weave).mul(T.materialColor)
   nodes = {
-    color,
+    color: litColor(color),
     roughness: T.materialRoughness.mul(T.mix(T.float(1), T.float(PRINT_ROUGHNESS / KIT_ROUGHNESS), printed)),
-    emissive: glow ? color.mul(0.85) : null,
+    // The rim light (playerlight.ts) on top of the fluo glow.
+    emissive: litEmissive(glow ? color.mul(0.85) : null),
   }
   kitGraphs.set(key, nodes)
   return nodes
@@ -502,7 +508,8 @@ function skinNodes(): Nodes {
   const h = T.clamp(T.dot(T.attribute('_hair', 'vec3'), matRef('hairAmount', 'vec3')), 0, 1)
   // (Times the material's colour, white, which the rain darkens: wetness.ts.)
   const color = T.mix(tex.mul(matRef('skinTone', 'color')), matRef('hairTint', 'color'), h).mul(T.materialColor)
-  skinGraph = { color, roughness: null, emissive: tex.mul(matRef('skinGlow', 'color')).mul(h.oneMinus()) }
+  // The warm glow, the rim light and the light through the skin (playerlight.ts).
+  skinGraph = { color: litColor(color), roughness: null, emissive: litEmissive(tex.mul(matRef('skinGlow', 'color')).mul(h.oneMinus()), true) }
   return skinGraph
 }
 
@@ -649,6 +656,7 @@ function skinMaterial(src: THREE.MeshStandardMaterial, tone: [number, number, nu
     const nodes = skinNodes()
     m.colorNode = nodes.color
     m.emissiveNode = nodes.emissive
+    m.aoNode = aoNode()
     m.userData.skin = part
     return m
   }

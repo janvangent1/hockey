@@ -1,6 +1,7 @@
 import * as THREE from 'three'
 import { GFX } from './gfx'
 import { OWN_MATERIALS, type KitPart, type SkinPart } from './realbody'
+import { aoNode, litColor, litEmissive, scatterNode } from './playerlight'
 
 /*
  * The low-poly players (render/quality.ts `bodyDetail`) are drawn with one mesh and one material
@@ -165,6 +166,7 @@ function mergeGeometry(parts: THREE.BufferGeometry[], slots: number[]): THREE.Bu
   const skinWeight = new Float32Array(vertices * 4)
   const part = new Float32Array(vertices)
   const hair = new Float32Array(vertices * 3)
+  const ao = new Float32Array(vertices).fill(1)
   const index = vertices > 65535 ? new Uint32Array(indices) : new Uint16Array(indices)
   let v0 = 0
   let i0 = 0
@@ -180,6 +182,7 @@ function mergeGeometry(parts: THREE.BufferGeometry[], slots: number[]): THREE.Bu
       skinWeight.set([a.skinWeight.getX(i), a.skinWeight.getY(i), a.skinWeight.getZ(i), a.skinWeight.getW(i)], v * 4)
       part[v] = slots[k]
       if (a._hair) hair.set([a._hair.getX(i), a._hair.getY(i), a._hair.getZ(i)], v * 3)
+      if (a._ao) ao[v] = a._ao.getX(i)
     }
     const idx = g.index as THREE.BufferAttribute
     for (let i = 0; i < idx.count; i++) index[i0 + i] = idx.getX(i) + v0
@@ -194,6 +197,7 @@ function mergeGeometry(parts: THREE.BufferGeometry[], slots: number[]): THREE.Bu
   geo.setAttribute('skinWeight', new THREE.BufferAttribute(skinWeight, 4))
   geo.setAttribute('lodPart', new THREE.BufferAttribute(part, 1))
   geo.setAttribute('lodHair', new THREE.BufferAttribute(hair, 3))
+  geo.setAttribute('_ao', new THREE.BufferAttribute(ao, 1))
   geo.setIndex(new THREE.BufferAttribute(index, 1))
   geo.computeBoundingBox()
   geo.computeBoundingSphere()
@@ -221,6 +225,7 @@ function nodeMaterial(slots: Slot[]): THREE.Material {
   m.roughnessNode = nodes.roughness
   m.metalnessNode = nodes.metalness
   m.emissiveNode = nodes.emissive
+  m.aoNode = aoNode()
   if (nodes.alpha) {
     m.opacityNode = nodes.alpha
     m.alphaTest = 0.5
@@ -264,7 +269,7 @@ function lodNodes(slots: Slot[]): LodNodes {
     if (s.skin && tx) {
       const h = T.clamp(T.dot(T.attribute('lodHair', 'vec3'), ref(i, 'skin.amount', 'vec3')), 0, 1)
       c = T.mix(c, ref(i, 'skin.hair', 'color'), h)
-      e = e.add(tx.rgb.mul(ref(i, 'skin.glow', 'color')).mul(h.oneMinus()))
+      e = e.add(tx.rgb.mul(ref(i, 'skin.glow', 'color')).mul(h.oneMinus())).add(scatterNode())
     }
     const pbr = ref(i, 'pbr', 'vec2')
     const r = pbr.x
@@ -281,7 +286,8 @@ function lodNodes(slots: Slot[]): LodNodes {
     emissive = T.select(here, e, emissive)
   })
   // (Times the material's colour, white, which the rain darkens: wetness.ts.)
-  return { color: color.mul(T.materialColor), alpha: slots.some((s) => s.cutout) ? alpha : null, roughness, metalness, emissive }
+  // The rim light on every piece (playerlight.ts; the skin's own light is added per piece above).
+  return { color: litColor(color.mul(T.materialColor)), alpha: slots.some((s) => s.cutout) ? alpha : null, roughness, metalness, emissive: litEmissive(emissive) }
 }
 
 /** WebGL: the same as `nodeMaterial`, as GLSL on a standard material. */

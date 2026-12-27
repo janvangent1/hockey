@@ -1,6 +1,7 @@
 import * as THREE from 'three'
 import { GFX } from './gfx'
 import { OWN_MATERIALS } from './realbody'
+import { aoNode, litColor, litEmissive } from './playerlight'
 
 /*
  * The plain pieces of a full-detail realistic player as one mesh (WebGPU).
@@ -106,6 +107,7 @@ function mergeGeometry(parts: THREE.BufferGeometry[], looks: Look[]): THREE.Buff
   const skinIndex = new Uint16Array(vertices * 4)
   const skinWeight = new Float32Array(vertices * 4)
   const look = new Float32Array(vertices * 8)
+  const ao = new Float32Array(vertices).fill(1)
   const index = vertices > 65535 ? new Uint32Array(indices) : new Uint16Array(indices)
   let v0 = 0
   let i0 = 0
@@ -125,6 +127,7 @@ function mergeGeometry(parts: THREE.BufferGeometry[], looks: Look[]): THREE.Buff
         skinWeight[v * 4 + c] = a.skinWeight.getComponent(i, c)
       }
       look.set(looks[k], v * 8)
+      if (a._ao) ao[v] = a._ao.getX(i)
     }
     const idx = g.index as THREE.BufferAttribute
     for (let i = 0; i < idx.count; i++) index[i0 + i] = idx.getX(i) + v0
@@ -141,6 +144,7 @@ function mergeGeometry(parts: THREE.BufferGeometry[], looks: Look[]): THREE.Buff
   geo.setAttribute('pieceColor', new THREE.InterleavedBufferAttribute(buf, 3, 0))
   geo.setAttribute('pieceGlow', new THREE.InterleavedBufferAttribute(buf, 3, 3))
   geo.setAttribute('piecePbr', new THREE.InterleavedBufferAttribute(buf, 2, 6))
+  geo.setAttribute('_ao', new THREE.BufferAttribute(ao, 1))
   geo.setIndex(new THREE.BufferAttribute(index, 1))
   geo.computeBoundingBox()
   geo.computeBoundingSphere()
@@ -163,6 +167,7 @@ function material(side: THREE.Side): THREE.Material {
   m.roughnessNode = graph.roughness
   m.metalnessNode = graph.metalness
   m.emissiveNode = graph.emissive
+  m.aoNode = aoNode()
   OWN_MATERIALS.add(m)
   return m
 }
@@ -177,9 +182,9 @@ function pieceNodes(): NonNullable<typeof graph> {
   // material, max(0.24, roughness × 0.6), with 0.6 from the material's (wet) roughness.
   const wet = pbr.x.mul(T.materialRoughness)
   return {
-    color: T.attribute('pieceColor', 'vec3').mul(T.materialColor),
+    color: litColor(T.attribute('pieceColor', 'vec3').mul(T.materialColor)),
     roughness: T.select(T.materialRoughness.lessThan(1), T.max(0.24, wet), pbr.x),
     metalness: pbr.y,
-    emissive: T.attribute('pieceGlow', 'vec3'),
+    emissive: litEmissive(T.attribute('pieceGlow', 'vec3')),
   }
 }

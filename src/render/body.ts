@@ -9,6 +9,7 @@ import { glowing } from './glow'
 import { dressReal, loadReal, loadRealLod, type RealPart, type RealTemplate } from './realbody'
 import { mergeLodBody } from './lodmerge'
 import { mergePlainPieces } from './piecemerge'
+import { lightPlayer } from './playerlight'
 import { cullAsFigure } from './cull'
 
 const noop = (): void => {}
@@ -1087,6 +1088,8 @@ export class ModelBody {
     if (t.lod) mergeLodBody(this.object, new Set(this.detail))
     // The full body: its plain pieces (glove, socks, a keeper's pads) as one mesh (piecemerge.ts).
     else if (real) mergePlainPieces(this.object, new Set(this.detail))
+    // Occlusion, rim light and light through the skin on what doesn't have them yet (playerlight.ts).
+    if (real) lightPlayer(this.object, new Set(this.detail))
     this.object.updateMatrixWorld(true)
     const bone = (n: string) => {
       const b = this.bones.get(n)

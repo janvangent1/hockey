@@ -34,6 +34,7 @@ from bl_ext.user_default.mpfb.services.targetservice import TargetService  # noq
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import faces  # noqa: E402  (per-player face shapes, see faces.py)
 import glove  # noqa: E402  (the field player's left-hand glove, see glove.py)
+import player_ao  # noqa: E402  (occlusion per vertex, see player_ao.py)
 
 KINDS = {
     "male": {
@@ -170,6 +171,10 @@ KEEPER_CUFF = 0.88  # the smock's long sleeves end this far down the forearm
 LEG = 0.7  # shorts end this far down the thigh (just above the knee)
 SOCK = 0.12  # socks start this far down the shin
 SMOOTH = 6  # how often the shirt and shorts are smoothed
+HEM_TUCK = 0.06  # the shorts lie on the skin from this far below the shirt's hem (m)
+HEM_GAP = 0.024  # the shirt stays at least this far outside the shorts (m), see `clear_hem`
+HEM_THIGH = 1.0  # the most a thigh may move the shirt's lower half (see `hem_weights`)
+HEM_BLUR = 10  # rounds of averaging the shirt's lower half's weights with its neighbours
 NECK_R = 0.085  # the neckline's radius round the middle of the neck
 NECK_SCOOP = 0.02  # and how much wider it is at the throat
 NECK_NARROW = 0.035  # and narrower at the nape (where the ceiling below sets it)
@@ -243,8 +248,9 @@ def loose(name, v, owner, marks):
         h = (marks["collar"] - v.z) / (marks["collar"] - marks["hem"])
         return 0.010 + 0.022 * max(0.0, min(1.0, h)) ** 2
     if name == "shorts":
-        # Under the shirt they lie on the skin (which is gone there), well inside the shirt.
-        if v.z > marks["hem"] + 0.02:
+        # Under the shirt they lie on the skin (which is gone there), well inside the shirt; from a
+        # little below its hem already, so the waistband can't come through it when the hips bend.
+        if v.z > marks["hem"] - HEM_TUCK:
             return 0.001
         pad = 0.022 if KEEPER else 0.0
         if UMPIRE:
@@ -270,6 +276,38 @@ def loose(name, v, owner, marks):
         # Thinner towards the ankle, where it goes into the shoe.
         return 0.004 + 0.005 * min(1.0, (1 - t) * 4) + 0.008 * guard * front
     return 0.002
+
+
+def clear_hem(rig):
+    """The shirt hangs over the shorts. Smoothed so it doesn't show every muscle, it came in close
+    to them over the backside and the hips, and when the hips bent (a hockey player's stance) the
+    shorts poked through its lower half in ragged bits. So wherever the shorts come closer under the
+    shirt than HEM_GAP, the shirt is moved out from them to that distance."""
+    shirt = bpy.data.objects.get("kit_shirt")
+    under = [o for o in (bpy.data.objects.get("kit_shorts"), bpy.data.objects.get("kit_skirt")) if o]
+    if not shirt or not under:
+        return
+    co = []
+    faces = []
+    for o in under:
+        base = len(co)
+        co.extend(o.matrix_world @ v.co for v in o.data.vertices)
+        faces.extend([base + i for i in p.vertices] for p in o.data.polygons)
+    tree = BVHTree.FromPolygons(co, faces)
+    mw = shirt.matrix_world
+    inv = mw.inverted()
+    moved = 0
+    for v in shirt.data.vertices:
+        p = mw @ v.co
+        loc, n, _i, _d = tree.find_nearest(p, 0.06)
+        if loc is None:
+            continue
+        gap = (p - loc).dot(n)
+        if gap < HEM_GAP:
+            v.co = inv @ (p + n * (HEM_GAP - gap))
+            moved += 1
+    shirt.data.update()
+    print(f"  shirt kept off the shorts: {moved} vertices moved")
 
 
 def make_kit(rig, body):
@@ -339,6 +377,8 @@ def make_kit(rig, body):
         bm.to_mesh(piece.data)
         bm.free()
         surface_weights(piece, body, tree, weights)
+        if name == "shirt":
+            hem_weights(piece, marks)
         dress(piece, name)
         # Skin surely under this piece is never seen.
         covered.update(i for i in range(len(world)) if owner[i] in bones and kit_part(name, world[i], owner[i], marks, -0.04))
@@ -385,6 +425,56 @@ def surface_weights(piece, body, tree, weights):
         for g, w in mix.items():
             if w > 1e-4 and names[g] in groups:
                 groups[names[g]].add([v.index], w, "REPLACE")
+
+
+def hem_weights(piece, marks):
+    """The shirt's lower half hangs from the torso. Each of its vertices took the weights of the
+    nearest skin (`surface_weights`), which over the backside and the hips is the thigh's: bending a
+    leg then pulled single strips of the hem down and back, like torn tabs. So there a thigh moves
+    the shirt at most HEM_THIGH (the rest goes to the pelvis), and the weights are averaged with
+    the neighbours' a few times, so the hem moves as one piece."""
+    mw = piece.matrix_world
+    names = {g.index: g.name for g in piece.vertex_groups}
+    groups = {g.name: g for g in piece.vertex_groups}
+    if "pelvis" not in groups:
+        return
+    verts = piece.data.vertices
+    low = [(mw @ v.co).z < marks["waist"] for v in verts]
+    w = [{names[g.group]: g.weight for g in v.groups if g.group in names} for v in verts]
+    for i, ws in enumerate(w):
+        if not low[i]:
+            continue
+        thigh = sum(x for g, x in ws.items() if g.startswith("thigh"))
+        if thigh > HEM_THIGH:
+            k = HEM_THIGH / thigh
+            for g in [g for g in ws if g.startswith("thigh")]:
+                ws[g] *= k
+            ws["pelvis"] = ws.get("pelvis", 0.0) + thigh - HEM_THIGH
+    nb = [[] for _ in verts]
+    for e in piece.data.edges:
+        a, b = e.vertices
+        nb[a].append(b)
+        nb[b].append(a)
+    for _ in range(HEM_BLUR):
+        nxt = list(w)
+        for i in range(len(verts)):
+            if not low[i] or not nb[i]:
+                continue
+            mix = dict(w[i])
+            for j in nb[i]:
+                for g, x in w[j].items():
+                    mix[g] = mix.get(g, 0.0) + x
+            total = sum(mix.values())
+            nxt[i] = {g: x / total for g, x in mix.items()} if total > 0 else w[i]
+        w = nxt
+    for i, ws in enumerate(w):
+        if not low[i]:
+            continue
+        for g in piece.vertex_groups:
+            g.remove([i])
+        for g, x in ws.items():
+            if x > 1e-4 and g in groups:
+                groups[g].add([i], x, "REPLACE")
 
 
 class NeckRing:
@@ -797,8 +887,15 @@ def add_skirt(rig, body):
     mw = body.matrix_world
     ws = [mw @ v.co for v in body.data.vertices]
     centre_y = sum(w.y for w in ws if abs(w.z - pelvis.z) < 0.02) / max(1, sum(1 for w in ws if abs(w.z - pelvis.z) < 0.02))
-    around, rows = 48, 7
+    around, rows = 48, 10
     heights = [waist + (hem - waist) * k / (rows - 1) for k in range(rows)]
+    # Under the shirt (down to its hem, pelvis - 0.05 as in make_kit) the skirt lies close on the
+    # body and moves with the pelvis alone, flaring out only below it: a full skirt up there came
+    # through the shirt's hem in ragged bits when the hips bent.
+    shirt_hem = pelvis.z - 0.05
+
+    def loose(z):
+        return max(0.0, min(1.0, (shirt_hem - z) / HEM_TUCK))
     radii = []
     for z in heights:
         r = [0.0] * around
@@ -822,7 +919,7 @@ def add_skirt(rig, body):
         for i in range(around):
             a = i / around * 2 * math.pi
             pleat = 0.004 * math.sin(a * 24) * (k / (rows - 1))
-            r = radii[k][i] + 0.012 + 0.012 * k / (rows - 1) + pleat
+            r = radii[k][i] + 0.006 + loose(z) * (0.006 + 0.012 * k / (rows - 1) + pleat)
             row.append(bm.verts.new((math.sin(a) * r, centre_y - math.cos(a) * r, z)))
         grid.append(row)
     for k in range(rows - 1):
@@ -843,7 +940,7 @@ def add_skirt(rig, body):
     groups = {n: ob.vertex_groups.new(name=n) for n in ("pelvis", "thigh_l", "thigh_r")}
     for v in me.vertices:
         down = (waist - v.co.z) / (waist - hem)
-        leg = max(0.0, down) ** 1.5 * 0.6
+        leg = max(0.0, down) ** 1.5 * 0.6 * loose(v.co.z)
         sx = max(-1.0, min(1.0, v.co.x / 0.15))
         wl, wr = leg * (0.5 + 0.5 * sx), leg * (0.5 - 0.5 * sx)
         groups["pelvis"].add([v.index], 1 - wl - wr, "REPLACE")
@@ -1370,7 +1467,7 @@ def export(rig, out):
         export_jpeg_quality=88,
         export_extras=True,
         export_vertex_color="ACTIVE",
-        export_attributes=True,  # `_hair` on the skin (faces.hair_masks)
+        export_attributes=True,  # `_hair` on the skin (faces.hair_masks), `_ao` (player_ao.py)
     )
     print(f"  wrote {out} ({os.path.getsize(out) / 1e6:.2f} MB)")
 
@@ -1433,6 +1530,8 @@ def main():
     # (Beards are drawn on the skin in the game now, from faces.hair_masks: no beard meshes.)
     if a.kind == "female" and not KEEPER:
         add_skirt(rig, body)
+    # The shirt over the shorts (and the skirt): no bits of them through it when the hips bend.
+    clear_hem(rig)
     if not KEEPER and not UMPIRE:
         glove.add_glove(rig, body)
     if UMPIRE:
@@ -1448,6 +1547,8 @@ def main():
     shrink_textures(rig, body)
     if FACE_SHAPES and not KEEPER and not UMPIRE:  # the face behind the cage: not worth the download
         faces.apply(rig, FACE_SHAPES)
+    # Where the sky's light can't reach (folds, armpits, under the chin): `_ao` per vertex.
+    player_ao.bake(rig)
     stats(rig)
     if a.render:
         render(rig, a.render)

@@ -19,6 +19,7 @@ import { Announcer } from './render/announcer'
 import { fallBackToWebgl, GFX } from './render/gfx'
 import { drawingGpuName, firstQualityLevel, gpuKind } from './render/gpu'
 import { calibrate, describe, STEP_UP_COST } from './render/calibrate'
+import { setKeyLight, setPlayerLight } from './render/playerlight'
 import { Match } from './sim/match'
 import { INTRO } from './sim/ceremony'
 import { DIFFICULTIES, DIFFICULTY_ORDER, VERSUS, type DifficultyId } from './sim/difficulty'
@@ -181,10 +182,13 @@ renderer.shadowMap.type = THREE.PCFShadowMap
 
 const scene = new THREE.Scene()
 let world: World = buildWorld(scene, OPPONENTS[settings.opponent])
+// The players' rim light and skin follow the stadium's key light (render/playerlight.ts).
+setKeyLight(scene)
 /** Build the stadium (or hall) again, e.g. for another opponent's colours, the other field or the weather. */
 function rebuildWorld(opponent: OpponentTeam): void {
   world.dispose()
   world = buildWorld(scene, opponent)
+  setKeyLight(scene)
   world.setDetail(quality.level)
   warmUp()
 }
@@ -521,7 +525,7 @@ if (TEST_SITE) {
   // For tuning the light and the tone mapping from the console.
   Object.assign(window, { renderer, scene })
   // Build the stadium again (measuring what a rebuild leaves behind).
-  Object.assign(window, { rebuild: () => rebuildWorld(match.opponent) })
+  Object.assign(window, { rebuild: () => rebuildWorld(match.opponent), playerLight: setPlayerLight })
 }
 
 /** Development, with ?tests: the rule checks, once the menu is on screen. */
