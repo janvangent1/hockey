@@ -1,0 +1,319 @@
+import * as THREE from 'three'
+import { GFX } from './gfx'
+
+/*
+ * The stadium's shadows on the pitch: the floodlight masts, the ball-stop fences, the boards, the
+ * dugouts, the stands and the trees, as the sun throws them onto the turf and the run-off.
+ *
+ * In the zoomed-out view (where most matches are played) the turf was one evenly lit sheet: real
+ * shadows come only from the goals and the players (the stadium casts none in the shadow pass, far
+ * too costly). The sun stands still during a match, so its shadows on the ground never change:
+ * they are drawn once, when the stadium is built, and painted into the turf's own texture. In the
+ * game that costs nothing at all, on every quality level, with every lighting.
+ *
+ * Drawing them: one picture of the stadium from straight above, everything black on white, with a
+ * camera that slides each point along the sun's rays down to the ground (a point at height y
+ * moves y * horizontal/vertical of the sun's direction away from it). Its depth is the height, so
+ * what lies on the ground itself (under GROUND_CLEAR) falls outside it and throws nothing. Glass
+ * and fencing (see-through materials) throw a partial shadow; leaves and wire mesh by their
+ * texture's holes. The picture is read back and multiplied into the pitch's texture, and becomes
+ * the run-off's texture.
+ */
+
+/** What lies lower than this (m) is on the ground and throws no shadow. */
+const GROUND_CLEAR = 0.12
+/** The highest point that throws one (m): the tops of the masts and the trees. */
+const TOP = 90
+/** Pixels across the shadow picture (the run-off's length); about 10 cm each. */
+const WIDTH = 1024
+/**
+ * How dark the turf is in full shadow, on the texture's own (sRGB) scale: 0.7 there is about
+ * 45% of the light in linear terms, the sky's light without the sun's, matching the real-time
+ * shadows of the goals and the players on the same turf.
+ */
+const SHADE = 0.66
+/**
+ * The sun is half a degree across: a shadow's edge blurs by about 1 cm per metre of height (20 cm
+ * under a mast's lamps). A blur of this many pixels (10 cm each) each way stands in for it.
+ */
+const SOFT = 1
+
+/** An orthographic camera from above whose picture is the ground with every shadow thrown on it. */
+class SunProjection extends THREE.Camera {
+  constructor(
+    private readonly halfX: number,
+    private readonly halfZ: number,
+    private readonly toSun: THREE.Vector3,
+  ) {
+    super()
+    this.coordinateSystem = GFX.webgpu ? THREE.WebGPUCoordinateSystem : THREE.WebGLCoordinateSystem
+    this.updateProjectionMatrix()
+  }
+
+  /** Called by the WebGPU renderer too, when it sets the coordinate system it works in. */
+  updateProjectionMatrix(): void {
+    const kx = this.toSun.x / this.toSun.y
+    const kz = this.toSun.z / this.toSun.y
+    const span = TOP - GROUND_CLEAR
+    // Depth: the top at the near end, the ground at the far end, lower than that outside.
+    const webgpu = this.coordinateSystem === THREE.WebGPUCoordinateSystem
+    const dz = webgpu ? -1 / span : -2 / span
+    const z0 = webgpu ? 1 + GROUND_CLEAR / span : 1 + (2 * GROUND_CLEAR) / span
+    // prettier-ignore
+    this.projectionMatrix.set(
+      1 / this.halfX, -kx / this.halfX, 0, 0,
+      0, -kz / this.halfZ, 1 / this.halfZ, 0,
+      0, dz, 0, z0,
+      0, 0, 0, 1,
+    )
+    this.projectionMatrixInverse.copy(this.projectionMatrix).invert()
+  }
+}
+
+/**
+ * The black stand-in for a material: solid, see-through by its opacity, or by its texture's holes.
+ * Shared by every material that gives the same one (`made`, by what makes it differ): each new
+ * material is a program of its own to prepare, which took a second on a built-in chip.
+ */
+function shadowMaterial(m: THREE.Material, cache: Map<THREE.Material, THREE.Material | null>, made: Map<string, THREE.Material>): THREE.Material | null {
+  let s = cache.get(m)
+  if (s !== undefined) return s
+  const std = m as THREE.MeshStandardMaterial
+  if (!m.visible || m.blending !== THREE.NormalBlending || m.colorWrite === false) s = null
+  else {
+    const holes = std.map && (m.alphaTest > 0 || m.transparent) ? std.map : null
+    const opacity = m.transparent ? Math.round(m.opacity * 20) / 20 : 1
+    const key = `${holes?.id}|${std.alphaMap?.id}|${m.alphaTest}|${m.transparent}|${opacity}`
+    s = made.get(key) ?? null
+    if (s) {
+      cache.set(m, s)
+      return s
+    }
+    const basic = new THREE.MeshBasicMaterial({
+      color: 0x000000,
+      map: holes,
+      alphaMap: std.alphaMap ?? null,
+      alphaTest: m.alphaTest,
+      transparent: m.transparent,
+      opacity,
+      side: THREE.DoubleSide,
+      depthTest: false,
+      depthWrite: false,
+      fog: false,
+    })
+    s = basic
+    made.set(key, basic)
+  }
+  cache.set(m, s)
+  return s
+}
+
+export interface GroundShadeTarget {
+  /** The pitch's canvas texture (its canvas covers the pitch), and the pitch's size (m). */
+  pitch: { texture: THREE.CanvasTexture; length: number; width: number }
+  /**
+   * The run-off and its size (m): it gets the shadow picture as its texture (on whatever material
+   * it has by then: the cheap lighting swaps them, see world.ts setDetail).
+   */
+  runoff: { mesh: THREE.Mesh; length: number; width: number }
+}
+
+/**
+ * The shadow pictures drawn so far, by what they were drawn for (the weather, the scenery; a few,
+ * 2.6 MB each): a stadium built again for another opponent or quality level has the same
+ * shadows, and only paints them.
+ */
+const drawn = new Map<string, HTMLCanvasElement>()
+
+/**
+ * Throw the stadium's shadows onto the turf and the run-off (see the top). `root` holds the
+ * stadium; everything else in the scene (the players, the ball) is left out. `key` names what the
+ * shadows depend on (see `drawn`). Resolves false when `stale()` says the stadium was taken down
+ * meanwhile (nothing changed then).
+ */
+export async function shadeGround(renderer: THREE.WebGLRenderer, scene: THREE.Scene, root: THREE.Object3D, sun: THREE.DirectionalLight, target: GroundShadeTarget, key: string, stale: () => boolean): Promise<boolean> {
+  let shade = drawn.get(key) ?? null
+  if (!shade) {
+    shade = await drawShade(renderer, scene, root, sun, target, stale)
+    if (!shade) return false
+    drawn.set(key, shade)
+  }
+  if (stale()) return false
+  paint(shade, target)
+  return true
+}
+
+/** The shadow picture: the run-off's area with the shade on the texture's scale, +z at the top. */
+async function drawShade(renderer: THREE.WebGLRenderer, scene: THREE.Scene, root: THREE.Object3D, sun: THREE.DirectionalLight, target: GroundShadeTarget, stale: () => boolean): Promise<HTMLCanvasElement | null> {
+  const toSun = sun.position.clone().sub(sun.target.position).normalize()
+  if (toSun.y < 0.1) return null
+  const halfX = target.runoff.length / 2
+  const halfZ = target.runoff.width / 2
+  const height = Math.round((WIDTH * halfZ) / halfX)
+  const rt = GFX.webgpu ? new THREE.RenderTarget(WIDTH, height, { depthBuffer: false }) : new THREE.WebGLRenderTarget(WIDTH, height, { depthBuffer: false })
+  const camera = new SunProjection(halfX, halfZ, toSun)
+
+  // Only the stadium's still parts, each in its black stand-in.
+  const cache = new Map<THREE.Material, THREE.Material | null>()
+  const made = new Map<string, THREE.Material>()
+  const swapped: [THREE.Mesh, THREE.Material | THREE.Material[], boolean][] = []
+  const hidden: THREE.Object3D[] = []
+  for (const c of scene.children) {
+    if (c !== root && c.visible) {
+      c.visible = false
+      hidden.push(c)
+    }
+  }
+  root.traverse((o) => {
+    const mesh = o as THREE.Mesh
+    if (!o.visible) return
+    const renderable = mesh.isMesh || (o as THREE.Points).isPoints || (o as THREE.Line).isLine || (o as THREE.Sprite).isSprite
+    if (!renderable) return
+    // Skip: sprites, lines and points; what moves (people with bones); what already throws a real
+    // shadow (the goals); and the sky (a dome round everything).
+    const geometry = mesh.geometry
+    if (geometry && !geometry.boundingSphere) geometry.computeBoundingSphere()
+    const huge = (geometry?.boundingSphere?.radius ?? 0) > 150
+    if (!mesh.isMesh || (o as THREE.SkinnedMesh).isSkinnedMesh || o.castShadow || huge) {
+      o.visible = false
+      hidden.push(o)
+      return
+    }
+    const mats = Array.isArray(mesh.material) ? mesh.material : [mesh.material]
+    const black = mats.map((m) => shadowMaterial(m, cache, made))
+    if (black.every((b) => b === null)) {
+      o.visible = false
+      hidden.push(o)
+      return
+    }
+    const stand = black.map((b) => b ?? INVISIBLE)
+    swapped.push([mesh, mesh.material, mesh.static === true])
+    mesh.material = Array.isArray(mesh.material) ? stand : stand[0]
+    // Still scenery skips WebGPU's change check (staticmesh.ts): not for this one picture.
+    mesh.static = false
+  })
+
+  const background = scene.background
+  const fog = scene.fog
+  const before = renderer.getRenderTarget()
+  const clear = new THREE.Color()
+  renderer.getClearColor(clear)
+  const alpha = renderer.getClearAlpha()
+  const autoClear = renderer.autoClear
+  let ok = true
+  try {
+    scene.background = null
+    scene.fog = null
+    renderer.setRenderTarget(rt as THREE.WebGLRenderTarget)
+    renderer.setClearColor(0xffffff, 1)
+    renderer.autoClear = true
+    renderer.render(scene, camera)
+  } catch (err) {
+    console.warn('The stadium shadows on the pitch could not be drawn.', err)
+    ok = false
+  } finally {
+    renderer.setRenderTarget(before)
+    renderer.setClearColor(clear, alpha)
+    renderer.autoClear = autoClear
+    scene.background = background
+    scene.fog = fog
+    for (const o of hidden) o.visible = true
+    for (const [mesh, material, wasStatic] of swapped) {
+      mesh.material = material
+      mesh.static = wasStatic
+    }
+    for (const m of made.values()) m.dispose()
+  }
+  if (!ok) {
+    rt.dispose()
+    return null
+  }
+
+  let pixels: ArrayLike<number>
+  try {
+    // (The two renderers differ here: WebGL fills a buffer it is given, WebGPU returns one.)
+    const read = renderer.readRenderTargetPixelsAsync as unknown as (rt: THREE.RenderTarget, x: number, y: number, w: number, h: number, buffer?: Uint8Array) => Promise<ArrayLike<number>>
+    pixels = GFX.webgpu ? await read.call(renderer, rt, 0, 0, WIDTH, height) : await read.call(renderer, rt, 0, 0, WIDTH, height, new Uint8Array(WIDTH * height * 4))
+  } catch (err) {
+    console.warn('The stadium shadows on the pitch could not be read back.', err)
+    return null
+  } finally {
+    rt.dispose()
+  }
+  if (stale()) return null
+
+  // The shade on the texture's scale, the ground's far side (+z) at the top as on the pitch's
+  // canvas. WebGL reads the bottom row first, WebGPU the top one.
+  const shade = document.createElement('canvas')
+  shade.width = WIDTH
+  shade.height = height
+  const ctx = shade.getContext('2d')
+  if (!ctx) return null
+  const image = ctx.createImageData(WIDTH, height)
+  const out = image.data
+  const lit = new Float32Array(WIDTH * height)
+  for (let y = 0; y < height; y++) {
+    const row = GFX.webgpu ? y : height - 1 - y
+    for (let x = 0; x < WIDTH; x++) lit[y * WIDTH + x] = pixels[(row * WIDTH + x) * 4] / 255
+  }
+  soften(lit, WIDTH, height, SOFT)
+  for (let i = 0; i < lit.length; i++) {
+    const v = Math.round(255 * (SHADE + (1 - SHADE) * lit[i]))
+    out[i * 4] = out[i * 4 + 1] = out[i * 4 + 2] = v
+    out[i * 4 + 3] = 255
+  }
+  ctx.putImageData(image, 0, 0)
+  return shade
+}
+
+/** The shadow picture into the pitch's texture, and as the run-off's. */
+function paint(shade: HTMLCanvasElement, target: GroundShadeTarget): void {
+  const halfX = target.runoff.length / 2
+  const halfZ = target.runoff.width / 2
+  const height = shade.height
+  const pitchCanvas = target.pitch.texture.image as HTMLCanvasElement
+  const pctx = pitchCanvas.getContext('2d')
+  if (pctx) {
+    const sx = ((halfX - target.pitch.length / 2) / (2 * halfX)) * WIDTH
+    const sy = ((halfZ - target.pitch.width / 2) / (2 * halfZ)) * height
+    const sw = (target.pitch.length / (2 * halfX)) * WIDTH
+    const sh = (target.pitch.width / (2 * halfZ)) * height
+    pctx.save()
+    pctx.globalCompositeOperation = 'multiply'
+    pctx.imageSmoothingEnabled = true
+    pctx.imageSmoothingQuality = 'high'
+    pctx.drawImage(shade, sx, sy, sw, sh, 0, 0, pitchCanvas.width, pitchCanvas.height)
+    pctx.restore()
+    target.pitch.texture.needsUpdate = true
+  }
+
+  // The run-off: the picture is its texture, under its own colour.
+  const map = new THREE.CanvasTexture(shade)
+  map.colorSpace = THREE.SRGBColorSpace
+  map.flipY = false
+  map.anisotropy = 8
+  const material = target.runoff.mesh.material as THREE.MeshStandardMaterial
+  material.map = map
+  material.needsUpdate = true
+}
+
+/** A box blur of `r` pixels each way, along the rows and then the columns (edges held). */
+function soften(a: Float32Array, w: number, h: number, r: number): void {
+  const line = new Float32Array(Math.max(w, h))
+  const pass = (count: number, length: number, at: (i: number, k: number) => number) => {
+    for (let i = 0; i < count; i++) {
+      for (let k = 0; k < length; k++) line[k] = a[at(i, k)]
+      let sum = 0
+      for (let k = -r; k <= r; k++) sum += line[Math.min(length - 1, Math.max(0, k))]
+      for (let k = 0; k < length; k++) {
+        a[at(i, k)] = sum / (2 * r + 1)
+        sum += line[Math.min(length - 1, k + r + 1)] - line[Math.max(0, k - r)]
+      }
+    }
+  }
+  pass(h, w, (y, x) => y * w + x)
+  pass(w, h, (x, y) => y * w + x)
+}
+
+/** For a part of a mesh that throws no shadow (its other parts do). */
+const INVISIBLE = new THREE.MeshBasicMaterial({ visible: false })

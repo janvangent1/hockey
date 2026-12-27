@@ -1,5 +1,6 @@
 import * as THREE from 'three'
 import { applyBake, exportBakeGroups } from './baked'
+import { shadeGround } from './groundshade'
 import { followSurface, surface } from './surfaces'
 import { GFX } from './gfx'
 import { isTouchDevice } from '../input/touch'
@@ -47,6 +48,11 @@ export interface World {
    * At the extra "ultra" level (-1, strong graphics cards) shadows get 1.5 times the resolution.
    */
   setDetail(level: number): void
+  /**
+   * Outdoors under a clear sky: throw the stadium's shadows onto the turf, once (groundshade.ts).
+   * Resolves whether it did.
+   */
+  shadeGround(renderer: THREE.WebGLRenderer): Promise<boolean>
 }
 
 /**
@@ -241,7 +247,8 @@ export function buildWorld(scene: THREE.Scene, opponent: OpponentTeam): World {
   ground.receiveShadow = true
   root.add(ground)
 
-  const runoff = new THREE.Mesh(new THREE.PlaneGeometry(PITCH.length + (MODE.indoor ? 16 : 10), PITCH.width + (MODE.indoor ? 14 : 9)), std(v.runoff, 0.9))
+  const runoffSize = [PITCH.length + (MODE.indoor ? 16 : 10), PITCH.width + (MODE.indoor ? 14 : 9)] as const
+  const runoff = new THREE.Mesh(new THREE.PlaneGeometry(...runoffSize), std(v.runoff, 0.9))
   runoff.rotation.x = -Math.PI / 2
   runoff.position.y = -0.02
   runoff.receiveShadow = true
@@ -347,6 +354,8 @@ export function buildWorld(scene: THREE.Scene, opponent: OpponentTeam): World {
   if (import.meta.env.DEV) Object.assign(window, { bakeExport: () => exportBakeGroups(root), baked, worldRoot: root, lights: { sun, hemi, fill } })
 
   let simple = false
+  let shaded = false
+  let disposed = false
   // Still scenery skips WebGPU three.js's per-object change check (its own, cheaper one instead).
   const statics = GFX.webgpu ? new StaticMeshes(root, scene) : null
   if (import.meta.env.DEV) Object.assign(window, { statics })
@@ -425,7 +434,14 @@ export function buildWorld(scene: THREE.Scene, opponent: OpponentTeam): World {
       // Last: whatever the parts above changed this frame is drawn with the normal checks.
       statics?.update()
     },
+    shadeGround(renderer) {
+      // Only a clear sky's sun throws clear shadows (the floodlights at night many faint ones).
+      if (MODE.indoor || glow || WEATHER.night || WEATHER.rain || WEATHER.cloudy || shaded) return Promise.resolve(false)
+      shaded = true
+      return shadeGround(renderer, scene, root, sun, { pitch: { texture: pitchMap, length: PITCH.length, width: PITCH.width }, runoff: { mesh: runoff, length: runoffSize[0], width: runoffSize[1] } }, `${WEATHER.id}|${realProps() !== null}`, () => disposed)
+    },
     dispose() {
+      disposed = true
       statics?.dispose()
       scene.remove(root)
       // Everything on the graphics card goes: the sun's shadow map (a light keeps its own, about

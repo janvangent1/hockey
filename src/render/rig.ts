@@ -411,6 +411,45 @@ export function blobTexture(): THREE.CanvasTexture {
   return new THREE.CanvasTexture(c)
 }
 
+/**
+ * A standing player's shadow on the ground, for when there are no real-time shadows: feet at the
+ * bottom of the picture, the head's shadow at the top, soft-edged. Stretched to the length the
+ * sun's height gives (actors.ts).
+ */
+export function sunShadowTexture(): THREE.CanvasTexture {
+  const w = 64
+  const h = 256
+  const c = document.createElement('canvas')
+  c.width = w
+  c.height = h
+  const g = c.getContext('2d')
+  if (!g) throw new Error('canvas')
+  // Drawn off the canvas with a blurred shadow that falls on it: soft edges in every browser.
+  const off = 1000
+  g.shadowColor = 'rgba(0,0,0,0.55)'
+  g.shadowBlur = 7
+  g.shadowOffsetX = off
+  g.fillStyle = '#000'
+  const x = (u: number) => w / 2 + u * w - off
+  const y = (v: number) => h * (1 - v)
+  g.beginPath()
+  // Legs from the feet, the body widening to the shoulders, then the neck.
+  g.moveTo(x(-0.14), y(0.03))
+  g.lineTo(x(-0.2), y(0.45))
+  g.lineTo(x(-0.3), y(0.74))
+  g.lineTo(x(-0.1), y(0.8))
+  g.lineTo(x(0.1), y(0.8))
+  g.lineTo(x(0.3), y(0.74))
+  g.lineTo(x(0.2), y(0.45))
+  g.lineTo(x(0.14), y(0.03))
+  g.closePath()
+  g.fill()
+  g.beginPath()
+  g.ellipse(x(0), y(0.88), 0.12 * w, 0.07 * h, 0, 0, Math.PI * 2)
+  g.fill()
+  return new THREE.CanvasTexture(c)
+}
+
 /* ---------------------------------------------------------------- rig */
 
 const STICK_LEN = 0.95

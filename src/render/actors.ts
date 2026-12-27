@@ -1,6 +1,7 @@
 import * as THREE from 'three'
 import { Match } from '../sim/match'
-import { PITCH } from '../sim/pitch'
+import { MODE, PITCH } from '../sim/pitch'
+import { WEATHER } from '../sim/weather'
 import { stickPoint } from '../sim/player'
 import { lookOf } from '../sim/looks'
 import type { Player } from '../sim/types'
@@ -9,7 +10,8 @@ import { loadBodyLod, type BodyTemplate, type ModelBody } from './body'
 import { bodyDetail, FAR_LOD_LEVEL, NO_SHADOW_LEVEL } from './quality'
 import { ShadowProxy } from './shadowproxy'
 import { InstanceBatch } from './batch'
-import { blobTexture, identityOf, Rig } from './rig'
+import { blobTexture, identityOf, Rig, sunShadowTexture } from './rig'
+import { keyLight } from './playerlight'
 import { FLUO, glowing } from './glow'
 import { Spray } from './spray'
 import { GoalFx } from './goalfx'
@@ -35,6 +37,19 @@ const NEW_BODIES_PER_FRAME = 3
 const BLOB = new THREE.PlaneGeometry(1.1, 1.1)
 const BLOB_LOCAL = new THREE.Matrix4().makeRotationX(-Math.PI / 2).setPosition(0, 0.02, 0)
 const _m = new THREE.Matrix4()
+/**
+ * Without real-time shadows (from NO_SHADOW_LEVEL, e.g. most built-in graphics chips) each player
+ * still casts one on the turf, away from the sun and as long as its height makes it: a soft
+ * silhouette from the feet (sunShadowTexture), all players in one draw. Without it the players
+ * seemed to float over the pitch in the zoomed-out view. Its feet end at the player's origin.
+ */
+const SUN_SHADOW = new THREE.PlaneGeometry(0.75, 1).rotateX(-Math.PI / 2).translate(0, 0.021, -0.5)
+/** A standing player's height (m) for the shadow's length, and the longest it gets (a low sun). */
+const SHADOW_HEIGHT = 1.75
+const SHADOW_MAX = 6
+const _q = new THREE.Quaternion()
+const _s = new THREE.Vector3()
+const _up = new THREE.Vector3(0, 1, 0)
 /** Shadow stand-ins made per frame at most (shadowproxy.ts; the first of a kind merges its geometry). */
 const NEW_PROXIES_PER_FRAME = 4
 
@@ -42,6 +57,7 @@ export class Actors {
   private readonly rigs: Rig[]
   private readonly scene: THREE.Scene
   private readonly contact: THREE.MeshBasicMaterial
+  private readonly sunShadow: THREE.MeshBasicMaterial
   private opponent: OpponentTeam
   private template: BodyTemplate | null = null
   /** The female model (girls and women), loaded when such a category is first played. */
@@ -90,6 +106,7 @@ export class Actors {
   constructor(scene: THREE.Scene, match: Match) {
     const contact = new THREE.MeshBasicMaterial({ map: blobTexture(), transparent: true, depthWrite: false })
     this.contact = contact
+    this.sunShadow = new THREE.MeshBasicMaterial({ map: sunShadowTexture(), transparent: true, depthWrite: false })
     this.scene = scene
     this.opponent = match.opponent
     this.sticks = new InstanceBatch(scene, (m) => (m.castShadow = true))
@@ -432,6 +449,16 @@ export class Actors {
     this.newProxies = 0
     this.sticks.begin()
     this.blobs.begin()
+    // The sun's shadows when there are no real ones (see SUN_SHADOW); not under the floodlights,
+    // which draw several of their own (floodlit.ts).
+    const key = keyLight()
+    const sunShadows = this.level >= NO_SHADOW_LEVEL && !WEATHER.night && !MODE.indoor && key.dir.y > 0.05
+    if (sunShadows) {
+      const flat = Math.hypot(key.dir.x, key.dir.z)
+      _q.setFromAxisAngle(_up, Math.atan2(key.dir.x, key.dir.z))
+      _s.set(1, 1, Math.min(SHADOW_MAX, (SHADOW_HEIGHT * flat) / key.dir.y))
+      this.sunShadow.opacity = key.shadow
+    }
     this.dressBall()
     if (match.opponent !== this.opponent) {
       // A different opponent was picked: dress their players in the new kit.
@@ -483,6 +510,7 @@ export class Actors {
         this.sticks.add(stick.geometry, stick.material as THREE.Material, _m)
       }
       this.blobs.add(BLOB, this.contact, _m.multiplyMatrices(rig.root.matrix, BLOB_LOCAL))
+      if (sunShadows) this.blobs.add(SUN_SHADOW, this.sunShadow, _m.compose(rig.root.position, _q, _s))
 
       const isMe = p.index === match.controlled
       const charging = isMe && (match.charging || match.passCharging)

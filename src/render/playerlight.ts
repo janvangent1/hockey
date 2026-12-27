@@ -63,6 +63,13 @@ export function setKeyLight(scene: THREE.Object3D): void {
   if (!light) return
   KEY_DIR.copy(light.position).sub(light.target.position).normalize()
   KEY_COLOR.copy(light.color).multiplyScalar(light.intensity)
+  KEY_SHADOW.value = light.shadow.intensity
+}
+
+const KEY_SHADOW = { value: 1 }
+/** The key light's direction (towards it) and how dark its shadows are (0 to 1); read only. */
+export function keyLight(): { dir: THREE.Vector3; shadow: number } {
+  return { dir: KEY_DIR, shadow: KEY_SHADOW.value }
 }
 
 // ------------------------------------------------------------------ WebGPU (TSL)

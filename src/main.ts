@@ -184,11 +184,28 @@ const scene = new THREE.Scene()
 let world: World = buildWorld(scene, OPPONENTS[settings.opponent])
 // The players' rim light and skin follow the stadium's key light (render/playerlight.ts).
 setKeyLight(scene)
+/*
+ * The stadium's shadows on the turf, drawn once per stadium (render/groundshade.ts). Only after
+ * the new stadium has been on screen once: the first picture of it uploads all of its geometry,
+ * which, if the shadow picture did it, froze a built-in chip for over a second.
+ */
+let shadeDue = true
+let shading = 0
+function shadeGround(): void {
+  const w = world
+  shadeDue = false
+  shading++
+  void rendererReady
+    .then(() => (w === world ? w.shadeGround(renderer) : false))
+    .catch((err) => console.warn('No stadium shadows on the pitch.', err))
+    .finally(() => shading--)
+}
 /** Build the stadium (or hall) again, e.g. for another opponent's colours, the other field or the weather. */
 function rebuildWorld(opponent: OpponentTeam): void {
   world.dispose()
   world = buildWorld(scene, opponent)
   setKeyLight(scene)
+  shadeDue = true
   world.setDetail(quality.level)
   warmUp()
 }
@@ -1006,7 +1023,7 @@ let checkStarted = false
 /** The start check is drawing: the frame loop waits meanwhile (a fraction of a second at a time). */
 let measuring = false
 /** Something waits to be prepared or built: not a moment to measure. */
-const drawPending = () => holdPicture() || rebuildPending || drawAllAt !== Infinity || actors.busy
+const drawPending = () => holdPicture() || rebuildPending || drawAllAt !== Infinity || actors.busy || shadeDue || shading > 0
 /** The camera the match view is measured with (the player's own camera choice and zoom). */
 const checkCamera = new MatchCamera()
 const onStartMenu = () => g.menuMode === 'start' && online.role === null && !racket.active
@@ -1473,6 +1490,7 @@ function frame(now: number): void {
     // Not while the teams walk out either: that is what it prepares for.
     if (performance.now() >= drawAllAt && !inPlay() && match.introAt < 0) drawEverything()
     post.render()
+    if (shadeDue && !warming && drawAllAt === Infinity) shadeGround()
     if (loaded && !checkStarted && !drawPending()) startCheck()
   }
   shown.endRender()
