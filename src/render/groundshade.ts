@@ -118,11 +118,26 @@ export interface GroundShadeTarget {
   runoff: { mesh: THREE.Mesh; length: number; width: number }
 }
 
-/** A shadow picture, and how lit each of its pixels is (0 in full shadow, 1 in the sun). */
+/** A ground area round the pitch's centre (m each way). */
+interface Area {
+  halfX: number
+  halfZ: number
+}
+
+/** A shadow picture of an area, and how lit each of its pixels is (0 in full shadow, 1 in the sun). */
 interface Drawn {
   canvas: HTMLCanvasElement
   lit: Float32Array
+  area: Area
 }
+
+/**
+ * The lawn round the stadium, with the shadows of the trees, the stands, the clubhouse and the
+ * houses on it (the run-off's picture covers only the run-off): about 30 cm a pixel.
+ */
+const LAWN: Area = { halfX: 150, halfZ: 120 }
+/** Its height: between the lawn (-0.05) and the run-off (-0.02), which covers it. */
+const LAWN_SHADE_Y = -0.035
 
 /**
  * The shadow pictures drawn so far, by what they were drawn for (the weather, the scenery; a few,
@@ -141,15 +156,52 @@ export type SunAt = (x: number, y: number, z: number) => number
  * when `stale()` says the stadium was taken down meanwhile (nothing changed then).
  */
 export async function shadeGround(renderer: THREE.WebGLRenderer, root: THREE.Object3D, sun: THREE.DirectionalLight, target: GroundShadeTarget, key: string, stale: () => boolean): Promise<SunAt | null> {
-  let shade = drawn.get(key) ?? null
-  if (!shade) {
-    shade = await drawShade(renderer, root, sun, target, stale)
-    if (!shade) return null
-    drawn.set(key, shade)
+  const draw = async (name: string, area: Area): Promise<Drawn | null> => {
+    let d = drawn.get(name) ?? null
+    if (!d) {
+      d = await drawShade(renderer, root, sun, area, stale)
+      if (d) drawn.set(name, d)
+    }
+    return d
   }
+  const shade = await draw(key, { halfX: target.runoff.length / 2, halfZ: target.runoff.width / 2 })
+  if (!shade) return null
+  const lawn = await draw(`${key}|lawn`, LAWN)
   if (stale()) return null
   paint(shade.canvas, target)
-  return sunAt(shade, sun, target)
+  if (lawn) root.add(lawnShade(lawn))
+  return sunAt(lawn ? [shade, lawn] : [shade], sun)
+}
+
+/**
+ * The lawn's shadows: its own material is a photo tiled over the whole ground, so they lie on it
+ * as a sheet of their own that multiplies what is under it (white where the sun falls), as the
+ * pitch's texture is multiplied (the same darkness in full shadow).
+ */
+function lawnShade(lawn: Drawn): THREE.Mesh {
+  const map = new THREE.CanvasTexture(lawn.canvas)
+  map.colorSpace = THREE.SRGBColorSpace
+  map.flipY = false
+  map.anisotropy = 8
+  const sheet = new THREE.Mesh(
+    new THREE.PlaneGeometry(lawn.area.halfX * 2, lawn.area.halfZ * 2),
+    new THREE.MeshBasicMaterial({
+      map,
+      blending: THREE.MultiplyBlending,
+      premultipliedAlpha: true,
+      transparent: true,
+      depthWrite: false,
+      // (Multiplied: the fog and the tone mapping are in what lies under it already.)
+      fog: false,
+      toneMapped: false,
+    }),
+  )
+  sheet.name = 'lawn shade'
+  sheet.rotation.x = -Math.PI / 2
+  sheet.position.y = LAWN_SHADE_Y
+  // Before the other see-through things (the glass, the fences): it lies under them.
+  sheet.renderOrder = -1
+  return sheet
 }
 
 /**
@@ -158,29 +210,29 @@ export async function shadeGround(renderer: THREE.WebGLRenderer, root: THREE.Obj
  * shadow. A point is lit where the ground point its sunbeam would reach lies lit (as if nothing
  * stood between the two, true for a player away from the stands). Outside the picture: in the sun.
  */
-function sunAt(shade: Drawn, sun: THREE.DirectionalLight, target: GroundShadeTarget): SunAt {
+function sunAt(pictures: Drawn[], sun: THREE.DirectionalLight): SunAt {
   const toSun = sun.position.clone().sub(sun.target.position).normalize()
   const kx = toSun.x / toSun.y
   const kz = toSun.z / toSun.y
-  const halfX = target.runoff.length / 2
-  const halfZ = target.runoff.width / 2
-  const w = shade.canvas.width
-  const h = shade.canvas.height
   return (x, y, z) => {
-    const px = Math.floor(((x - kx * y + halfX) / (2 * halfX)) * w)
-    // (+z at the top, as on the pitch's canvas.)
-    const py = Math.floor(((halfZ - (z - kz * y)) / (2 * halfZ)) * h)
-    if (px < 0 || py < 0 || px >= w || py >= h) return 1
-    return shade.lit[py * w + px]
+    const gx = x - kx * y
+    const gz = z - kz * y
+    // The sharpest picture that covers the point.
+    for (const { canvas, lit, area } of pictures) {
+      const px = Math.floor(((gx + area.halfX) / (2 * area.halfX)) * canvas.width)
+      // (+z at the top, as on the pitch's canvas.)
+      const py = Math.floor(((area.halfZ - gz) / (2 * area.halfZ)) * canvas.height)
+      if (px >= 0 && py >= 0 && px < canvas.width && py < canvas.height) return lit[py * canvas.width + px]
+    }
+    return 1
   }
 }
 
-/** The shadow picture: the run-off's area with the shade on the texture's scale, +z at the top. */
-async function drawShade(renderer: THREE.WebGLRenderer, root: THREE.Object3D, sun: THREE.DirectionalLight, target: GroundShadeTarget, stale: () => boolean): Promise<Drawn | null> {
+/** The shadow picture of an area, with the shade on the texture's scale, +z at the top. */
+async function drawShade(renderer: THREE.WebGLRenderer, root: THREE.Object3D, sun: THREE.DirectionalLight, area: Area, stale: () => boolean): Promise<Drawn | null> {
   const toSun = sun.position.clone().sub(sun.target.position).normalize()
   if (toSun.y < 0.1) return null
-  const halfX = target.runoff.length / 2
-  const halfZ = target.runoff.width / 2
+  const { halfX, halfZ } = area
   const height = Math.round((WIDTH * halfZ) / halfX)
   const rt = GFX.webgpu ? new THREE.RenderTarget(WIDTH, height, { depthBuffer: false }) : new THREE.WebGLRenderTarget(WIDTH, height, { depthBuffer: false })
   const camera = new SunProjection(halfX, halfZ, toSun)
@@ -291,7 +343,7 @@ async function drawShade(renderer: THREE.WebGLRenderer, root: THREE.Object3D, su
     out[i * 4 + 3] = 255
   }
   ctx.putImageData(image, 0, 0)
-  return { canvas: shade, lit }
+  return { canvas: shade, lit, area }
 }
 
 /** The shadow picture into the pitch's texture, and as the run-off's. */
