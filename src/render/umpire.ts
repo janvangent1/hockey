@@ -3,7 +3,7 @@ import { Match } from '../sim/match'
 import type { SimEvent, UmpireSignal } from '../sim/events'
 import { MODE, PITCH } from '../sim/pitch'
 import { attacksPositive } from '../sim/player'
-import { ModelBody, type BodyTemplate } from './body'
+import { ModelBody, type BodyPose, type BodyTemplate } from './body'
 import { SKIN_TONES } from '../sim/looks'
 import { footPhase, legPhase, newFeet, newStride, strideFor } from './gait'
 
@@ -51,6 +51,9 @@ export class Umpire {
   private readonly feet: [THREE.Vector3, THREE.Vector3] = [new THREE.Vector3(), new THREE.Vector3()]
   private readonly footPitch: [number, number] = [0, 0]
   private readonly hip = new THREE.Vector3()
+  /** The pose worked out by `update`, put on the bones by `finishPose` (see Rig.finishPose). */
+  private readonly bodyPose: BodyPose = { hip: this.hip, lean: 0, yaw: 0, tilt: 0, headYaw: 0, hands: this.hands, feet: this.feet, footPitch: this.footPitch, grip: this.curl, palms: this.palms }
+  private posePending = false
 
   constructor(
     template: BodyTemplate,
@@ -295,6 +298,14 @@ export class Umpire {
     } else {
       this.signal = null
     }
-    this.body.pose(this.root, { hip: this.hip, lean, yaw: 0, tilt: 0, headYaw: 0, hands: this.hands, feet: this.feet, footPitch: this.footPitch, grip: this.curl, palms: this.palms })
+    this.bodyPose.lean = lean
+    this.posePending = true
+  }
+
+  /** Put the pose of the last `update` on the body's bones (left out off camera, see Actors.pose). */
+  finishPose(): void {
+    if (!this.posePending) return
+    this.posePending = false
+    this.body.pose(this.root, this.bodyPose)
   }
 }
