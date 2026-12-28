@@ -97,6 +97,12 @@ EYE_RELAX = {
     "female": (("eye-height2-decr", 0.45), ("eye-eyefold-down", 0.35)),
     "male": (("eye-height2-decr", 0.25), ("eye-eyefold-down", 0.25)),
 }
+# The base face per body, as values of the face axes (faces.py, with the body's own KIND_AXES), the
+# zero the game's per-player face shapes start from. MakeHuman's young woman had a narrow, oval face
+# and her brows sloped down to the nose as in a frown: next to the Dames 1 portraits nearly every
+# face was too narrow and looked stern. Now a little rounder, the jaw a little wider, and the brows
+# a little higher and level. (The men's face as MakeHuman's.)
+BASE_FACE = {"female": {"full": 0.3, "jaw": 0.2, "brows": 0.4}}
 COMMON = {
     "eyes": "eyes/low-poly/low-poly.mhclo",
     "eyelashes": "eyelashes/eyelashes01/eyelashes01.mhclo",
@@ -156,6 +162,8 @@ def build(kind, age="adult"):
     for name, weight in EYE_RELAX[kind]:
         for side in "lr":
             TargetService.load_target(basemesh, TargetService.target_full_path(f"{side}-{name}"), weight=weight, name=f"base_{side}-{name}")
+    for axis, value in BASE_FACE.get(kind, {}).items():
+        faces.load_axis(basemesh, kind, axis, value, prefix="base_")
     HumanService.add_builtin_rig(basemesh, "game_engine")
     proxy = HumanService.add_mhclo_asset(data(spec["proxy"]), basemesh, asset_type="Proxymeshes", subdiv_levels=0, material_type="GAMEENGINE")
     brows = [("Eyebrows", f"eyebrows/{b}/{b}.mhclo") for b, _density in spec["eyebrows"]]
@@ -173,7 +181,7 @@ def build(kind, age="adult"):
             o.modifiers.remove(m)
     marks = face_marks(basemesh)
     global FACE_SHAPES
-    FACE_SHAPES = faces.record(basemesh)
+    FACE_SHAPES = faces.record(basemesh, kind)
     ExportService.bake_modifiers_remove_helpers(basemesh, bake_masks=True, bake_subdiv=False, remove_helpers=True, also_proxy=True)
     rig = basemesh.parent
     rig["face"] = {k: list(v) for k, v in marks.items()}

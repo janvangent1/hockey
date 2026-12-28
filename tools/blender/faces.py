@@ -58,7 +58,21 @@ AXES = {
     # Corners of the mouth down (-) .. a closed-lipped smile (+): MakeHuman's expression units.
     "smile": [("expression/units/caucasian/mouth-corner-puller", "expression/units/caucasian/mouth-depression", 0.7)],
 }
+# Axes of their own per body (make_player.py's kind), in place of those above. The women's "full":
+# MakeHuman's fat head (head-fat) put the fullness in the jowls and under the chin, so the round
+# faces of Dames 1 came out heavy and jowly. Here a rounder and a little wider head with fuller
+# cheeks, as a round young face; at -1 an oval, narrower one with flatter cheeks.
+KIND_AXES = {
+    "female": {
+        "full": [("head-round", "head-oval", 1.0), ("head-scale-horiz-incr", "head-scale-horiz-decr", 0.25), ("head-fat-incr", "head-fat-decr", 0.3)] + _lr("cheek-volume-incr", "cheek-volume-decr", 0.5),
+    },
+}
 PREFIX = "face_"
+
+
+def axes_of(kind):
+    """The face axes of this body: AXES with its own (KIND_AXES) in their place."""
+    return {a: KIND_AXES.get(kind, {}).get(a, t) for a, t in AXES.items()}
 
 
 def _target_path(name):
@@ -68,12 +82,21 @@ def _target_path(name):
     return path
 
 
+def load_axis(basemesh, kind, axis, value, prefix):
+    """Put one axis at this value on the base mesh for good (shape keys named `prefix`...): part of
+    the base face, as make_player.py's BASE_FACE."""
+    for plus, minus, weight in axes_of(kind)[axis]:
+        name = plus if value > 0 else minus
+        if name:
+            TargetService.load_target(basemesh, _target_path(name), weight=weight * abs(value), name=f"{prefix}{axis}_{name.replace('/', '_')}")
+
+
 def _world(o):
     mw = o.matrix_world
     return [mw @ v.co for v in o.data.vertices]
 
 
-def record(basemesh):
+def record(basemesh, kind):
     """For every axis, how each fitted mesh (by name) moves: {axis: {mesh: [world deltas]}}, with
     the rest positions under the key None."""
     rig = basemesh.parent
@@ -97,7 +120,7 @@ def record(basemesh):
         return out
 
     shapes = {None: rest}
-    for axis, targets in AXES.items():
+    for axis, targets in axes_of(kind).items():
         plus = fitted(targets, 0)
         minus = fitted(targets, 1)
         # Less than 0.1 mm is fitting noise: zero, so the export stores only what really moves.
