@@ -316,6 +316,65 @@ function clothUnder(mesh: THREE.SkinnedMesh, under: RegExp): { at: number[]; bon
   return { at, bones, weights, top }
 }
 
+/** Around how many directions the hem's height is measured. */
+const HEM_BINS = 36
+
+/**
+ * The height of the shirt's hem (its lowest point) in each direction round the axis (cx, cz),
+ * looked up between them for a point (x, z). Bind pose; `hem` is the lowest of all.
+ */
+function hemProfile(pos: THREE.BufferAttribute | THREE.InterleavedBufferAttribute, cx: number, cz: number, hem: number): (x: number, z: number) => number {
+  const bin = (x: number, z: number) => ((Math.atan2(x - cx, z - cz) / (Math.PI * 2) + 1) % 1) * HEM_BINS
+  let low = new Array<number>(HEM_BINS).fill(Infinity)
+  for (let i = 0; i < pos.count; i++) {
+    const y = pos.getY(i)
+    // (Only round the lower body: not the sleeves' ends.)
+    if (y > hem + 0.15) continue
+    const b = Math.floor(bin(pos.getX(i), pos.getZ(i))) % HEM_BINS
+    low[b] = Math.min(low[b], y)
+  }
+  // Fill directions without a vertex from their neighbours, then smooth once.
+  for (let round = 0; round < HEM_BINS && low.some((v) => v === Infinity); round++) {
+    low = low.map((v, b) => (v !== Infinity ? v : Math.min(low[(b + HEM_BINS - 1) % HEM_BINS], low[(b + 1) % HEM_BINS])))
+  }
+  low = low.map((v, b) => (low[(b + HEM_BINS - 1) % HEM_BINS] + 2 * v + low[(b + 1) % HEM_BINS]) / 4)
+  return (x, z) => {
+    const f = bin(x, z) - 0.5
+    const b0 = Math.floor(f)
+    const k = f - b0
+    return low[(b0 + HEM_BINS) % HEM_BINS] * (1 - k) + low[(b0 + 1) % HEM_BINS] * k
+  }
+}
+
+/** The triangles of the meshes in `under` as they stand in bind pose, in the space of `mesh`, to cast rays at. */
+function clothSurface(mesh: THREE.SkinnedMesh, under: RegExp): THREE.Mesh {
+  const into = new THREE.Matrix4()
+  const parts: THREE.BufferGeometry[] = []
+  mesh.updateMatrix()
+  for (const c of mesh.parent?.children ?? []) {
+    const u = c as THREE.SkinnedMesh
+    if (!u.isSkinnedMesh || !under.test(u.name)) continue
+    u.updateMatrix()
+    into.copy(mesh.matrix).invert().multiply(u.matrix)
+    const g = new THREE.BufferGeometry()
+    g.setAttribute('position', u.geometry.attributes.position.clone().applyMatrix4(into))
+    if (u.geometry.index) g.setIndex(u.geometry.index.clone())
+    parts.push(g.index ? g.toNonIndexed() : g)
+  }
+  const count = parts.reduce((sum, p) => sum + p.attributes.position.count, 0)
+  const at = new Float32Array(count * 3)
+  let o = 0
+  for (const p of parts) {
+    at.set(p.attributes.position.array as Float32Array, o)
+    o += p.attributes.position.count * 3
+  }
+  const g = new THREE.BufferGeometry()
+  g.setAttribute('position', new THREE.BufferAttribute(at, 3))
+  const m = new THREE.Mesh(g, new THREE.MeshBasicMaterial({ side: THREE.DoubleSide }))
+  m.updateMatrixWorld(true)
+  return m
+}
+
 /**
  * The four points of `at` (x, y, z after each other) nearest to (x, y, z): their indices into
  * `near`, and into `share` how much each counts (by inverse distance, summing to 1).
@@ -459,8 +518,6 @@ function shirtFollowsShorts(shirt: THREE.SkinnedMesh): void {
   if (!under) return
   const near: number[] = []
   const share: number[] = []
-  const near4 = [0, 0, 0, 0]
-  const share4 = [0, 0, 0, 0]
   const mix = new Map<number, number>()
   /** Vertex i of `geo` takes the cloth's averaged weights by t (keeping its own by 1 - t). */
   const follow = (geo: THREE.BufferGeometry, i: number, t: number) => {
@@ -488,6 +545,27 @@ function shirtFollowsShorts(shirt: THREE.SkinnedMesh): void {
   const ao = g.attributes._ao
   let hem = Infinity
   for (let i = 0; i < pos.count; i++) hem = Math.min(hem, pos.getY(i))
+  // The body's axis at the waist, to measure the cloth from.
+  let cx = 0
+  let cz = 0
+  let n = 0
+  for (let i = 0; i < pos.count; i++) {
+    if (pos.getY(i) > hem + 0.1) continue
+    cx += pos.getX(i)
+    cz += pos.getZ(i)
+    n++
+  }
+  cx /= n
+  cz /= n
+  // The hem's height all round: it is not level (the women's rides 3-4 cm higher at the middle of
+  // the back), and the shade under it measured from its lowest point lay on the skirt there as a
+  // grey patch below the shirt.
+  const hemAt = hemProfile(pos, cx, cz, hem)
+  const cloth = clothSurface(shirt, /^kit_(shorts|skirt)/)
+  const ray = new THREE.Raycaster()
+  const from = new THREE.Vector3()
+  const dir = new THREE.Vector3()
+  const hits: THREE.Intersection[] = []
   for (let i = 0; i < pos.count; i++) {
     const x = pos.getX(i)
     const y = pos.getY(i)
@@ -495,20 +573,30 @@ function shirtFollowsShorts(shirt: THREE.SkinnedMesh): void {
     const t = THREE.MathUtils.clamp((under.top - y) / HEM_FOLLOW, 0, 1)
     if (t <= 0) continue
     follow(g, i, t)
-    // In to HEM_CLOSE from the cloth under it, so it lies over the seat instead of standing off it.
-    nearest4(under.at, x, y, z, near4, share4)
-    const j = near4[0] * 3
-    const dx = under.at[j] - x
-    const dy = under.at[j + 1] - y
-    const dz = under.at[j + 2] - z
-    const d = Math.hypot(dx, dy, dz)
-    if (d > HEM_CLOSE) {
-      const k = ((d - HEM_CLOSE) / d) * t
-      pos.setXYZ(i, x + dx * k, y + dy * k, z + dz * k)
+    // In to HEM_CLOSE outside the cloth under it, so it lies over the seat instead of standing off
+    // it. Measured level, out from the body's axis through the point: pulled towards the nearest
+    // point of the cloth instead, the hem was pushed out and down onto the women's skirt where it
+    // flares (a box round the hips), and pulled into the coarse rows' corners (flat panels).
+    const r = Math.hypot(x - cx, z - cz)
+    if (r < 1e-3) continue
+    from.set(cx, y, cz)
+    dir.set((x - cx) / r, 0, (z - cz) / r)
+    ray.set(from, dir)
+    ray.far = r + 0.02
+    hits.length = 0
+    ray.intersectObject(cloth, false, hits)
+    if (!hits.length) continue
+    // The outermost layer there (the skirt over the shorts).
+    const out = hits[hits.length - 1].distance + HEM_CLOSE
+    if (r > out) {
+      const k = 1 - ((r - out) / r) * t
+      pos.setXYZ(i, cx + (x - cx) * k, y, cz + (z - cz) * k)
     }
     // The hem's turned edge, a little darker.
-    if (ao) ao.setX(i, ao.getX(i) * (1 - HEM_EDGE_SHADE * (1 - THREE.MathUtils.smoothstep(y, hem, hem + 0.025))))
+    if (ao) ao.setX(i, ao.getX(i) * (1 - HEM_EDGE_SHADE * (1 - THREE.MathUtils.smoothstep(y, hemAt(x, z), hemAt(x, z) + 0.025))))
   }
+  cloth.geometry.dispose()
+  ;(cloth.material as THREE.Material).dispose()
   pos.needsUpdate = true
   if (ao) ao.needsUpdate = true
   g.computeBoundingSphere()
@@ -522,10 +610,11 @@ function shirtFollowsShorts(shirt: THREE.SkinnedMesh): void {
     const sao = shorts.geometry.attributes._ao
     for (let i = 0; i < sp.count; i++) {
       const y = sp.getY(i)
-      const t = THREE.MathUtils.clamp((y - (hem - SHORTS_FOLLOW)) / SHORTS_FOLLOW, 0, 1)
+      const h = hemAt(sp.getX(i), sp.getZ(i))
+      const t = THREE.MathUtils.clamp((y - (h - SHORTS_FOLLOW)) / SHORTS_FOLLOW, 0, 1)
       if (t > 0 && !skirt) follow(shorts.geometry, i, t)
       // In the shirt's shade just under its hem (and above it, seen when the hem rides up).
-      if (sao) sao.setX(i, sao.getX(i) * (1 - HEM_SHADE * THREE.MathUtils.smoothstep(y, hem - HEM_SHADE_DEPTH, hem)))
+      if (sao) sao.setX(i, sao.getX(i) * (1 - HEM_SHADE * THREE.MathUtils.smoothstep(y, h - HEM_SHADE_DEPTH, h)))
     }
     if (sao) sao.needsUpdate = true
     shorts.geometry.userData.followsShirt = true

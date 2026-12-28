@@ -180,6 +180,8 @@ HEM_BELOW_PELVIS = 0.005
 # keep their size and place (src/render/kit.ts) and the shorter shirt just ends higher on it.
 MAP_BELOW_PELVIS = 0.05
 HEM_GAP = 0.024  # the shirt stays at least this far outside the shorts (m), see `clear_hem`
+HEM_EDGE_OFF = 0.004  # ...where the shorts' nearest point lies at most this far to the side (m)
+HEM_SPREAD = 6  # rounds of spreading those pushes to the neighbours
 HEM_THIGH = 1.0  # the most a thigh may move the shirt's lower half (see `hem_weights`)
 HEM_BLUR = 10  # rounds of averaging the shirt's lower half's weights with its neighbours
 NECK_R = 0.085  # the neckline's radius round the middle of the neck
@@ -289,7 +291,13 @@ def clear_hem(rig):
     """The shirt hangs over the shorts. Smoothed so it doesn't show every muscle, it came in close
     to them over the backside and the hips, and when the hips bent (a hockey player's stance) the
     shorts poked through its lower half in ragged bits. So wherever the shorts come closer under the
-    shirt than HEM_GAP, the shirt is moved out from them to that distance."""
+    shirt than HEM_GAP, the shirt is moved out from them to that distance.
+
+    Only where the cloth lies right under the shirt point: above the top of the shorts the nearest
+    point is their upper edge, and pushing out from there moved the shirt out up to 6 cm above it,
+    a step round the women's hips (3 cm out within 1 cm of height) that read as a box. The pushes are
+    then spread to their neighbours (never less than a point's own), so the shirt runs out over the
+    shorts' top in a slope instead."""
     shirt = bpy.data.objects.get("kit_shirt")
     under = [o for o in (bpy.data.objects.get("kit_shorts"), bpy.data.objects.get("kit_skirt")) if o]
     if not shirt or not under:
@@ -303,15 +311,30 @@ def clear_hem(rig):
     tree = BVHTree.FromPolygons(co, faces)
     mw = shirt.matrix_world
     inv = mw.inverted()
-    moved = 0
-    for v in shirt.data.vertices:
+    verts = shirt.data.vertices
+    push = [Vector((0.0, 0.0, 0.0)) for _ in verts]
+    for v in verts:
         p = mw @ v.co
         loc, n, _i, _d = tree.find_nearest(p, 0.06)
         if loc is None:
             continue
         gap = (p - loc).dot(n)
+        if ((p - loc) - n * gap).length > HEM_EDGE_OFF:
+            continue
         if gap < HEM_GAP:
-            v.co = inv @ (p + n * (HEM_GAP - gap))
+            push[v.index] = n * (HEM_GAP - gap)
+    links = [[] for _ in verts]
+    for e in shirt.data.edges:
+        a, b = e.vertices
+        links[a].append(b)
+        links[b].append(a)
+    for _ in range(HEM_SPREAD):
+        avg = [sum((push[j] for j in links[i]), Vector()) / len(links[i]) if links[i] else push[i] for i in range(len(verts))]
+        push = [avg[i] if avg[i].length > push[i].length else push[i] for i in range(len(verts))]
+    moved = 0
+    for v in verts:
+        if push[v.index].length > 1e-5:
+            v.co = inv @ (mw @ v.co + push[v.index])
             moved += 1
     shirt.data.update()
     print(f"  shirt kept off the shorts: {moved} vertices moved")

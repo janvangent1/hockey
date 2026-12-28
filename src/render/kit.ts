@@ -290,9 +290,11 @@ export async function gantoiseKit(base: string): Promise<KitDesign> {
       { image: crest, u: 0.318, v: 0.58, width: 0.05 },
       { text: 'OSAKA', color: '#9aa3ad', u: 0.182, v: 0.58, width: 0.04 },
     ],
+    // A little smaller and higher than they might be: the women's shirt ends at v 0.10 on the back
+    // (the men's at 0.05), and CMB.TECH's white panel ran into its hem as a grey patch.
     back: [
-      { image: exmar, u: 0.75, v: 0.3, width: 0.13 },
-      { image: cmb, u: 0.75, v: 0.155, width: 0.13 },
+      { image: exmar, u: 0.75, v: 0.312, width: 0.115 },
+      { image: cmb, u: 0.75, v: 0.18, width: 0.115 },
     ],
     shortsLogos: [
       { image: crest, u: 0.82, v: 0.2, width: 0.06 },
