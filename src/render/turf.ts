@@ -2,8 +2,12 @@ import * as THREE from 'three'
 import { MODE, PITCH } from '../sim/pitch'
 import { type Venue, mulberry32, canvas2d, noisePattern } from './world-common'
 import { glowing } from './glow'
+import { GFX } from './gfx'
 
 /* The playing surface (lines, circles and the turf texture). The sky is in sky.ts. */
+
+/** The painted glow round the fluo lines on WebGL: a wide and a narrow halo (m, the canvas blur). */
+const FLUO_HALO = [0.9, 0.9, 0.25]
 
 export function pitchTexture(v: Venue): THREE.CanvasTexture {
   const width = 4096
@@ -43,61 +47,75 @@ export function pitchTexture(v: Venue): THREE.CanvasTexture {
     ctx.stroke()
   }
 
-  const inset = ctx.lineWidth / 2
-  ctx.strokeRect(inset, inset, width - inset * 2, height - inset * 2)
-  line(0, -PITCH.halfW, 0, PITCH.halfW)
-  if (!MODE.indoor) {
-    line(PITCH.halfL - PITCH.area23, -PITCH.halfW, PITCH.halfL - PITCH.area23, PITCH.halfW)
-    line(-PITCH.halfL + PITCH.area23, -PITCH.halfW, -PITCH.halfL + PITCH.area23, PITCH.halfW)
-  }
-
-  // Shooting circle (solid) and the broken line 5 m outside it.
-  const circle = (goalPositive: boolean, r: number, dashed: boolean) => {
-    const goalX = goalPositive ? PITCH.halfL : -PITCH.halfL
-    const dir = goalPositive ? -1 : 1
-    ctx.setLineDash(dashed ? [0.9 * ppm, 1.6 * ppm] : [])
-    ctx.lineWidth = Math.max(4, (dashed ? 0.11 : 0.075) * ppm)
-    ctx.beginPath()
-    const steps = 40
-    for (let i = 0; i <= steps; i++) {
-      const t = (i / steps) * (Math.PI / 2)
-      const x = xOf(goalX + dir * r * Math.sin(t))
-      const y = yOf(PITCH.post + r * Math.cos(t))
-      if (i === 0) ctx.moveTo(x, y)
-      else ctx.lineTo(x, y)
+  const paintLines = () => {
+    const inset = ctx.lineWidth / 2
+    ctx.strokeRect(inset, inset, width - inset * 2, height - inset * 2)
+    line(0, -PITCH.halfW, 0, PITCH.halfW)
+    if (!MODE.indoor) {
+      line(PITCH.halfL - PITCH.area23, -PITCH.halfW, PITCH.halfL - PITCH.area23, PITCH.halfW)
+      line(-PITCH.halfL + PITCH.area23, -PITCH.halfW, -PITCH.halfL + PITCH.area23, PITCH.halfW)
     }
-    for (let i = steps; i >= 0; i--) {
-      const t = (i / steps) * (Math.PI / 2)
-      ctx.lineTo(xOf(goalX + dir * r * Math.sin(t)), yOf(-PITCH.post - r * Math.cos(t)))
-    }
-    ctx.stroke()
-    ctx.setLineDash([])
-    ctx.lineWidth = Math.max(4, 0.075 * ppm)
-  }
-  for (const goalPositive of [true, false]) {
-    circle(goalPositive, PITCH.circleR, false)
-    if (!MODE.indoor) circle(goalPositive, PITCH.circleR + 5, true)
-  }
 
-  ctx.fillStyle = MODE.indoor ? 'rgba(255,255,255,0.96)' : paint
-  const dot = (x: number, z: number, r: number) => {
-    ctx.beginPath()
-    ctx.arc(xOf(x), yOf(z), r * ppm, 0, Math.PI * 2)
-    ctx.fill()
-  }
-  dot(0, 0, 0.12)
-  for (const goalPositive of [true, false]) {
-    const goalX = goalPositive ? PITCH.halfL : -PITCH.halfL
-    const into = goalPositive ? -1 : 1
-    dot(goalX + into * PITCH.penaltySpot, 0, 0.15)
-    for (const zSign of [1, -1]) {
-      for (const d of [5, 10]) {
-        const z = zSign * (PITCH.post + d)
-        line(goalX, z, goalX + into * 0.3, z)
+    // Shooting circle (solid) and the broken line 5 m outside it.
+    const circle = (goalPositive: boolean, r: number, dashed: boolean) => {
+      const goalX = goalPositive ? PITCH.halfL : -PITCH.halfL
+      const dir = goalPositive ? -1 : 1
+      ctx.setLineDash(dashed ? [0.9 * ppm, 1.6 * ppm] : [])
+      ctx.lineWidth = Math.max(4, (dashed ? 0.11 : 0.075) * ppm)
+      ctx.beginPath()
+      const steps = 40
+      for (let i = 0; i <= steps; i++) {
+        const t = (i / steps) * (Math.PI / 2)
+        const x = xOf(goalX + dir * r * Math.sin(t))
+        const y = yOf(PITCH.post + r * Math.cos(t))
+        if (i === 0) ctx.moveTo(x, y)
+        else ctx.lineTo(x, y)
       }
-      line(goalX + into * 5, zSign * PITCH.halfW, goalX + into * 5, zSign * (PITCH.halfW - 0.3))
+      for (let i = steps; i >= 0; i--) {
+        const t = (i / steps) * (Math.PI / 2)
+        ctx.lineTo(xOf(goalX + dir * r * Math.sin(t)), yOf(-PITCH.post - r * Math.cos(t)))
+      }
+      ctx.stroke()
+      ctx.setLineDash([])
+      ctx.lineWidth = Math.max(4, 0.075 * ppm)
+    }
+    for (const goalPositive of [true, false]) {
+      circle(goalPositive, PITCH.circleR, false)
+      if (!MODE.indoor) circle(goalPositive, PITCH.circleR + 5, true)
+    }
+
+    ctx.fillStyle = MODE.indoor ? 'rgba(255,255,255,0.96)' : paint
+    const dot = (x: number, z: number, r: number) => {
+      ctx.beginPath()
+      ctx.arc(xOf(x), yOf(z), r * ppm, 0, Math.PI * 2)
+      ctx.fill()
+    }
+    dot(0, 0, 0.12)
+    for (const goalPositive of [true, false]) {
+      const goalX = goalPositive ? PITCH.halfL : -PITCH.halfL
+      const into = goalPositive ? -1 : 1
+      dot(goalX + into * PITCH.penaltySpot, 0, 0.15)
+      for (const zSign of [1, -1]) {
+        for (const d of [5, 10]) {
+          const z = zSign * (PITCH.post + d)
+          line(goalX, z, goalX + into * 0.3, z)
+        }
+        line(goalX + into * 5, zSign * PITCH.halfW, goalX + into * 5, zSign * (PITCH.halfW - 0.3))
+      }
     }
   }
+  // The fluo tape glows: on WebGPU the bloom spreads its light (post.ts). WebGL has none, so
+  // there a wide and a narrow halo are painted under the lines (the texture is also the floor's
+  // emissive map, so the halo glows too).
+  if (glowing() && !GFX.webgpu) {
+    ctx.shadowColor = v.lines ?? '#ffffff'
+    for (const blur of FLUO_HALO) {
+      ctx.shadowBlur = blur * ppm
+      paintLines()
+    }
+    ctx.shadowColor = 'transparent'
+  }
+  paintLines()
 
   const texture = new THREE.CanvasTexture(canvas)
   texture.colorSpace = THREE.SRGBColorSpace
