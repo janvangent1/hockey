@@ -884,6 +884,7 @@ export class Rig {
         hair: look.hair,
         hairColor: look.hairColor,
         beard: look.beard,
+        beardAmount: look.beardAmount,
         face: look.face,
         brows: look.brows,
         browShape: look.browShape,

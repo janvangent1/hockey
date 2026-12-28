@@ -18,9 +18,10 @@ export type BrowShape = 'thin' | 'full'
  * face; at most 1.5 either way): jaw narrow..square, chin short..long and prominent, cheeks flat..high and full, full lean..
  * round face, nose small..big, bridge snub..hooked, nostrils narrow..wide, lips thin..full, mouth
  * narrow..wide, eyes small..big and open, brows low and straight..high and arched, smile mouth
- * corners down..a closed-lipped smile.
+ * corners down..a broad closed-lipped smile; men only (the male model has them): long short..long
+ * face, wide narrow..broad face.
  */
-export const FACE_AXES = ['jaw', 'chin', 'cheeks', 'full', 'nose', 'bridge', 'nostrils', 'lips', 'mouth', 'eyes', 'brows', 'smile'] as const
+export const FACE_AXES = ['jaw', 'chin', 'cheeks', 'full', 'nose', 'bridge', 'nostrils', 'lips', 'mouth', 'eyes', 'brows', 'smile', 'long', 'wide'] as const
 export type FaceAxis = (typeof FACE_AXES)[number]
 export type Face = Partial<Record<FaceAxis, number>>
 
@@ -35,6 +36,8 @@ export interface Look {
   hair: HairStyle
   hairColor: number
   beard?: Beard
+  /** How thick the beard or moustache is (realistic model; 1, the default: the style's usual). */
+  beardAmount?: number
   /** The face shape (realistic model only); missing axes are 0. */
   face?: Face
   /** Eyebrow colour, when it differs from the hair (e.g. blond hair, darker brows). */

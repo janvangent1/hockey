@@ -26,7 +26,7 @@ from bl_ext.user_default.mpfb.services.objectservice import ObjectService
 from bl_ext.user_default.mpfb.services.targetservice import TargetService
 
 # The axes, in the order the game's `face` numbers use (src/sim/looks.ts FACE_AXES). Each target:
-# (the target for +1, the one for -1 (None: nothing), weight). Strong (most weights 1): the game
+# (the target for +1, the one for -1 (either None: nothing), weight). Strong (most weights 1): the game
 # uses mostly a half or less of each axis.
 def _lr(plus, minus, w):
     return [(f"{s}-{plus}", f"{s}-{minus}" if minus else None, w) for s in ("l", "r")]
@@ -55,8 +55,11 @@ AXES = {
     "eyes": _lr("eye-scale-incr", "eye-scale-decr", 0.8) + _lr("eye-height2-incr", "eye-height2-decr", 1.0),
     # Low, straight brows (-) .. high, arched brows (+).
     "brows": [("eyebrows-trans-up", "eyebrows-trans-down", 1.0), ("eyebrows-angle-up", "eyebrows-angle-down", 1.0)],
-    # Corners of the mouth down (-) .. a closed-lipped smile (+): MakeHuman's expression units.
-    "smile": [("expression/units/caucasian/mouth-corner-puller", "expression/units/caucasian/mouth-depression", 0.7)],
+    # Corners of the mouth down (-) .. a broad closed-lipped smile (+): MakeHuman's expression
+    # units. The corner puller (the smiling muscle) alone at 0.7 hardly showed even at 1 (17 Murray
+    # grins in his portrait); now twice as strong, with the lips drawn a little wider (retraction):
+    # 1 is a broad smile, 0.3 to 0.5 a friendly face.
+    "smile": [("expression/units/caucasian/mouth-corner-puller", None, 2.0), ("expression/units/caucasian/mouth-retraction", None, 0.8), (None, "expression/units/caucasian/mouth-depression", 1.0)],
 }
 # Axes of their own per body (make_player.py's kind), in place of those above. The women's "full":
 # MakeHuman's fat head (head-fat) put the fullness in the jowls and under the chin, so the round
@@ -67,6 +70,42 @@ KIND_AXES = {
         "full": [("head-round", "head-oval", 1.0), ("head-scale-horiz-incr", "head-scale-horiz-decr", 0.25), ("head-fat-incr", "head-fat-decr", 0.3)] + _lr("cheek-volume-incr", "cheek-volume-decr", 0.5),
     },
 }
+
+# Men only (make_player.py adds them for --kind male): the face's length and width. With the female
+# base face the axes above were enough; the men's faces differ most in their proportions (16
+# Hendrickx's long, narrow face next to 11 Deplus's broad one), which no axis above changed. Whole
+# head scales: the skull and the hair go along, so the hair still fits.
+MALE_AXES = {
+    # Short face (-) .. long face (+).
+    "long": [("head-scale-vert-incr", "head-scale-vert-decr", 1.0)],
+    # Narrow face (-) .. broad face (+).
+    "wide": [("head-scale-horiz-incr", "head-scale-horiz-decr", 1.0)],
+}
+# The men's base face: MakeHuman's average young man has a soft, round, boyish face next to the
+# club's portraits (a small nose, a round jaw, no brow ridge, full lips). Applied for good to the
+# male base mesh before anything is fitted or recorded (`base_face`), so the axes start from it.
+# (target, weight); for children a fraction (make_player.py AGES "base_face").
+MALE_BASE = [
+    ("head-scale-horiz-decr", 0.15),  # a little narrower
+    ("head-scale-vert-incr", 0.1),  # and longer
+    ("head-rectangular", 0.25),  # straighter sides to the jaw
+    ("head-age-incr", 0.4),  # a grown man's face, not a boy's
+    ("eyebrows-trans-forward", 0.6),  # a brow ridge: the eyes a little deeper set
+    ("l-cheek-inner-decr", 0.3),  # leaner below the cheekbones
+    ("r-cheek-inner-decr", 0.3),
+    ("nose-scale-vert-incr", 0.2),  # a bigger nose, broader at the tip
+    ("nose-scale-horiz-incr", 0.15),
+    ("nose-volume-incr", 0.3),
+    ("nose-point-width-incr", 0.3),
+    ("nose-nostrils-width-incr", 0.3),
+    ("chin-height-incr", 0.2),  # a longer, firmer chin
+    ("chin-prominent-incr", 0.15),
+    ("chin-prognathism-incr", 0.2),
+    ("chin-bones-incr", 0.2),  # the jaw's angles a little wider
+    ("mouth-upperlip-volume-decr", 0.3),  # thinner lips, a wider mouth
+    ("mouth-lowerlip-volume-decr", 0.2),
+    ("mouth-scale-horiz-incr", 0.2),
+]
 PREFIX = "face_"
 
 
@@ -96,11 +135,34 @@ def _world(o):
     return [mw @ v.co for v in o.data.vertices]
 
 
-def record(basemesh, kind):
+def _target(basemesh, name, weight, key):
+    """Load a MakeHuman target (a name of targets/, or a path under it) as a shape key."""
+    return TargetService.load_target(basemesh, _target_path(name), weight=weight, name=key)
+
+
+def _fitted_meshes(basemesh):
+    rig = basemesh.parent
+    return [o for o in ObjectService.find_related_mesh_assets(rig or basemesh, only_children=True) if o.type == "MESH"]
+
+
+def base_face(basemesh, targets, k=1.0):
+    """Shape the base face for good: these (target, weight) at k times their weight, and every
+    fitted mesh (body, eyes, brows, lashes, hair) fitted to it again. Before `face_marks` and
+    `record`, so everything after starts from this face."""
+    if k <= 0:
+        return
+    for i, (name, weight) in enumerate(targets):
+        _target(basemesh, name, weight * k, f"base_face_{i}")
+    for o in _fitted_meshes(basemesh):
+        ClothesService.fit_clothes_to_human(o, basemesh, set_parent=False)
+    bpy.context.view_layer.update()
+    print(f"  base face: {len(targets)} targets at {k:g}")
+
+
+def record(basemesh, axes):
     """For every axis, how each fitted mesh (by name) moves: {axis: {mesh: [world deltas]}}, with
     the rest positions under the key None."""
-    rig = basemesh.parent
-    meshes = [o for o in ObjectService.find_related_mesh_assets(rig or basemesh, only_children=True) if o.type == "MESH"]
+    meshes = _fitted_meshes(basemesh)
     bpy.context.view_layer.update()
     rest = {o.name: _world(o) for o in meshes}
 
@@ -110,7 +172,7 @@ def record(basemesh, kind):
             name, weight = t[side], t[2]
             if not name:
                 continue
-            keys.append(TargetService.load_target(basemesh, _target_path(name), weight=weight, name=f"tmp_face_{len(keys)}"))
+            keys.append(_target(basemesh, name, weight, f"tmp_face_{len(keys)}"))
         for o in meshes:
             ClothesService.fit_clothes_to_human(o, basemesh, set_parent=False)
         bpy.context.view_layer.update()
@@ -120,7 +182,7 @@ def record(basemesh, kind):
         return out
 
     shapes = {None: rest}
-    for axis, targets in axes_of(kind).items():
+    for axis, targets in axes.items():
         plus = fitted(targets, 0)
         minus = fitted(targets, 1)
         # Less than 0.1 mm is fitting noise: zero, so the export stores only what really moves.
@@ -133,10 +195,14 @@ def record(basemesh, kind):
     return shapes
 
 
-def apply(rig, shapes, transfer=("hair_", "beard_", "kit_shirt")):
+def apply(rig, shapes, transfer=("hair_", "beard_")):
     """Add the recorded face shapes as shape keys (glTF morph targets) to the meshes of the rig.
     Meshes that were not fitted by MakeHuman but whose name starts with one of `transfer` take the
-    shape of the nearest skin vertex within 2 cm."""
+    shape of the nearest skin vertex within 2 cm.
+    (Not the shirt: the men's face length (MALE_AXES "long") moves the neck enough to give its
+    collar a morph target, and a shirt with one made the game's WebGPU renderer report "destroyed
+    texture used in a submit" by the hundred in the line-up. The collar stands off the neck by
+    more than the few millimetres the face shapes move it.)"""
     rest = shapes[None]
     body = next((n for n in rest if "muscle" in n), None)
     body_tree = None
@@ -325,6 +391,139 @@ def warm_skin(rig, body, colour_images, pixels, replace_image):
     print(f"  warm skin: {face_n} cheek texels, skin base (cheeks) {rig['skin_base']}, {sockets} eye socket texels")
 
 
+def mouth_line(rig, body):
+    """Where the lips meet, found on the skin itself: the underside of the upper lip faces down,
+    the top of the lower lip up, and where they touch (the mouth is closed) the skin's normals turn
+    over from one to the other. In thin upright slices of the face, every millimetre out from the
+    middle, that turn gives the line's height; the corners are where it stops. Stored on the rig as
+    rig["mouth"] = {"line": [(|x|, z), ...] out to the corners, "corner": |x| of the corners}
+    (world, metres), for the lips' paint (`paint_lips`) and the moustache (`hair_masks`)."""
+    import numpy as np
+
+    marks = rig["face"]
+    eye_z = marks["eye_l"][2]
+    eye_y = marks["eye_l"][1]
+    mw = body.matrix_world
+    nm = mw.inverted().transposed().to_3x3()
+    co = np.array([tuple(mw @ v.co) for v in body.data.vertices])
+    no = np.array([tuple((nm @ v.normal).normalized()) for v in body.data.vertices])
+    # The front of the lower face (the model looks along -Y), 3 to 14 cm below the eyes.
+    keep = (co[:, 1] < eye_y - 0.005) & (co[:, 2] > eye_z - 0.14) & (co[:, 2] < eye_z - 0.03) & (np.abs(co[:, 0]) < 0.045)
+    co, no = co[keep], no[keep]
+    chin_z = co[np.abs(co[:, 0]) < 0.012, 2].min()
+    # A first guess (as hair_masks had it): a little over half way from the eyes to the chin.
+    guess = eye_z - (eye_z - chin_z) * 0.58
+    line = []
+    misses = 0
+    for i in range(45):
+        xs = i * 0.001
+        s = (np.abs(np.abs(co[:, 0]) - xs) < 0.0015) & (np.abs(co[:, 2] - guess + 0.004) < 0.012)
+        up = co[s & (no[:, 2] < -0.6), 2]  # facing down: the upper lip's underside (and lower, the lower lip's)
+        dn = np.sort(co[s & (no[:, 2] > 0.6), 2])[::-1]  # facing up: the lower lip's top
+        # The highest skin facing up with skin facing down just above it.
+        z = next((d for d in dn if np.any((up > d - 0.002) & (up < d + 0.004))), None)
+        if z is not None:
+            u0 = up[(up > z - 0.002) & (up < z + 0.004)].min()
+            line.append((xs, (u0 + z) / 2))
+            misses = 0
+        elif line:
+            # (A slice can miss: the skin's vertices are 2 to 3 mm apart. 5 mm without: the corner.)
+            misses += 1
+            if misses > 5:
+                break
+    if len(line) < 10:
+        print(f"  mouth line: not found ({len(line)} slices), guessed at {guess:.4f}")
+        line = [(i * 0.001, guess - 0.005) for i in range(24)]
+    # Smooth the line (the slices see the skin's vertices, 2 to 3 mm apart).
+    zs = np.array([z for _, z in line])
+    zs = np.convolve(np.pad(zs, 2, mode="edge"), np.ones(5) / 5, "valid")
+    line = [(x, float(z)) for (x, _), z in zip(line, zs)]
+    rig["mouth"] = {"line": [list(p) for p in line], "corner": line[-1][0]}
+    print(f"  mouth line: {line[0][1]:.4f} m in the middle, corners at {line[-1][0] * 1000:.0f} mm, {line[-1][1]:.4f} m (guess {guess:.4f})")
+
+
+def _mouth_z(rig, ax):
+    """The height of the lips' line at |x| = ax (beyond the corners: the corner's)."""
+    line = rig["mouth"]["line"]
+    for (x0, z0), (x1, z1) in zip(line, line[1:]):
+        if ax <= x1:
+            return z0 + (z1 - z0) * (ax - x0) / (x1 - x0)
+    return line[-1][1]
+
+
+def paint_lips(rig, body, colour_images, pixels, replace_image, male):
+    """The skin map's lips are one smooth pink patch with a light streak where they meet: in the
+    game the mouth read as a flat pink bar. Painted here, once (the face shapes then carry the
+    paint along): a thin dark line where the lips meet, deepest at the corners and running a few
+    millimetres past them into the cheek (the commissures), a little shade under the lower lip, and
+    for men the lips' pink toned down towards the skin's own colour (men's lips are browner)."""
+    import numpy as np
+
+    mouth_line(rig, body)
+    corner = rig["mouth"]["corner"]
+    mid = rig["mouth"]["line"][0][1]
+    img = next(colour_images(body))
+    w, h = img.size
+    px = pixels(img).reshape(h, w, 4).copy()
+    me = body.data
+    uv = me.uv_layers.active.data
+    mw = body.matrix_world
+    eye_y = rig["face"]["eye_l"][1]
+    co = np.array([tuple(mw @ v.co) for v in me.vertices])
+    done = np.zeros((h, w), bool)
+    zfun = np.vectorize(lambda ax: _mouth_z(rig, ax))
+    n = 0
+    for poly in me.polygons:
+        vids = list(poly.vertices)
+        pts = co[vids]
+        # Only the front of the mouth and a little round it.
+        if pts[:, 1].max() > eye_y or np.abs(pts[:, 0]).min() > corner + 0.012 or pts[:, 2].max() < mid - 0.022 or pts[:, 2].min() > mid + 0.016:
+            continue
+        uvs = np.array([tuple(uv[li].uv) for li in poly.loop_indices])
+        for a, b, c in [(0, i, i + 1) for i in range(1, len(vids) - 1)]:
+            t = uvs[[a, b, c]] * [w, h]
+            x0, y0 = np.floor(t.min(axis=0)).astype(int)
+            x1, y1 = np.ceil(t.max(axis=0)).astype(int)
+            xs, ys = np.meshgrid(np.arange(max(x0, 0), min(x1 + 1, w)), np.arange(max(y0, 0), min(y1 + 1, h)))
+            q = np.stack([xs.ravel() + 0.5, ys.ravel() + 0.5], axis=1)
+            m = np.array([t[1] - t[0], t[2] - t[0]]).T
+            if abs(np.linalg.det(m)) < 1e-9:
+                continue
+            l12 = np.linalg.solve(m, (q - t[0]).T).T
+            bary = np.column_stack([1 - l12.sum(axis=1), l12])
+            inside = (bary >= -1e-3).all(axis=1)
+            ix = xs.ravel()[inside]
+            iy = ys.ravel()[inside]
+            new = ~done[iy, ix]
+            if not new.any():
+                continue
+            ix, iy = ix[new], iy[new]
+            p = bary[inside][new] @ pts[[a, b, c]]
+            done[iy, ix] = True
+            n += len(ix)
+            ax = np.abs(p[:, 0])
+            dz = p[:, 2] - zfun(ax)
+            u = ax / corner  # 0 in the middle, 1 at the corners
+            texel = px[iy, ix, :3]
+            # Men: the lips' pink (redder than the skin round them) halfway back to the skin's hue.
+            if male:
+                lips = np.exp(-((dz + 0.0005) / 0.0085) ** 4) * np.clip(1.15 - u, 0, 1) ** 0.5
+                lum = texel @ [0.3, 0.59, 0.11]
+                skinlike = lum[:, None] * np.array([1.22, 0.93, 0.80])
+                texel = texel + (skinlike - texel) * (0.35 * lips)[:, None]
+            # The line where the lips meet: thin in the middle, wider and darker to the corners,
+            # fading out 5 mm past them.
+            width = 0.0006 + 0.0006 * np.clip(u, 0, 1)
+            fade = np.clip((corner + 0.005 - ax) / 0.005, 0, 1) ** 1.5
+            dark = (0.5 + 0.25 * np.clip(u, 0, 1) ** 2) * np.exp(-(dz / width) ** 2) * fade
+            # The shade under the lower lip (it bulges out over the chin), soft.
+            under = 0.12 * np.exp(-((dz + 0.012) / 0.003) ** 2) * np.clip(1.2 - u, 0, 1)
+            texel = texel * (1 - dark[:, None] * np.array([0.62, 0.78, 0.76])) * (1 - under[:, None])
+            px[iy, ix, :3] = texel.clip(0, 1)
+    replace_image(img, px, img.name + "_lips")
+    print(f"  lips painted: {n} texels")
+
+
 # Where the hair grows on the scalp: the hairline's height above the eyes (m) at angles round the
 # head from the front (degrees): high on the forehead, down at the temples, over the ears, low at
 # the nape.
@@ -348,7 +547,10 @@ def hair_masks(rig, body):
     """Per skin vertex, where hair grows: (scalp, beard, moustache), each 0..1 with soft edges,
     stored as the attribute `_hair` (exported to glTF as `_HAIR`). The game colours the skin there
     in the player's hair colour: the scalp under the hair's edge gives a soft hairline instead of
-    the hair cap's hard rim, and stubble, beards and moustaches are drawn on the skin itself."""
+    the hair cap's hard rim, and stubble, beards and moustaches are drawn on the skin itself.
+    The beard and the moustache follow the lips (`mouth_line`): the moustache lies over the upper
+    lip from under the nose, thickest in the middle, and runs down past the corners of the mouth;
+    the beard leaves the lips and the underside of the nose free."""
     import math
 
     marks = rig["face"]
@@ -359,20 +561,107 @@ def hair_masks(rig, body):
     mw = body.matrix_world
     co = [mw @ v.co for v in body.data.vertices]
     chin_z = min((p.z for p in co if abs(p.x) < 0.012 and p.y < eye_y - 0.005 and eye_z - 0.17 < p.z < eye_z - 0.06), default=eye_z - 0.115)
-    mouth_z = eye_z - (eye_z - chin_z) * 0.58
-    print(f"  hair masks: eyes {eye_z:.3f}, mouth {mouth_z:.3f}, chin {chin_z:.3f} m")
+    if "mouth" not in rig:
+        mouth_line(rig, body)
+    corner = rig["mouth"]["corner"]
+    mid = rig["mouth"]["line"][0][1]
+    # Under the nose (where the moustache starts): about 16 mm over the lips' line for a man.
+    nose_z = mid + (eye_z - mid) * 0.21
+    print(f"  hair masks: eyes {eye_z:.3f}, lips {mid:.3f} (corners {corner * 1000:.0f} mm), under the nose {nose_z:.3f}, chin {chin_z:.3f} m")
     out = []
     for p in co:
         phi = abs(math.degrees(math.atan2(p.x, -(p.y - yc))))
-        front = p.y < yc
+        front = 1.0 if p.y < eye_y else 0.0
+        ax = abs(p.x)
+        u = ax / corner
         h = eye_z + _interp(HAIRLINE, phi)
         scalp = _smooth(h - 0.004, h + 0.008, p.z) if p.z > eye_z - 0.1 else 0.0
-        # Beard: below the cheek line (rising into the sideburns), down under the chin.
-        top = eye_z + _interp([(0, mouth_z + 0.024 - eye_z), (22, mouth_z + 0.024 - eye_z), (40, -0.042), (66, -0.03), (80, 0.0), (88, 0.016)], phi)
-        beard = _smooth(top + 0.006, top - 0.006, p.z) * _smooth(chin_z - 0.035, chin_z - 0.015, p.z) * _smooth(94, 86, phi)
-        lips = _smooth(0.03, 0.022, abs(p.x)) * _smooth(0.012, 0.007, abs(p.z - mouth_z)) * (1.0 if front else 0.0)
+        seam = _mouth_z(rig, ax)
+        # The lips, free of hair: up to the upper lip's edge (9 mm over the line in the middle, 4 at
+        # the corners), down to the lower lip's (8 and 4 mm).
+        ul = 0.004 + 0.005 * math.sqrt(max(0.0, 1 - min(u, 1.0) ** 2))
+        ll = 0.004 + 0.004 * math.sqrt(max(0.0, 1 - min(u, 1.0) ** 2))
+        lips = _smooth(1.15, 0.95, u) * _smooth(seam + ul + 0.0015, seam + ul - 0.0005, p.z) * _smooth(seam - ll - 0.0015, seam - ll + 0.0005, p.z) * front
+        # Beard: from under the nose and below the cheek line (rising into the sideburns), down
+        # under the chin.
+        top = eye_z + _interp([(0, nose_z - eye_z), (14, nose_z - eye_z + 0.002), (40, -0.052), (66, -0.04), (80, -0.008), (88, 0.012)], phi)
+        beard = _smooth(top + 0.004, top - 0.004, p.z) * _smooth(chin_z - 0.035, chin_z - 0.015, p.z) * _smooth(94, 86, phi)
         beard *= 1 - lips
-        must = _smooth(0.034, 0.026, abs(p.x)) * _smooth(mouth_z + 0.004, mouth_z + 0.008, p.z) * _smooth(mouth_z + 0.024, mouth_z + 0.018, p.z) * _smooth(40, 30, phi)
+        # Moustache: between the upper lip's edge (its hair hangs a few millimetres over it) and
+        # the nose, out past the corners, where it thins and runs 6 mm down beside the mouth.
+        if u <= 1:
+            lo = seam + ul - 0.003
+            hi = nose_z + 0.001 - 0.004 * u * u
+        else:
+            t = min(1.0, (u - 1) / 0.3)
+            lo = seam + 0.003 - 0.009 * t
+            hi = nose_z - 0.004 - 0.008 * t
+        must = _smooth(lo - 0.0008, lo + 0.0008, p.z) * _smooth(hi + 0.0015, hi - 0.0015, p.z) * _smooth(1.32, 1.18, u) * front
         out.append((scalp, beard, must))
     attr = body.data.attributes.new("_hair", "FLOAT_VECTOR", "POINT")
     attr.data.foreach_set("vector", [c for t in out for c in t])
+
+
+def hair_grain(rig, body, colour_images, pixels, replace_image):
+    """Hairs in the skin map's alpha (unused by the skin otherwise: it is drawn opaque): where the
+    hair masks (`hair_masks`) are on, each texel a random fraction of hair, so stubble shows as
+    stubble (fine dark dots) instead of an even brown smudge, and the hairline as single hairs
+    thinning out. The game multiplies the hair's cover by (alpha - 0.55) / 0.45: 1 where alpha is
+    1 (everywhere else, and in maps without grain), 0.55 is no hair at all. rig["hair_grain"] tells
+    the game the map has it (its amounts are set for it, see src/render/realbody.ts)."""
+    import numpy as np
+
+    img = next(colour_images(body))
+    w, h = img.size
+    px = pixels(img).reshape(h, w, 4).copy()
+    me = body.data
+    uv = me.uv_layers.active.data
+    mw = body.matrix_world
+    co = np.array([tuple(mw @ v.co) for v in me.vertices])
+    masks = np.zeros((len(me.vertices), 3), np.float32)
+    me.attributes["_hair"].data.foreach_get("vector", masks.ravel())
+    rng = np.random.default_rng(11)
+    # The hairs: a random amount per texel (1 to 2 mm on the face), from full to 0.35 of the
+    # cover: a fine, even sprinkle (full contrast, the texels showed as coarse blobs).
+    dots = 0.65 * rng.random((h, w)).astype(np.float32) ** 0.7
+    done = np.zeros((h, w), bool)
+    n = 0
+    for poly in me.polygons:
+        vids = list(poly.vertices)
+        mk = masks[vids]
+        if mk.max() < 0.01:
+            continue
+        uvs = np.array([tuple(uv[li].uv) for li in poly.loop_indices])
+        for a, b, c in [(0, i, i + 1) for i in range(1, len(vids) - 1)]:
+            t = uvs[[a, b, c]] * [w, h]
+            x0, y0 = np.floor(t.min(axis=0)).astype(int)
+            x1, y1 = np.ceil(t.max(axis=0)).astype(int)
+            xs, ys = np.meshgrid(np.arange(max(x0, 0), min(x1 + 1, w)), np.arange(max(y0, 0), min(y1 + 1, h)))
+            q = np.stack([xs.ravel() + 0.5, ys.ravel() + 0.5], axis=1)
+            m = np.array([t[1] - t[0], t[2] - t[0]]).T
+            if abs(np.linalg.det(m)) < 1e-9:
+                continue
+            l12 = np.linalg.solve(m, (q - t[0]).T).T
+            bary = np.column_stack([1 - l12.sum(axis=1), l12])
+            inside = (bary >= -1e-3).all(axis=1)
+            ix = xs.ravel()[inside]
+            iy = ys.ravel()[inside]
+            new = ~done[iy, ix]
+            if not new.any():
+                continue
+            ix, iy = ix[new], iy[new]
+            k = bary[inside][new] @ mk[[a, b, c]]
+            done[iy, ix] = True
+            n += len(ix)
+            # Full grain in the beard and the moustache, less on the scalp (under the hair's edge
+            # it should mostly cover).
+            # (Where the scalp is fully covered, deep under the hair, no grain: a smaller file.)
+            strength = np.clip(np.maximum(k[:, 1], k[:, 2]) + 0.6 * k[:, 0] * (k[:, 0] < 0.97), 0, 1)
+            # Grown in from the masks' edge a little, so the grain covers where they fade out.
+            strength = np.clip(strength * 4, 0, 1)
+            px[iy, ix, 3] = 1 - 0.45 * strength * dots[iy, ix]
+    replace_image(img, px, img.name + "_grain")
+    rig["hair_grain"] = True
+    print(f"  hair grain: {n} texels")
+
+

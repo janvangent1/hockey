@@ -318,6 +318,8 @@ export interface BodyLook {
   hair: HairStyle
   hairColor: number
   beard?: Beard
+  /** Realistic model: how thick the beard is (see looks.ts). */
+  beardAmount?: number
   /** Realistic model: the face shape and the eyebrow colour (see looks.ts). */
   face?: Face
   brows?: number
