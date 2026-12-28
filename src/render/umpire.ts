@@ -99,7 +99,9 @@ export class Umpire {
     let body = this.bodies.get(t)
     const made = !body
     if (!body) {
-      body = new ModelBody(t, this.look)
+      // A woman umpiring (women's matches): her hair in a bun or a ponytail.
+      const look = t.kind === 'female' ? { ...this.look, hair: this.side > 0 ? ('bun' as const) : ('ponytail' as const) } : this.look
+      body = new ModelBody(t, look)
       this.bodies.set(t, body)
     }
     this.root.remove(this.body.object)

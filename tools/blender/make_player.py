@@ -161,7 +161,9 @@ UMPIRE_KIT = {
     "shirt": KIT["shirt"],
     "shorts": KIT["shorts"] + ("calf_l", "calf_r"),
 }
-UMPIRE_HAIR = ("buzzed", "parted")  # the umpires' hairstyles (src/render/umpire.ts)
+# The umpires' hairstyles (src/render/umpire.ts: "buzzed" and "parted", which the women's model
+# shows as the bun and the ponytail, src/render/realbody.ts HAIR_MESH).
+UMPIRE_HAIR = ("buzzed", "parted", "bun", "ponytail")
 HEM = 0.94  # the trousers end this far down the shin (into the shoe, whose top is cut at the ankle)
 FACE_SHAPES = None  # the face shapes recorded in `build`, added as morph targets before the export
 KEEPER = False  # --keeper: the goalkeeper's smock, pads, gloves and helmet instead of the field kit
@@ -1565,7 +1567,8 @@ def main():
     faces.hair_masks(rig, body)
     add_knots(rig)
     # (Beards are drawn on the skin in the game now, from faces.hair_masks: no beard meshes.)
-    if a.kind == "female" and not KEEPER:
+    # (Not on the umpire: she wears the same long trousers as the men.)
+    if a.kind == "female" and not KEEPER and not UMPIRE:
         add_skirt(rig, body)
     # The shirt over the shorts (and the skirt): no bits of them through it when the hips bend.
     clear_hem(rig)

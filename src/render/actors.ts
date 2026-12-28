@@ -4,6 +4,7 @@ import { MODE, PITCH } from '../sim/pitch'
 import { WEATHER } from '../sim/weather'
 import { stickPoint } from '../sim/player'
 import { lookOf } from '../sim/looks'
+import { category } from '../sim/category'
 import type { Player } from '../sim/types'
 import type { OpponentTeam } from '../sim/teams'
 import { loadBodyLod, type BodyTemplate, type ModelBody } from './body'
@@ -32,6 +33,9 @@ import { Umpire } from './umpire'
  * most the simulation's radius (0.12 m, which the gameplay is tuned on; see sim/ball.ts).
  */
 const BALL_GROWTH = 0.0019
+/** How fast the drawn ball joins the simulated one after leaving the stick (s, time constant), and the largest gap it bridges (m). */
+const RELEASE_FADE = 0.06
+const RELEASE_MAX = 1.2
 /** New bodies made per frame at most when switching models (the rest follow in the next frames). */
 const NEW_BODIES_PER_FRAME = 3
 /** Each player's contact shadow: a soft dark disc on the turf, in the player's frame. */
@@ -97,6 +101,13 @@ export class Actors {
   readonly knocks: number[] = []
   private readonly trail = new BallTrail()
   private readonly carried = new THREE.Vector3()
+  /**
+   * Where the drawn ball was against the simulated one when it left the stick, fading out
+   * (RELEASE_FADE): carried, it is drawn on the blade, which in a drag flick is drawn back beside
+   * the right foot, half a metre from where the simulation lets it go.
+   */
+  private readonly released = new THREE.Vector3()
+  private wasCarried = false
   private readonly tmp = new THREE.Vector3()
   private readonly ballLocal = new THREE.Vector3()
   /** The ball's turn round its axle so far (radians), and its drawn radius. */
@@ -575,8 +586,16 @@ export class Actors {
       this.carried.z += (sp.z - this.carried.z) * 0.12
       this.ball.position.copy(this.carried)
       this.spin += (Math.hypot(p.vx, p.vz) * dt) / this.drawnR
+      // (Against the ball as it lies now: once played, it has moved on already in its first step.)
+      this.released.set(this.carried.x - ball.x, this.carried.y - ball.y, this.carried.z - ball.z)
+      this.wasCarried = true
     } else {
-      this.ball.position.set(ball.x, ball.y, ball.z)
+      if (this.wasCarried) {
+        // Not over a jump of the ball itself (put down for a restart).
+        if (this.released.lengthSq() > RELEASE_MAX * RELEASE_MAX) this.released.set(0, 0, 0)
+        this.wasCarried = false
+      } else this.released.multiplyScalar(Math.exp(-dt / RELEASE_FADE))
+      this.ball.position.set(ball.x, ball.y, ball.z).add(this.released)
       this.spin += (Math.hypot(ball.vx, ball.vz) * dt) / this.drawnR
     }
     // After a goal the drawn ball flies on into the net (goalfx.ts).
@@ -607,9 +626,11 @@ export class Actors {
     this.trail.update(this.ball.position, fast && !inGoal, this.drawnR * 0.9, this.camPos)
     this.spray.update(dt, match, this.camPos)
     this.syncCones(match)
+    // Girls' and women's matches have women umpiring (when the women's model has an umpire: older builds don't).
+    const umpires = category().girls && this.female?.real?.umpire ? this.female : this.template
     for (const u of this.umpires) {
       u.root.visible = true
-      this.switchModel(u, this.modelFor(this.template, u.model, this.camPos.distanceToSquared(u.root.position)))
+      this.switchModel(u, this.modelFor(umpires, u.model, this.camPos.distanceToSquared(u.root.position)))
       u.update(dt, match)
       const d2 = this.camPos.distanceToSquared(u.root.position)
       u.body.setDetail(d2 < this.detailRange * this.detailRange)

@@ -19,8 +19,8 @@ export interface RealTemplate {
   /** The goalkeeper: the same body in a smock and padded shorts, with leg guards, kickers,
    * gloves, the blocker and a helmet with a cage (`public/models/mh/keeper_<kind>.glb`). */
   keeper: { scene: THREE.Object3D; bodyName: string }
-  /** The umpire (men's body only): the same body in the polo shirt and long trousers, with a
-   * whistle on a lanyard and an earpiece (`public/models/mh/umpire_male.glb`). Geometry only: it
+  /** The umpire: the same body in the polo shirt and long trousers, with a whistle on a lanyard
+   * and an earpiece (`public/models/mh/umpire_<kind>.glb`; women's matches get the women's). Geometry only: it
    * wears the field player's materials (see `borrowMaterials`). */
   umpire?: { scene: THREE.Object3D; bodyName: string }
 }
@@ -93,7 +93,8 @@ export async function loadReal(kind: 'male' | 'female', onProgress?: (fraction: 
     loader.loadAsync(`${base}models/mh/${kind}.glb`),
     loader.loadAsync(`${base}models/mh/keeper_${kind}.glb`),
     gantoiseKit(base),
-    kind === 'male' ? loader.loadAsync(`${base}models/mh/umpire_male.glb`) : null,
+    // (An older build has no women's umpire: then the men's stands in.)
+    loader.loadAsync(`${base}models/mh/umpire_${kind}.glb`).catch(() => null),
   ])
   const keeperBody = prepare(keeper.scene)
   const r = prepare(gltf.scene)
