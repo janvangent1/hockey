@@ -75,10 +75,12 @@ AGES = {
         "neck": 0.85,
         "gear": 0.8,
     },
-    # A U14 (13-14 years, 1 + 48 x 0.27 years in MakeHuman's scale): about 1.60 m. Not used by the game yet.
+    # A U14 (13-14 years, 1 + 48 x 0.27 years in MakeHuman's scale): about 1.60 m (1.61 and 1.59 as
+    # built). Not used by the game yet; before it is: the girls' shirt hem came out ragged at the
+    # front in the preview, with skin showing between it and the skirt.
     "teen": {
-        "male": {"age": 0.27, "muscle": 0.55, "weight": 0.48, "height": 0.5, "proportions": 0.55},
-        "female": {"age": 0.27, "muscle": 0.52, "weight": 0.47, "height": 0.5, "proportions": 0.55},
+        "male": {"age": 0.27, "muscle": 0.55, "weight": 0.48, "height": 0.64, "proportions": 0.55},
+        "female": {"age": 0.27, "muscle": 0.52, "weight": 0.47, "height": 0.71, "proportions": 0.55},
         "stature": 1.60,
         "neck": 0.92,
         "gear": 0.9,

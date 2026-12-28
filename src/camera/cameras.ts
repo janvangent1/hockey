@@ -3,6 +3,7 @@ import type { Match } from '../sim/match'
 import { INTRO, introLine } from '../sim/ceremony'
 import { attacksPositive } from '../sim/player'
 import { PITCH } from '../sim/pitch'
+import { category } from '../sim/category'
 import type { Basis } from '../sim/types'
 
 const BACK = 30
@@ -161,8 +162,9 @@ export class MatchCamera {
     } else {
       const u = (t - INTRO.walkTo) / (INTRO.lineTo - INTRO.walkTo)
       const x = THREE.MathUtils.lerp(7, -7, u) * s
-      this.desired.set(x, 2.1, lineZ - 6.8 * Math.max(0.7, s))
-      this.lookAt.set(x * 0.8, 1.35, lineZ)
+      const h = figureHeight()
+      this.desired.set(x, 2.1 * h, lineZ - 6.8 * Math.max(0.7, s))
+      this.lookAt.set(x * 0.8, 1.35 * h, lineZ)
     }
     const k = dt === 0 ? 1 : 1 - Math.exp(-2.6 * dt)
     this.camera.position.lerp(this.desired, k)
@@ -171,7 +173,7 @@ export class MatchCamera {
     this.extract()
   }
 
-  /** Goal celebration: circle slowly round the scorer at head height. */
+  /** Goal celebration: circle slowly round the scorer at head height (a child's in the youth categories). */
   celebrate(match: Match, dt: number): void {
     const p = match.players[match.scorerIndex]
     if (!p) {
@@ -189,8 +191,9 @@ export class MatchCamera {
     // Look a little ahead of a running scorer, so the camera doesn't trail behind.
     const lx = p.x + p.vx * 0.25
     const lz = p.z + p.vz * 0.25
-    this.desired.set(lx + Math.cos(a) * r, 2.2, lz + Math.sin(a) * r)
-    this.lookAt.set(lx, 1.15, lz)
+    const h = figureHeight()
+    this.desired.set(lx + Math.cos(a) * r, 2.2 * h, lz + Math.sin(a) * r)
+    this.lookAt.set(lx, 1.15 * h, lz)
     const k = dt === 0 ? 1 : 1 - Math.exp(-3.2 * dt)
     this.camera.position.lerp(this.desired, k)
     this.target.lerp(this.lookAt, k)
@@ -284,4 +287,12 @@ function smooth01(u: number): number {
 
 function clamp01(v: number): number {
   return Math.max(0, Math.min(1, v))
+}
+
+/**
+ * How tall the players are against adults, for the close cameras (line-up, celebration): the U10
+ * and U12 are children of about 1.42 m (render/body.ts, ModelBody.size).
+ */
+function figureHeight(): number {
+  return category().age === 'senior' ? 1 : 0.8
 }
