@@ -290,6 +290,22 @@ const SKIRT_BLUR = 0.05
 const SKIRT_BACK = 0.06
 
 /**
+ * How much of the front and the sides of the skirt the thighs carry at its hem (rising from nothing at the
+ * waist, see skirtFollowsSeat); its own weights give them 0.6 there.
+ */
+const SKIRT_FRONT_LEG = 0.97
+/** From this share of the skirt's height down the thighs carry all of that (SKIRT_FRONT_LEG). */
+const SKIRT_FULL_LEG = 0.55
+/**
+ * The shorts under a skirt move with it from this share of their height up (round the hips), over
+ * SHORTS_SKIRT_BLEND (m); below it they stay on the thighs, covering them (see shortsFollowSkirt).
+ */
+const SHORTS_SKIRT_FROM = 0.35
+const SHORTS_SKIRT_BLEND = 0.05
+/** And this much further in towards the body's axis there (m). */
+const SHORTS_SKIRT_IN = 0.015
+
+/**
  * The kit's layers moving together when the hips bend deep (a player's crouch): the skirt's back
  * with the seat of the shorts under it, then the shirt's lower part with what it hangs over. Once
  * per loaded model (full or low-poly; the geometry is shared by every player dressed from it).
@@ -449,8 +465,9 @@ function around(at: number[], x: number, y: number, z: number, radius: number, n
  * of the skirt with it: it kinked out stiffly behind the hips instead of lying over the seat. The
  * seat of the shorts under it moves mostly with the thighs (the skin's weights). So the back of
  * the skirt takes as much thigh as the seat has under it (when that is more than its own), over
- * SKIRT_BACK round its middle; the front keeps its own (taking the shorts' weights there tore it
- * between the legs). The thighs share it smoothly from side to side, as before.
+ * SKIRT_BACK round its middle. The front lies over the thighs, which carry more of it towards
+ * the hem (SKIRT_FRONT_LEG; taking the shorts' weights there tore it between the legs). The thighs
+ * share it smoothly from side to side, as before.
  */
 function skirtFollowsSeat(skirt: THREE.SkinnedMesh): void {
   const g = skirt.geometry
@@ -467,9 +484,13 @@ function skirtFollowsSeat(skirt: THREE.SkinnedMesh): void {
   const skinWeight = g.attributes.skinWeight
   let cx = 0
   let cz = 0
+  let top = -Infinity
+  let bottom = Infinity
   for (let i = 0; i < pos.count; i++) {
     cx += pos.getX(i) / pos.count
     cz += pos.getZ(i) / pos.count
+    top = Math.max(top, pos.getY(i))
+    bottom = Math.min(bottom, pos.getY(i))
   }
   const near = [0, 0, 0, 0]
   const share = [0, 0, 0, 0]
@@ -485,7 +506,15 @@ function skirtFollowsSeat(skirt: THREE.SkinnedMesh): void {
       nearest4(under.at, pos.getX(i), pos.getY(i), z, near, share)
       for (let k = 0; k < 4; k++) for (let c = 0; c < 4; c++) if (thigh(under.bones[near[k] * 4 + c])) seat += under.weights[near[k] * 4 + c] * share[k]
     }
-    legs.push(Math.min(1, own + Math.max(0, seat - own) * back))
+    // The front and the sides lie over the thighs: in a crouch they come up and forward, and with
+    // the pelvis carrying most of it the thighs and the shorts on them came through it in ragged
+    // white bits. By the angle round the body: all of it from the sides forward, none at the back.
+    const cos = (z - cz) / Math.max(1e-6, Math.hypot(pos.getX(i) - cx, z - cz))
+    const front = THREE.MathUtils.clamp((cos + 0.5) / 0.5, 0, 1)
+    const down = THREE.MathUtils.clamp((top - pos.getY(i)) / (top - bottom), 0, 1)
+    // (Fully from about halfway down, where the shorts' legs are, which the thighs carry whole.)
+    const over = front * SKIRT_FRONT_LEG * THREE.MathUtils.smoothstep(down, 0, SKIRT_FULL_LEG)
+    legs.push(Math.min(1, Math.max(over, own + Math.max(0, seat - own) * back)))
   }
   // Averaged over SKIRT_BLUR round each point: the seat's weights change sharply at the cleft,
   // and the skirt over it followed it in a dent.
@@ -509,6 +538,87 @@ function skirtFollowsSeat(skirt: THREE.SkinnedMesh): void {
   skinIndex.needsUpdate = true
   skinWeight.needsUpdate = true
   g.userData.followsSeat = true
+  shortsFollowSkirt(skirt, under.at)
+}
+
+/**
+ * Under the skirt the shorts move with it: their top took the shirt's hem's weights
+ * (shirtFollowsShorts) and their seat and legs the thighs', the skirt over them mostly the pelvis's,
+ * and in a crouch the shorts came out through the skirt at the hip in grey bits. Each point of the
+ * shorts round the hips takes the weights of the skirt nearest to it; their legs stay on the thighs
+ * (SHORTS_SKIRT_FROM), or the thighs came through the skirt bare. `at`: the shorts' points in the
+ * skirt's space (clothUnder).
+ */
+function shortsFollowSkirt(skirt: THREE.SkinnedMesh, at: number[]): void {
+  const shorts = (skirt.parent?.children ?? []).find((c): c is THREE.SkinnedMesh => (c as THREE.SkinnedMesh).isSkinnedMesh && c.name.startsWith('kit_shorts'))
+  if (!shorts || shorts.geometry.userData.followsSkirt) return
+  // (Bone numbers are passed over as they are: both must be skinned to the same bones.)
+  const bones = (m: THREE.SkinnedMesh) => m.skeleton?.bones.map((b) => b.name).join() ?? ''
+  if (bones(shorts) !== bones(skirt)) return
+  const sg = skirt.geometry.attributes
+  const sat: number[] = []
+  for (let i = 0; i < sg.position.count; i++) sat.push(sg.position.getX(i), sg.position.getY(i), sg.position.getZ(i))
+  const a = shorts.geometry.attributes
+  let bottom = Infinity
+  let top = -Infinity
+  for (let i = 0; i < a.position.count; i++) {
+    bottom = Math.min(bottom, at[i * 3 + 1])
+    top = Math.max(top, at[i * 3 + 1])
+  }
+  const from = bottom + (top - bottom) * SHORTS_SKIRT_FROM
+  // The body's axis (the skirt's middle) and the scale from the skirt's space to the shorts' own.
+  let cx = 0
+  let cz = 0
+  for (let i = 0; i < sg.position.count; i++) {
+    cx += sg.position.getX(i) / sg.position.count
+    cz += sg.position.getZ(i) / sg.position.count
+  }
+  shorts.updateMatrix()
+  skirt.updateMatrix()
+  const back = new THREE.Matrix3().setFromMatrix4(new THREE.Matrix4().copy(shorts.matrix).invert().multiply(skirt.matrix))
+  const d = new THREE.Vector3()
+  const near = [0, 0, 0, 0]
+  const share = [0, 0, 0, 0]
+  const mix = new Map<number, number>()
+  for (let i = 0; i < a.position.count; i++) {
+    const x = at[i * 3]
+    const y = at[i * 3 + 1]
+    const z = at[i * 3 + 2]
+    const own = 1 - THREE.MathUtils.smoothstep(y, from, from + SHORTS_SKIRT_BLEND)
+    nearest4(sat, x, y, z, near, share)
+    mix.clear()
+    for (let c = 0; c < 4; c++) {
+      const w = a.skinWeight.getComponent(i, c) * own
+      if (w > 0) mix.set(a.skinIndex.getComponent(i, c), (mix.get(a.skinIndex.getComponent(i, c)) ?? 0) + w)
+    }
+    for (let k = 0; k < 4; k++) {
+      for (let c = 0; c < 4; c++) {
+        const w = sg.skinWeight.getComponent(near[k], c) * share[k] * (1 - own)
+        if (w > 0) mix.set(sg.skinIndex.getComponent(near[k], c), (mix.get(sg.skinIndex.getComponent(near[k], c)) ?? 0) + w)
+      }
+    }
+    const best = [...mix.entries()].sort((p, q) => q[1] - p[1]).slice(0, 4)
+    const total = best.reduce((t, e) => t + e[1], 0) || 1
+    for (let c = 0; c < 4; c++) {
+      a.skinIndex.setComponent(i, c, best[c]?.[0] ?? 0)
+      a.skinWeight.setComponent(i, c, (best[c]?.[1] ?? 0) / total)
+    }
+    // And a little further in, level towards the body's axis: halfway between the pelvis and a
+    // thigh bent far the skin pulls in (the two bones' movements averaged), the skirt over the
+    // shorts more than the shorts, and they came through it at the hip.
+    const r = Math.hypot(x - cx, z - cz)
+    if (r > 0.05) {
+      const k = 1 - (SHORTS_SKIRT_IN * (1 - own)) / r
+      // (Back into the shorts' own space: `at` is in the skirt's.)
+      d.set((x - cx) * (k - 1), 0, (z - cz) * (k - 1)).applyMatrix3(back)
+      a.position.setXYZ(i, a.position.getX(i) + d.x, a.position.getY(i) + d.y, a.position.getZ(i) + d.z)
+    }
+  }
+  a.position.needsUpdate = true
+  shorts.geometry.computeBoundingSphere()
+  a.skinIndex.needsUpdate = true
+  a.skinWeight.needsUpdate = true
+  shorts.geometry.userData.followsSkirt = true
 }
 
 /**
@@ -628,7 +738,7 @@ function shirtFollowsShorts(shirt: THREE.SkinnedMesh): void {
       const y = sp.getY(i)
       const h = hemAt(sp.getX(i), sp.getZ(i))
       const t = THREE.MathUtils.clamp((y - (h - SHORTS_FOLLOW)) / SHORTS_FOLLOW, 0, 1)
-      if (t > 0 && !skirt) follow(shorts.geometry, i, t)
+      if (t > 0 && !skirt && !shorts.geometry.userData.followsSkirt) follow(shorts.geometry, i, t)
       // In the shirt's shade just under its hem (and above it, seen when the hem rides up).
       if (sao) sao.setX(i, sao.getX(i) * (1 - HEM_SHADE * THREE.MathUtils.smoothstep(y, h - HEM_SHADE_DEPTH, h)))
     }
