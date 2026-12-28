@@ -38,6 +38,8 @@ export interface RealLook {
   hair: HairStyle
   hairColor: number
   beard?: 'stubble' | 'mustache' | 'beard'
+  /** How thick the beard or moustache is (1: the style's usual). */
+  beardAmount?: number
   /** The face shape: weights of the model's face morphs (see looks.ts FACE_AXES). */
   face?: Face
   /** Eyebrow colour (default: the hair colour). */
@@ -219,9 +221,11 @@ function prepare(scene: THREE.Object3D): { bodyName: string; skin: THREE.Texture
   let bodyName = ''
   let skin: THREE.Texture | null = null
   let skinBase = 0xe5ac89
+  let grain = false
   scene.traverse((o) => {
     const hex = (o.userData as { skin_base?: string }).skin_base
     if (hex) skinBase = parseInt(hex.slice(1), 16)
+    if ((o.userData as { hair_grain?: unknown }).hair_grain) grain = true
     const mesh = o as THREE.Mesh
     if (!mesh.isMesh) return
     const m = mesh.material as THREE.MeshStandardMaterial
@@ -254,6 +258,11 @@ function prepare(scene: THREE.Object3D): { bodyName: string; skin: THREE.Texture
   // Every mesh has the occlusion the materials read (playerlight.ts), 1 where the model has none.
   ensureAo(scene)
   fitKit(scene)
+  // Single hairs in the skin map's alpha (tools/blender/faces.py hair_grain): the hair amounts are
+  // set for it (`skinMaterial`).
+  // (`skin` is set in the callback above, which TypeScript can't follow.)
+  const map = skin as THREE.Texture | null
+  if (map && grain) map.userData.hairGrain = true
   return { bodyName, skin, skinBase }
 }
 
@@ -1009,14 +1018,22 @@ function kitNodes(rect: [number, number, number, number], glow: boolean, knit: (
   return nodes
 }
 
+/** A texel's share of hair from the skin map's alpha (1 without grain), TSL. */
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+export function hairGrainNode(alpha: any): any {
+  return alpha.sub(0.55).div(0.45).clamp(0, 1)
+}
+
 /** The skin's shared graph (see above): the player's map, tone, glow and hair from the material. */
 let skinGraph: Nodes | null = null
 function skinNodes(): Nodes {
   if (skinGraph) return skinGraph
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   const T = GFX.tsl as any
-  const tex = matRef('skinMap', 'texture').rgb
-  const h = T.clamp(T.dot(T.attribute('_hair', 'vec3'), matRef('hairAmount', 'vec3')), 0, 1)
+  const map = matRef('skinMap', 'texture')
+  const tex = map.rgb
+  // The hair's cover, times the texel's share of hair (the map's alpha; see BEARDS_GRAIN).
+  const h = T.clamp(T.dot(T.attribute('_hair', 'vec3'), matRef('hairAmount', 'vec3')).mul(hairGrainNode(map.a)), 0, 1)
   // (Times the material's colour, white, which the rain darkens: wetness.ts.)
   const color = T.mix(tex.mul(matRef('skinTone', 'color')), matRef('hairTint', 'color'), h).mul(T.materialColor)
   // The warm glow, the rim light and the light through the skin (playerlight.ts).
@@ -1148,14 +1165,27 @@ export interface SkinPart {
  */
 const SCALP = 0.92
 const BEARDS: Record<NonNullable<RealLook['beard']> | 'none', [number, number]> = { none: [0, 0], stubble: [0.6, 0], beard: [0.88, 0], mustache: [0.12, 0.9] }
+/**
+ * The same with single hairs in the skin map (its alpha, tools/blender/faces.py hair_grain): the
+ * cover is multiplied by each texel's share of hair, (alpha - 0.55) / 0.45, 0.35 to 1 in the
+ * beard (0.6 on average). Over 1: where the masks are full most texels are covered, at their soft
+ * edges the hairs thin out. Stubble stays a sprinkle of dark points with skin between them, a
+ * beard nearly covers.
+ */
+const SCALP_GRAIN = 1.5
+const BEARDS_GRAIN: Record<NonNullable<RealLook['beard']> | 'none', [number, number]> = { none: [0, 0], stubble: [1.0, 0], beard: [2, 0], mustache: [0.25, 2.2] }
+/** A texel's share of hair from the skin map's alpha (1 without grain), GLSL. */
+export const HAIR_GRAIN_GLSL = (alpha: string): string => `clamp((${alpha} - 0.55) / 0.45, 0.0, 1.0)`
 
 /**
  * The skin: the map tinted to the player's tone, a little light from under the skin, and where hair
  * grows the hair colour: a soft hairline under the hair and the player's stubble or beard.
  */
 function skinMaterial(src: THREE.MeshStandardMaterial, tone: [number, number, number], look: RealLook, masks: boolean): THREE.Material {
-  const [beard, must] = BEARDS[look.beard ?? 'none']
-  const amount = new THREE.Vector3(SCALP, beard, must)
+  const grain = src.map?.userData.hairGrain === true
+  const [beard, must] = (grain ? BEARDS_GRAIN : BEARDS)[look.beard ?? 'none']
+  const k = look.beardAmount ?? 1
+  const amount = new THREE.Vector3(grain ? SCALP_GRAIN : SCALP, beard * k, must * k)
   const hair = new THREE.Color(look.hairColor)
   // Light scattered under the skin: shadowed parts (eye sockets, under the chin) stay warm
   // instead of taking the blue of the sky and the turf. Not in the dark hall.
@@ -1192,12 +1222,13 @@ function skinMaterial(src: THREE.MeshStandardMaterial, tone: [number, number, nu
       .replace(
         '#include <map_fragment>',
         `#include <map_fragment>
-        float hairMix = clamp(dot(vHair, uHairAmount), 0.0, 1.0);
-        diffuseColor.rgb = mix(diffuseColor.rgb, uHairColor, hairMix);`,
+        float hairMix = clamp(dot(vHair, uHairAmount) * ${HAIR_GRAIN_GLSL('sampledDiffuseColor.a')}, 0.0, 1.0);
+        diffuseColor.rgb = mix(diffuseColor.rgb, uHairColor, hairMix);
+        diffuseColor.a = opacity;`,
       )
       .replace('#include <emissivemap_fragment>', '#include <emissivemap_fragment>\ntotalEmissiveRadiance *= 1.0 - hairMix;')
   }
-  m.customProgramCacheKey = () => 'real-skin-v1'
+  m.customProgramCacheKey = () => 'real-skin-v2'
   return m
 }
 

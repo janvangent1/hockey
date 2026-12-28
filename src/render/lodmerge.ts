@@ -1,6 +1,6 @@
 import * as THREE from 'three'
 import { GFX } from './gfx'
-import { OWN_MATERIALS, type KitPart, type SkinPart } from './realbody'
+import { HAIR_GRAIN_GLSL, hairGrainNode, OWN_MATERIALS, type KitPart, type SkinPart } from './realbody'
 import { aoNode, INSIDE, litColor, litEmissive, scatterNode } from './playerlight'
 
 /*
@@ -273,7 +273,7 @@ function lodNodes(slots: Slot[]): LodNodes {
     let e = ref(i, 'emissive', 'color')
     if (s.glow > 0) e = e.add(c.mul(s.glow))
     if (s.skin && tx) {
-      const h = T.clamp(T.dot(T.attribute('lodHair', 'vec3'), ref(i, 'skin.amount', 'vec3')), 0, 1)
+      const h = T.clamp(T.dot(T.attribute('lodHair', 'vec3'), ref(i, 'skin.amount', 'vec3')).mul(hairGrainNode(tx.a)), 0, 1)
       c = T.mix(c, ref(i, 'skin.hair', 'color'), h)
       e = e.add(tx.rgb.mul(ref(i, 'skin.glow', 'color')).mul(h.oneMinus())).add(scatterNode())
     }
@@ -336,7 +336,7 @@ function glslMaterial(slots: Slot[]): THREE.Material {
       uniforms[`uLodSkinGlow${i}`] = { value: s.skin.glow }
       decl.push(`uniform vec3 uLodHair${i};`, `uniform vec3 uLodHairAmount${i};`, `uniform vec3 uLodSkinGlow${i};`)
       body.push(
-        `{ float h = clamp(dot(vLodHair, uLodHairAmount${i}), 0.0, 1.0);`,
+        `{ float h = clamp(dot(vLodHair, uLodHairAmount${i}) * ${HAIR_GRAIN_GLSL(`texture2D(uLodMap${i}, vLodUv).a`)}, 0.0, 1.0);`,
         `  lodE${i} += texture2D(uLodMap${i}, vLodUv).rgb * uLodSkinGlow${i} * (1.0 - h);`,
         `  lodC${i}.rgb = mix(lodC${i}.rgb, uLodHair${i}, h); }`,
       )
