@@ -299,6 +299,9 @@ const SHORTS_FOLLOW = 0.05
 /** How far outside the cloth under it the shirt's lower part lies (m; it stood off 2.4-3.2 cm). */
 const HEM_CLOSE = 0.012
 
+/** How much further in the skirt's top lies where the shirt covers it (m; see shirtFollowsShorts). */
+const SKIRT_UNDER_IN = 0.018
+
 /** The shirt's shade on the shorts under its hem: how much darker, over how far down (m). */
 const HEM_SHADE = 0.75
 const HEM_SHADE_DEPTH = 0.04
@@ -324,9 +327,11 @@ const SKIRT_FULL_LEG = 0.55
  * SHORTS_SKIRT_BLEND (m); below it they stay on the thighs, covering them (see shortsFollowSkirt).
  */
 const SHORTS_SKIRT_FROM = 0.35
+/** The same at the outer side of the hips. */
+const SHORTS_SKIRT_FROM_SIDE = 0.05
 const SHORTS_SKIRT_BLEND = 0.05
 /** And this much further in towards the body's axis there (m). */
-const SHORTS_SKIRT_IN = 0.015
+const SHORTS_SKIRT_IN = 0.025
 
 /**
  * The kit's layers moving together when the hips bend deep (a player's crouch): the skirt's back
@@ -607,7 +612,12 @@ function shortsFollowSkirt(skirt: THREE.SkinnedMesh, at: number[]): void {
     const x = at[i * 3]
     const y = at[i * 3 + 1]
     const z = at[i * 3 + 2]
-    const own = 1 - THREE.MathUtils.smoothstep(y, from, from + SHORTS_SKIRT_BLEND)
+    // At the outer side of the hips nearly the whole of the shorts goes with the skirt (SHORTS_SKIRT_FROM_SIDE):
+    // there the skirt carries the thigh anyway (skirtFollowsSeat), and a child's deep crouch still
+    // brought the shorts' leg out through it in grey bits.
+    const side = THREE.MathUtils.smoothstep(Math.abs(x - cx) / Math.max(1e-6, Math.hypot(x - cx, z - cz)), 0.6, 0.9)
+    const fromHere = from - (top - bottom) * (SHORTS_SKIRT_FROM - SHORTS_SKIRT_FROM_SIDE) * side
+    const own = 1 - THREE.MathUtils.smoothstep(y, fromHere, fromHere + SHORTS_SKIRT_BLEND)
     nearest4(sat, x, y, z, near, share)
     mix.clear()
     for (let c = 0; c < 4; c++) {
@@ -706,9 +716,8 @@ function shirtFollowsShorts(shirt: THREE.SkinnedMesh): void {
   }
   cx /= n
   cz /= n
-  // The hem's height all round: it is not level (the women's rides 3-4 cm higher at the middle of
-  // the back), and the shade under it measured from its lowest point lay on the skirt there as a
-  // grey patch below the shirt.
+  // The hem's height all round, as it need not be level: with the shade under it measured from its
+  // lowest point, a hem that rides up somewhere has a grey patch below it there.
   const hemAt = hemProfile(pos, cx, cz, hem)
   const cloth = clothSurface(shirt, /^kit_(shorts|skirt)/)
   const ray = new THREE.Raycaster()
@@ -757,15 +766,36 @@ function shirtFollowsShorts(shirt: THREE.SkinnedMesh): void {
     const skirt = shorts.name.startsWith('kit_skirt')
     const sp = shorts.geometry.attributes.position
     const sao = shorts.geometry.attributes._ao
+    // The skirt's own axis, for SKIRT_UNDER_IN.
+    let ax = 0
+    let az = 0
+    for (let i = 0; i < sp.count; i++) {
+      ax += sp.getX(i) / sp.count
+      az += sp.getZ(i) / sp.count
+    }
     for (let i = 0; i < sp.count; i++) {
       const y = sp.getY(i)
       const h = hemAt(sp.getX(i), sp.getZ(i))
       const t = THREE.MathUtils.clamp((y - (h - SHORTS_FOLLOW)) / SHORTS_FOLLOW, 0, 1)
       if (t > 0 && !skirt && !shorts.geometry.userData.followsSkirt) follow(shorts.geometry, i, t)
+      if (skirt) {
+        // The skirt's top under the shirt keeps its own weights (it follows the seat), so in a
+        // crouch it moved a little apart from the shirt over it and its dark inside showed through
+        // the shirt above the hem in notches. Under the shirt (never seen) it lies further in.
+        const x = sp.getX(i)
+        const z = sp.getZ(i)
+        const r = Math.hypot(x - ax, z - az)
+        const k = SKIRT_UNDER_IN * THREE.MathUtils.smoothstep(y, h - 0.01, h + 0.02)
+        if (r > 0.05 && k > 0) sp.setXYZ(i, ax + (x - ax) * (1 - k / r), y, az + (z - az) * (1 - k / r))
+      }
       // In the shirt's shade just under its hem (and above it, seen when the hem rides up).
       if (sao) sao.setX(i, sao.getX(i) * (1 - HEM_SHADE * THREE.MathUtils.smoothstep(y, h - HEM_SHADE_DEPTH, h)))
     }
     if (sao) sao.needsUpdate = true
+    if (skirt) {
+      sp.needsUpdate = true
+      shorts.geometry.computeBoundingSphere()
+    }
     shorts.geometry.userData.followsShirt = true
   }
 }

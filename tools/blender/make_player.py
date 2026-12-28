@@ -658,6 +658,21 @@ def iso_cut(bm, field):
     return {v for v in new if v.is_valid}
 
 
+def inherit_src(bm, src, before):
+    """The vertices a cut made (those not in `before`) belong to the body vertex of their nearest
+    neighbour from before it. Blender averages the layer's numbers along the cut edge, which gives
+    the number of some other vertex anywhere on the body: a bit of the shirt's new hem "of the upper
+    arm" was then dropped by the sleeve's cut (a notch in the middle of the women's back, 4 cm high,
+    and at the men's sides)."""
+    for v in bm.verts:
+        if v in before:
+            continue
+        near = [e.other_vert(v) for e in v.link_edges if e.other_vert(v) in before]
+        if not near:
+            near = [w for f in v.link_faces for w in f.verts if w in before]
+        v[src] = min(near, key=lambda w: (w.co - v.co).length)[src] if near else -1
+
+
 def cut_piece(bm, name, src, owner, marks, mw):
     """Straight ends: cut each opening with a plane and drop what lies beyond it. Returns the
     neckline's vertices (shirt)."""
@@ -668,12 +683,16 @@ def cut_piece(bm, name, src, owner, marks, mw):
         geom = list({e for f in geom for e in f.edges}) + geom + list({v for f in geom for v in f.verts})
         local_co = inv @ co
         local_no = (inv.to_3x3() @ no).normalized()
+        before = set(bm.verts)
         bmesh.ops.bisect_plane(bm, geom=geom, plane_co=local_co, plane_no=local_no, clear_outer=True)
+        inherit_src(bm, src, before)
     if name == "shirt":
         plane(Vector((0, 0, marks["hem"])), Vector((0, 0, -1)), {"pelvis", "spine_01", "spine_02", "spine_03", "thigh_l", "thigh_r"})
         # The neckline (see NeckRing), cut exactly.
         ring = NeckRing(marks)
+        before = set(bm.verts)
         edge = iso_cut(bm, lambda co: ring.field(mw @ co))
+        inherit_src(bm, src, before)
         print(f"neckline: {len(edge)} verts")
         cut_edge = edge
         for side in ("l", "r"):
