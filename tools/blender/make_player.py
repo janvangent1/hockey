@@ -62,7 +62,8 @@ KINDS = {
 # shoulders, no adult chest or hips). The rest of the macros as for the adults, but average muscle
 # and ordinary proportions, and the height set for about the stature of that age. "height" is the
 # macro, "stature" what the build should come out at (m; printed after the build, see `build`).
-# "neck" scales the neckline (NECK_*), made for an adult neck; "gear" the keeper's leg guards,
+# "neck" scales the neckline (NECK_*), made for an adult neck; "base_face" how much of the men's
+# base face (faces.MALE_BASE) a boy gets; "gear" the keeper's leg guards,
 # kickers and blocker (junior sizes: made round the body, but with an adult's padding on a child's
 # thin legs they came out nearly as wide as the child).
 AGES = {
@@ -74,6 +75,7 @@ AGES = {
         "stature": 1.42,
         "neck": 0.85,
         "gear": 0.8,
+        "base_face": 0.3,  # the men's base face (faces.MALE_BASE): a boy's face stays a boy's
     },
     # A U14 (13-14 years, 1 + 48 x 0.27 years in MakeHuman's scale): about 1.60 m (1.61 and 1.59 as
     # built). Not used by the game yet; before it is: the girls' shirt hem came out ragged at the
@@ -84,6 +86,7 @@ AGES = {
         "stature": 1.60,
         "neck": 0.92,
         "gear": 0.9,
+        "base_face": 0.6,
     },
 }
 COMMON = {
@@ -155,9 +158,14 @@ def build(kind, age="adult"):
     for o in [basemesh, proxy]:
         for m in [m for m in o.modifiers if m.type == "MASK" and m.name != "Hide helpers"]:
             o.modifiers.remove(m)
+    axes = faces.AXES
+    if kind == "male":
+        # A grown man's face to start from, and the face's length and width as axes (faces.py).
+        faces.base_face(basemesh, faces.MALE_BASE, AGES[age].get("base_face", 1.0))
+        axes = {**faces.AXES, **faces.MALE_AXES}
     marks = face_marks(basemesh)
     global FACE_SHAPES
-    FACE_SHAPES = faces.record(basemesh)
+    FACE_SHAPES = faces.record(basemesh, axes)
     ExportService.bake_modifiers_remove_helpers(basemesh, bake_masks=True, bake_subdiv=False, remove_helpers=True, also_proxy=True)
     rig = basemesh.parent
     rig["face"] = {k: list(v) for k, v in marks.items()}
@@ -948,6 +956,196 @@ def skin_base(rig, body):
     print("skin base", rig["skin_base"])
 
 
+def _shift(a, dx, dy):
+    """`a` moved by (dx, dy) pixels (wrapping round: the maps' borders are empty)."""
+    import numpy as np
+    out = np.roll(np.roll(a, dy, axis=0), dx, axis=1)
+    return out
+
+
+def _blur(a, r):
+    """A box blur of radius r (pixels), wrapping round (fine for these maps' empty borders)."""
+    import numpy as np
+    k = 2 * r + 1
+    c = np.cumsum(np.pad(a, ((0, 0), (r + 1, r)), mode="wrap"), axis=1)
+    a = (c[:, k:] - c[:, :-k]) / k
+    c = np.cumsum(np.pad(a, ((r + 1, r), (0, 0)), mode="wrap"), axis=0)
+    return (c[k:, :] - c[:-k, :]) / k
+
+
+def _front_edge_uvs(o, rig):
+    """The UVs (pixels later) of a hair mesh's open edge along the forehead and temples: where the
+    hair stops at the front, which MakeHuman's caps draw as one hard line."""
+    marks = rig["face"]
+    eye_z = marks["eye_l"][2]
+    yc = marks["head"][1]
+    mw = o.matrix_world
+    bm = bmesh.new()
+    bm.from_mesh(o.data)
+    uvl = bm.loops.layers.uv.active
+    out = []
+    for v in bm.verts:
+        if not v.is_boundary:
+            continue
+        p = mw @ v.co
+        phi = abs(math.degrees(math.atan2(p.x, -(p.y - yc))))
+        if phi < 65 and p.z > eye_z + 0.01:
+            out.extend(tuple(l[uvl].uv) for l in v.link_loops)
+    bm.free()
+    return out
+
+
+def soft_hairline(rig):
+    """The men's caps (short hair, parted, curly) end on the forehead in one hard line with notches
+    where the mesh's edge runs: in the hair's map, near that edge, the alpha (the game cuts the
+    hair off at a half, softened by the multisampling) frays out over a few millimetres, unevenly,
+    so the edge breaks up into tufts and single hairs, over the skin's own hairline (faces.py
+    hair_masks and hair_grain)."""
+    import numpy as np
+
+    rng = np.random.default_rng(5)
+    for style in ("hair_parted", "hair_buzzed", "hair_curly"):
+        o = bpy.data.objects.get(style)
+        if not o:
+            continue
+        uvs = _front_edge_uvs(o, rig)
+        img = next(colour_images(o), None)
+        if img is None or not uvs:
+            continue
+        w, h = img.size
+        px = pixels(img).reshape(h, w, 4).copy()
+        a = px[:, :, 3]
+        # How far into the hair (pixels, up to D): erode the alpha's inside step by step.
+        D = max(6, round(w * 0.022))
+        inside = a > 0.5
+        dist = np.zeros((h, w), np.float32)
+        cur = inside.copy()
+        for _ in range(D):
+            dist += cur
+            cur = cur & _shift(cur, 1, 0) & _shift(cur, -1, 0) & _shift(cur, 0, 1) & _shift(cur, 0, -1)
+        # Near the front edge only (the other edges, round the ears and the nape, are fine).
+        near = np.zeros((h, w), np.float32)
+        yy, xx = np.mgrid[0:h, 0:w]
+        R = 3 * D
+        for u, v in uvs:
+            cx, cy = u * w, v * h
+            x0, x1 = max(int(cx - R), 0), min(int(cx + R) + 1, w)
+            y0, y1 = max(int(cy - R), 0), min(int(cy + R) + 1, h)
+            d = np.hypot(xx[y0:y1, x0:x1] - cx, yy[y0:y1, x0:x1] - cy)
+            near[y0:y1, x0:x1] = np.maximum(near[y0:y1, x0:x1], np.clip(1.5 - d / R * 1.5, 0, 1))
+        # Uneven: tufts (a few pixels wide) and single hairs (one pixel) reach out differently far.
+        tufts = _blur(rng.random((h, w)).astype(np.float32), max(1, D // 4))
+        tufts = (tufts - tufts.mean()) / max(tufts.std(), 1e-3)
+        hairs = rng.random((h, w)).astype(np.float32)
+        t = dist / D + 0.12 * tufts + 0.45 * (hairs - 0.5) - 0.25
+        fray = np.clip(t * 1.6, 0, 1)
+        px[:, :, 3] = a * (1 - near + near * fray)
+        replace_image(img, px, img.name + "_frayed")
+        print(f"  soft hairline on {style}: {len(uvs)} edge points, {D} px")
+
+
+def curl_weave(rig):
+    """The curly hair's (MakeHuman's afro01) outer shell has a regular woven pattern in its map,
+    which read as a knitted cap. That part of the map is painted over with curls cut from the
+    map's own strip of curls (its bottom), at random places, turns and sizes, so no pattern repeats."""
+    import numpy as np
+
+    o = bpy.data.objects.get("hair_curly")
+    if not o:
+        return
+    img = next(colour_images(o), None)
+    if img is None:
+        return
+    w, h = img.size
+    px = pixels(img).reshape(h, w, 4).copy()
+    rng = np.random.default_rng(3)
+    # (Blender's rows run bottom-up.) The woven shell: the top right of the map; the curls: the
+    # strip along the bottom.
+    y0, x0 = int(h * 0.40), int(w * 0.64)
+    region = px[y0:, x0:]
+    foot = _blur((region[:, :, 3] > 0.02).astype(np.float32), max(2, w // 64)) > 0.25
+    mean_a = float(region[:, :, 3][foot].mean())
+    src = px[int(h * 0.02):int(h * 0.27), :]
+    out = np.zeros_like(region)
+    rh, rw = region.shape[:2]
+    p = max(16, w // 10)
+    # Each patch fades out towards its rim (no square edges).
+    yy, xx = (np.mgrid[0:p, 0:p] + 0.5) / p * 2 - 1
+    window = np.clip((1 - np.hypot(xx, yy)) * 2.5, 0, 1)[:, :, None]
+    while out[:, :, 3][foot].mean() < mean_a:
+        sy = rng.integers(0, src.shape[0] - p)
+        sx = rng.integers(0, src.shape[1] - p)
+        patch = src[sy:sy + p, sx:sx + p]
+        patch = np.rot90(patch, rng.integers(0, 4))
+        if rng.random() < 0.5:
+            patch = patch[:, ::-1]
+        ty = rng.integers(-p // 2, rh - p // 2)
+        tx = rng.integers(-p // 2, rw - p // 2)
+        a0, a1 = max(ty, 0), min(ty + p, rh)
+        b0, b1 = max(tx, 0), min(tx + p, rw)
+        if a1 <= a0 or b1 <= b0:
+            continue
+        pt = patch[a0 - ty:a1 - ty, b0 - tx:b1 - tx]
+        al = pt[:, :, 3:4] * window[a0 - ty:a1 - ty, b0 - tx:b1 - tx]
+        dst = out[a0:a1, b0:b1]
+        dst[:, :, :3] = dst[:, :, :3] * (1 - al) + pt[:, :, :3] * al
+        dst[:, :, 3:4] = dst[:, :, 3:4] + al * (1 - dst[:, :, 3:4])
+    out[:, :, 3] *= foot
+    out[:, :, :3] = np.where(foot[:, :, None], out[:, :, :3], region[:, :, :3])
+    px[y0:, x0:] = out
+    replace_image(img, px, img.name + "_curls")
+    print(f"  curls: the woven shell repainted (alpha {mean_a:.2f})")
+
+
+def hair_volume(rig):
+    """MakeHuman's men's caps lie close on the skull; the club's men wear their hair fuller (a
+    quiff, curls). The caps pushed out: most on the crown and above the forehead, nothing at the
+    hairline and round the ears and the nape, so the edges stay on the skin. The curly cap
+    unevenly too (lumps of about 3 cm), so its outline is no longer a smooth cap. Every shape key
+    the same (the face shapes, faces.apply, stay as they are)."""
+    import numpy as np
+
+    marks = rig["face"]
+    eye_z = marks["eye_l"][2]
+    yc = marks["head"][1]
+    centre = Vector((0.0, yc, eye_z + 0.02))
+    rng = np.random.default_rng(9)
+    # A smooth random field: a handful of waves in random directions.
+    k = rng.normal(size=(12, 3))
+    k = k / np.linalg.norm(k, axis=1, keepdims=True) * rng.uniform(140, 260, size=(12, 1))
+    ph = rng.uniform(0, 2 * np.pi, 12)
+    # style: (push on top (m), lumps (m))
+    for style, (top, lumpy) in {"hair_parted": (0.010, 0.0), "hair_curly": (0.012, 0.006)}.items():
+        o = bpy.data.objects.get(style)
+        if not o:
+            continue
+        mw = o.matrix_world
+        inv = mw.inverted().to_3x3()
+        offs = []
+        for v in o.data.vertices:
+            p = mw @ v.co
+            d = p - centre
+            if d.length < 1e-6:
+                offs.append(Vector())
+                continue
+            n = d.normalized()
+            lumps = float(np.mean(np.sin(k @ np.array(tuple(p)) + ph))) * 2.2
+            # From nothing at the hairline (the forehead's, the temples', over the ears) to full
+            # 6 cm higher; at the back less (the hair lies flatter at the nape).
+            phi = abs(math.degrees(math.atan2(p.x, -(p.y - yc))))
+            base = eye_z + faces._interp([(0, 0.05), (60, 0.03), (90, 0.015)], phi)
+            up = min(1.0, max(0.0, (p.z - base) / 0.06))
+            back = 1.0 - 0.5 * min(1.0, max(0.0, (p.y - yc) / 0.08))
+            offs.append(inv @ (n * (top + lumpy * lumps) * up * up * (3 - 2 * up) * back))
+        keys = o.data.shape_keys.key_blocks if o.data.shape_keys else None
+        for kb in keys or []:
+            for d, off in zip(kb.data, offs):
+                d.co = d.co + off
+        for i, (v, off) in enumerate(zip(o.data.vertices, offs)):
+            v.co = keys[0].data[i].co if keys else v.co + off
+        print(f"  hair volume on {style}: {len(offs)} vertices")
+
+
 def add_knots(rig):
     """Buns: a knot of hair high on the crown (as the club's players wear it) on the slicked-back cap (one, or two side by
     side), carried by the head. Plain meshes: the game colours them like the hair."""
@@ -1670,10 +1868,20 @@ def main():
         if o.name.startswith("kit_") and o.parent is None:
             o.parent = rig
     grey_hair(rig)
+    if a.kind == "male":
+        # The men's hair: no knitted look to the curls, no hard line across the forehead.
+        curl_weave(rig)
+        soft_hairline(rig)
     skin_base(rig, body)
     # Colour in the cheeks; the skin base from the face alone (faces.py).
     faces.warm_skin(rig, body, colour_images, pixels, replace_image)
+    # Where the lips meet, and their paint (faces.py).
+    faces.paint_lips(rig, body, colour_images, pixels, replace_image, a.kind == "male")
     faces.hair_masks(rig, body)
+    # Single hairs in the stubble, the beards and the hairline (faces.py): the men only so far (the
+    # women's hairline stays as it was; the game reads rig["hair_grain"]).
+    if a.kind == "male":
+        faces.hair_grain(rig, body, colour_images, pixels, replace_image)
     add_knots(rig)
     # (Beards are drawn on the skin in the game now, from faces.hair_masks: no beard meshes.)
     # (Not on the umpire: she wears the same long trousers as the men.)
@@ -1696,6 +1904,8 @@ def main():
     shrink_textures(rig, body)
     if FACE_SHAPES and not KEEPER and not UMPIRE:  # the face behind the cage: not worth the download
         faces.apply(rig, FACE_SHAPES)
+    if a.kind == "male":
+        hair_volume(rig)
     # Where the sky's light can't reach (folds, armpits, under the chin): `_ao` per vertex.
     player_ao.bake(rig)
     stats(rig)
