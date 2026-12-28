@@ -694,6 +694,9 @@ function qualityChecks(failures: string[]): void {
   check('quality: a busy card (8 ms at 60 Hz, ultra ~14) never tries ultra', !r.levels.includes(-1) && r.level === 0, failures, show(r))
   r = run({ gpu0: 3, hz: 144 })
   check('quality: on 144 Hz a card without room for ultra stays at level 0', !r.levels.includes(-1) && r.level === 0, failures, show(r))
+  // A processor or browser that is too slow at every level, with the card mostly idle: back up after two.
+  r = run({ gpu0: 6, cpuMs: 27, saved: '0' })
+  check('quality: with an idle card and no gain it goes back, not down to the bottom', r.level === 0 && Math.max(...r.levels) === 2, failures, show(r))
   // Browsers that can't measure the card (Firefox, Safari, old drivers): no ultra, the rest as before.
   r = run({ gpu0: NaN })
   check('quality: a card that can\'t be measured stays at level 0', !r.levels.includes(-1) && r.level === 0, failures, show(r))
@@ -804,6 +807,6 @@ function qualityChecks(failures: string[]): void {
     // check finds it fitting and nothing switches while the page loads.
     store.set('fieldhockey.quality', '2')
     const next = new AutoQuality({ apply: () => {}, notify: () => {}, ultraCost: () => 1.2 }, true, { storage, search: '', now: 0 })
-    check('quality: the next visit opens at the level the start check chose, not the one a match ended on', store.get('fieldhockey.qualityChecked') === '0' && next.level === 0, failures)
+    check('quality: the next visit opens at the level the start check chose, not the one a match ended on', store.get('fieldhockey.qualityChecked2') === '0' && next.level === 0, failures)
   }
 }

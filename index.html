@@ -16,6 +16,17 @@
   </head>
   <body>
     <div id="app"></div>
+    <!-- The stadium straight away, as a picture (tools/opening.mjs), while the game loads behind it. -->
+    <script>
+      ;(function () {
+        var weather = 'sun'
+        try {
+          weather = localStorage.getItem('fieldhockey.weather') || weather
+        } catch (e) {}
+        if (!/^(sun|cloudy|dusk|rain|night|nightrain)$/.test(weather)) weather = 'sun'
+        document.getElementById('app').style.background = '#071018 url(/opening/' + weather + '.webp) center / cover'
+      })()
+    </script>
     <script type="module" src="/src/boot.ts"></script>
   </body>
 </html>

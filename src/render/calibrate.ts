@@ -68,6 +68,7 @@ export function nextLevel(results: Map<number, number>, last: number, b: Bounds)
   const ms = results.get(last)
   if (ms === undefined || results.size >= CALIBRATE.maxSteps) return null
   if (ms > fitMs(last)) {
+    if (lowerDoesNotHelp(results) !== null) return null
     // Too slow: one level lower, unless that one was measured already (and fitted) or there is none.
     const next = last + 1
     return next > b.worst || results.has(next) ? null : next
@@ -76,6 +77,23 @@ export function nextLevel(results: Map<number, number>, last: number, b: Bounds)
   const next = last - 1
   if (next < b.best || results.has(next) || !b.allowed(next)) return null
   return ms * b.stepUpCost(next) <= fitMs(next) ? next : null
+}
+
+/** Two levels lower should cost clearly less than this share (0 to 2 is about 0.7 on a built-in chip). */
+const NO_HELP = 0.92
+/**
+ * The best level measured when two levels lower took about as long, else null: then it is not the
+ * drawing that takes the time (or the browser can't time it, as Firefox before cardDone in main.ts
+ * read back a pixel), and going on down would only make the picture poor for nothing. The automatic
+ * quality still steps down in the match if play really is slow.
+ */
+export function lowerDoesNotHelp(results: Map<number, number>): number | null {
+  for (const [level, ms] of results) {
+    const lower = results.get(level + 2)
+    // (The lowest level aside: it draws half the pictures.)
+    if (lower !== undefined && ms > fitMs(level) && lower > fitMs(level + 2) && lower > ms * NO_HELP) return level
+  }
+  return null
 }
 
 /** The level to play at: the best measured one that fits; when none fit, one below the lowest measured. */
@@ -87,6 +105,8 @@ export function chosenLevel(results: Map<number, number>, b: Bounds): number {
     if (ms <= fitMs(level)) best = Math.min(best, level)
   }
   if (best !== Infinity) return best
+  const flat = lowerDoesNotHelp(results)
+  if (flat !== null) return flat
   return Math.min(b.worst, worstMeasured + 1)
 }
 
@@ -118,7 +138,7 @@ export async function calibrate(h: CalibrateHooks): Promise<{ level: number; res
   const results = new Map<number, number>()
   let level: number | null = h.start
   while (level !== null) {
-    if (level !== h.start || results.size > 0) h.apply(level)
+    h.apply(level)
     const until = performance.now() + SETTLE_MAX_MS
     let calm = 0
     while (calm < SETTLE_FRAMES && performance.now() < until && h.active()) {

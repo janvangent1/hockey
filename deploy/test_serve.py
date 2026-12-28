@@ -598,5 +598,49 @@ class FlagsTest(unittest.TestCase):
         self.assertEqual(json.loads(data), {"glow": True})
 
 
+class CompressedModelTest(unittest.TestCase):
+    """A 3D model goes out compressed to browsers that take it, as it is to the others."""
+
+    def test_model(self):
+        import gzip
+        import http.client
+        from http.server import ThreadingHTTPServer
+        from unittest import mock
+
+        with tempfile.TemporaryDirectory() as folder:
+            plain = b"glTF" + bytes(5000)
+            (Path(folder) / "a.glb").write_bytes(plain)
+            (Path(folder) / "a.glb.gz").write_bytes(gzip.compress(plain))
+            (Path(folder) / "b.glb").write_bytes(plain)
+            with mock.patch.object(serve, "SITE", Path(folder)):
+                server = ThreadingHTTPServer(("127.0.0.1", 0), serve.Handler)
+                threading.Thread(target=server.serve_forever, daemon=True).start()
+                try:
+
+                    def get(path, method="GET", **headers):
+                        conn = http.client.HTTPConnection("127.0.0.1", server.server_address[1], timeout=5)
+                        conn.request(method, path, headers={k.replace("_", "-"): v for k, v in headers.items()})
+                        res = conn.getresponse()
+                        data = res.read()
+                        conn.close()
+                        return res, data
+
+                    res, data = get("/a.glb?v=1", Accept_Encoding="gzip, br")
+                    self.assertEqual((res.status, res.getheader("Content-Encoding"), res.getheader("Content-Type")), (200, "gzip", "model/gltf-binary"))
+                    self.assertEqual(gzip.decompress(data), plain)
+                    again, data = get("/a.glb", Accept_Encoding="gzip", If_Modified_Since=res.getheader("Last-Modified"))
+                    self.assertEqual((again.status, data), (304, b""))
+                    head, data = get("/a.glb", "HEAD", Accept_Encoding="gzip")
+                    self.assertEqual((head.getheader("Content-Encoding"), data), ("gzip", b""))
+                    for path, headers in (("/a.glb", {}), ("/b.glb", {"Accept_Encoding": "gzip"})):
+                        res, data = get(path, **headers)
+                        self.assertIsNone(res.getheader("Content-Encoding"))
+                        self.assertEqual(data, plain)
+                    self.assertEqual(get("/none.glb", Accept_Encoding="gzip")[0].status, 404)
+                finally:
+                    server.shutdown()
+                    server.server_close()
+
+
 if __name__ == "__main__":
     unittest.main()

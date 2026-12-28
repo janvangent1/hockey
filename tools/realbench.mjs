@@ -424,7 +424,7 @@ async function checkRun(b, size) {
   await load(b, 'auto')
   if (opts.stale) {
     // A returning visitor: level 2 saved, slow-match marks on 0 and 1 from an hour ago, no start check remembered.
-    await b.eval(`(() => { localStorage.setItem('fieldhockey.quality', '2'); localStorage.removeItem('fieldhockey.qualityChecked'); localStorage.setItem('fieldhockey.qualityFails', JSON.stringify({ 0: Date.now() - 3600000, 1: Date.now() - 3600000 })); return true })()`)
+    await b.eval(`(() => { localStorage.setItem('fieldhockey.quality', '2'); localStorage.removeItem('fieldhockey.qualityChecked2'); localStorage.setItem('fieldhockey.qualityFails', JSON.stringify({ 0: Date.now() - 3600000, 1: Date.now() - 3600000 })); return true })()`)
     await load(b, 'auto')
   }
   const check = await startCheck(b, size)

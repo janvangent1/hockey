@@ -1,3 +1,6 @@
+import { readdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { join, resolve } from 'node:path'
+import { gzipSync } from 'node:zlib'
 import { defineConfig, type Plugin } from 'vite'
 
 /**
@@ -66,8 +69,31 @@ function buildNumber(): Plugin {
   }
 }
 
+/**
+ * A compressed copy beside each 3D model (male.glb.gz), which deploy/serve.py sends instead: the
+ * three models the first visit waits for are 6.2 MB, 3.7 MB compressed. Made here, not on the
+ * Raspberry Pi, for each download, and Cloudflare leaves this kind of file as it is.
+ */
+function zipModels(): Plugin {
+  let out = ''
+  return {
+    name: 'zip-models',
+    apply: 'build',
+    configResolved(config) {
+      out = resolve(config.root, config.build.outDir)
+    },
+    closeBundle() {
+      for (const name of readdirSync(join(out, 'models'), { recursive: true }) as string[]) {
+        if (!name.endsWith('.glb')) continue
+        const file = join(out, 'models', name)
+        writeFileSync(`${file}.gz`, gzipSync(readFileSync(file), { level: 9 }))
+      }
+    },
+  }
+}
+
 export default defineConfig({
-  plugins: [browserLog(), buildNumber()],
+  plugins: [browserLog(), buildNumber(), zipModels()],
   define: { __BUILD__: JSON.stringify(BUILD) },
   server: {
     port: 5173,

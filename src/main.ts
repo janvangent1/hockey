@@ -221,9 +221,11 @@ function stillThen(then: () => void): void {
 /** Each picture, straight after it was drawn. */
 function afterPicture(): void {
   if (!drawnOnce) {
-    // The first picture fades in over the page's dark background (style.css), not all at once.
+    // The first picture fades in over the one the page opened with (style.css), not all at once.
     drawnOnce = true
     canvas.classList.add('shown')
+    // The picture the page opened with (index.html) goes once the view covers it.
+    window.setTimeout(() => app.style.removeProperty('background'), 1000)
   }
   if (stillWaiting.length) {
     showStill()
@@ -1358,6 +1360,26 @@ const drawPending = () => holdPicture() || rebuildPending || drawAllAt !== Infin
 /** The camera the match view is measured with (the player's own camera choice and zoom). */
 const checkCamera = new MatchCamera()
 const onStartMenu = () => g.menuMode === 'start' && online.role === null && !racket.active
+/** How the start check draws and decides (render/calibrate.ts); `onMeasured` after each level. */
+const checkHooks = (best: number, onMeasured: () => void): Parameters<typeof calibrate>[0] => ({
+  start: Math.max(best, quality.level),
+  best,
+  worst: MAX_QUALITY_LEVEL,
+  // Every level: it decides on what it measures now, with its own room to spare, not on a
+  // level having been too slow in an earlier match (see quality.calibrated).
+  allowed: () => true,
+  stepUpCost: (level) => (level < 0 ? ULTRA_CHECK_COST : STEP_UP_COST[level] ?? 1.3),
+  apply: (level) => quality.preview(level, performance.now()),
+  settled: () => !drawPending(),
+  measure: async () => {
+    const ms = await measurePicture()
+    // Usually one or two levels, at most five (calibrate.ts).
+    onMeasured()
+    return ms
+  },
+  active: () => onStartMenu() && !quality.manual,
+  nextFrame: () => new Promise((resolve) => requestAnimationFrame(resolve)),
+})
 function startCheck(): void {
   checkStarted = true
   uncoverWhenDrawn = false
@@ -1365,7 +1387,6 @@ function startCheck(): void {
     finishLoading()
     return
   }
-  const best = quality.bestLevel < 0 && post.gpu.supported ? quality.bestLevel : 0
   const began = performance.now()
   let measured = 0
   loading.begin('check', began)
@@ -1373,26 +1394,15 @@ function startCheck(): void {
   // stay out of sight: a still of the menu's last picture covers the view until the chosen level
   // is on screen (startCheck runs straight after a picture, so the canvas still holds it).
   showStill()
-  void calibrate({
-    start: Math.max(best, quality.level),
-    best,
-    worst: MAX_QUALITY_LEVEL,
-    // Every level: it decides on what it measures now, with its own room to spare, not on a
-    // level having been too slow in an earlier match (see quality.calibrated).
-    allowed: () => true,
-    stepUpCost: (level) => (level < 0 ? ULTRA_CHECK_COST : STEP_UP_COST[level] ?? 1.3),
-    apply: (level) => quality.preview(level, performance.now()),
-    settled: () => !drawPending(),
-    measure: async () => {
-      const ms = await measurePicture()
-      // Usually one or two levels, at most five (calibrate.ts).
-      measured++
-      loading.part('check', 'levels', measured / 2)
-      return ms
-    },
-    active: () => onStartMenu() && !quality.manual,
-    nextFrame: () => new Promise((resolve) => requestAnimationFrame(resolve)),
-  })
+  void checkMessages()
+    .catch(() => {})
+    .then(() => {
+      // Not ultra where the card's messages come late (Firefox): it fitted here, but in the match it
+      // took the card 15.4 of the 16.7 ms (3424x1207, Quadro T2000), against 6.9 at level 0. The
+      // automatic quality may still go up to it.
+      const best = quality.bestLevel < 0 && post.gpu.supported && !lateMessages ? quality.bestLevel : 0
+      return calibrate(checkHooks(best, () => loading.part('check', 'levels', ++measured / 2)))
+    })
     .then((done) => {
       if (!done || quality.manual) return
       const note = `meting bij het laden (${describe(done.results)})`
@@ -1433,17 +1443,90 @@ if (TEST_SITE) {
   })
 }
 
-/** Wait until the graphics card has done everything handed to it so far. */
+/*
+ * Wait until the graphics card has done everything handed to it so far.
+ *
+ * WebGPU's own message for that (onSubmittedWorkDone) comes at once in Chrome and Edge, but Firefox
+ * only looks now and then: 5 to 130 ms later, also with nothing to do. The start check then read some
+ * 22 ms per picture at every level (four pictures each round), on a card that draws them in 7, and
+ * went down to the lowest quality. Where the message is that late, one pixel is read back instead,
+ * from a tiny canvas drawn after everything else: the browser has to wait for the card for that, and
+ * it comes within about a millisecond of the work being done.
+ */
+let lateMessages = false
+interface QueueDevice {
+  queue: { submit(work: unknown[]): void; onSubmittedWorkDone(): Promise<void> }
+  createCommandEncoder(): { beginRenderPass(d: object): { end(): void }; finish(): unknown }
+}
+interface TinyContext {
+  configure(c: object): void
+  unconfigure(): void
+  getCurrentTexture(): { createView(): unknown }
+}
+const gpuDevice = () => (renderer as unknown as { backend?: { device?: QueueDevice } }).backend?.device
+/** The tiny canvas and where its pixel is read (made when first needed). */
+let tiny: { canvas: HTMLCanvasElement; ctx: TinyContext; read: CanvasRenderingContext2D } | null = null
+function readBack(device: QueueDevice): void {
+  if (!tiny) {
+    const size = (c: HTMLCanvasElement) => ((c.width = c.height = 4), c)
+    const canvas = size(document.createElement('canvas'))
+    const ctx = canvas.getContext('webgpu') as unknown as TinyContext | null
+    const read = size(document.createElement('canvas')).getContext('2d', { willReadFrequently: true })
+    if (!ctx || !read) throw new Error('no canvas to read back from')
+    const { gpu } = navigator as unknown as { gpu: { getPreferredCanvasFormat(): string } }
+    ctx.configure({ device, format: gpu.getPreferredCanvasFormat() })
+    tiny = { canvas, ctx, read }
+  }
+  const encoder = device.createCommandEncoder()
+  encoder.beginRenderPass({ colorAttachments: [{ view: tiny.ctx.getCurrentTexture().createView(), loadOp: 'clear', storeOp: 'store' }] }).end()
+  device.queue.submit([encoder.finish()])
+  tiny.read.drawImage(tiny.canvas, 0, 0)
+  tiny.read.getImageData(0, 0, 1, 1)
+}
 const pixel = new Uint8Array(4)
 function cardDone(): Promise<unknown> {
   if (GFX.webgpu) {
-    const device = (renderer as unknown as { backend?: { device?: { queue: { onSubmittedWorkDone(): Promise<void> } } } }).backend?.device
-    return device ? device.queue.onSubmittedWorkDone() : Promise.resolve()
+    const device = gpuDevice()
+    if (!device) return Promise.resolve()
+    if (!lateMessages) return device.queue.onSubmittedWorkDone()
+    readBack(device)
+    return Promise.resolve()
   }
   // WebGL: reading back one pixel waits for the pictures before it.
   const gl = renderer.getContext()
   gl.readPixels(0, 0, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, pixel)
   return Promise.resolve()
+}
+/** A message within this time (ms) with nothing left to do came at once: Edge takes 0.1-0.5, Firefox 70-100. */
+const PROMPT_MESSAGE_MS = 4
+/**
+ * Does this browser tell late that the card is done (see cardDone)? Asked up to four times, with the
+ * game's own pictures waiting meanwhile: two prompt answers and it doesn't.
+ */
+async function checkMessages(): Promise<void> {
+  const device = gpuDevice()
+  if (!GFX.webgpu || !device || lateMessages) return
+  const before = measuring
+  measuring = true
+  try {
+    await within(device.queue.onSubmittedWorkDone())
+    let prompt = 0
+    for (let k = 0; k < 4; k++) {
+      const t0 = performance.now()
+      device.queue.submit([device.createCommandEncoder().finish()])
+      await within(device.queue.onSubmittedWorkDone())
+      if (performance.now() - t0 <= PROMPT_MESSAGE_MS && ++prompt === 2) return
+    }
+  } finally {
+    measuring = before
+  }
+  try {
+    // (The first time also makes the canvas: not in the times measured.)
+    readBack(device)
+    lateMessages = true
+  } catch (err) {
+    console.warn('No pixel could be read back: the start check keeps the late messages.', err)
+  }
 }
 
 /**
@@ -1485,6 +1568,7 @@ async function measurePicture(): Promise<number> {
   const times: number[] = []
   measuring = true
   try {
+    await checkMessages()
     checkCamera.update(match, 0)
     for (let round = 0; round < 6; round++) {
       await within(cardDone())

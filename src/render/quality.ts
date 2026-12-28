@@ -101,7 +101,13 @@ const CEILING_KEY = 'fieldhockey.qualityCeiling'
  * a match ended on (lower after one heavy moment, e.g. with other programs filling the card): the
  * check measures that one first and, when it still fits, nothing switches while the page loads.
  */
-const CHECKED_KEY = 'fieldhockey.qualityChecked'
+const CHECKED_KEY = 'fieldhockey.qualityChecked2'
+/**
+ * Where it was kept until 28 December 2026. In Firefox the start check could not time the card then
+ * (main.ts cardDone) and chose the lowest levels: what a device remembers from that time is dropped
+ * once, and it starts as on a first visit.
+ */
+const OLD_CHECKED_KEY = 'fieldhockey.qualityChecked'
 /** Levels that turned out too slow on this device, with when: { level: time in ms since 1970 }. */
 const FAILS_KEY = 'fieldhockey.qualityFails'
 /** How long a failed level is remembered across visits. */
@@ -123,6 +129,13 @@ const HITCHES = Math.round(WINDOW_FRAMES * 0.05)
 const MAX_SCREEN_MS = 23.5
 /** A step down must make frames at least this much faster (12%) to count as helping. */
 const MUST_IMPROVE = 0.88
+/**
+ * The card working less than this share of a slow frame is not what holds the game back (Firefox on
+ * a busy computer: 5-7 of 24 ms at every level): going all the way down only made the picture poor.
+ * The first levels are still tried, as they also take work off the processor (shadows, far players).
+ */
+const IDLE_CARD = 0.5
+const IDLE_CARD_STEPS = 2
 const FIRST_RETRY_MS = 60_000
 const RETRY_GROWTH = 3
 /**
@@ -272,6 +285,7 @@ export class AutoQuality {
     env: QualityEnv = { storage: localStorage, search: location.search, now: performance.now() },
   ) {
     this.storage = env.storage
+    if (this.storage.getItem(OLD_CHECKED_KEY) !== null) for (const key of [OLD_CHECKED_KEY, STORAGE_KEY, CEILING_KEY, FAILS_KEY]) this.storage.removeItem(key)
     this.ceiling = Number(this.storage.getItem(CEILING_KEY)) || 0
     this.best = allowUltra ? ULTRA_LEVEL : 0
     // ?kwaliteit=0 (to 5) fixes the level for testing: no automatic changes then.
@@ -406,12 +420,14 @@ export class AutoQuality {
     if (this.probe) {
       const { from, avg: before } = this.probe
       if (avg > before * MUST_IMPROVE) {
-        // Not clearly faster yet: try one level lower still.
-        if (this.level < MAX_QUALITY_LEVEL) {
+        // Not clearly faster yet: try one level lower still. But when the card is idle most of each
+        // frame, two levels are enough to know that drawing less won't help.
+        const pointless = this.level >= from + IDLE_CARD_STEPS && gpu < avg * IDLE_CARD
+        if (this.level < MAX_QUALITY_LEVEL && !pointless) {
           this.set(this.level + 1, now, false)
           return
         }
-        // Even the lowest level didn't help: go back and accept this frame time as the limit.
+        // Lowering didn't help: go back and accept this frame time as the limit.
         this.probe = null
         this.setCeiling(Math.max(this.ceiling, Math.min(avg, before)))
         this.blockedUntil.delete(from)
