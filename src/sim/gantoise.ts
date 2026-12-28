@@ -5,7 +5,7 @@ import type { EyeColor, Face, Look } from './looks'
  * site (season 2026-2027): name, shirt number and line. Players are called by their surname, with
  * an initial when two share it. The look (skin, hair, beard) is matched to the team photos: the
  * skin and hair colours were measured on the photos, the hairstyle picked by eye; so are the face
- * shape and the eye colour (the realistic model, see looks.ts). Who wears a glove can't be seen on
+ * shape, the eye colour and how thick a beard is (the realistic model, see looks.ts). Who wears a glove can't be seen on
  * the portraits: about half the field players, picked by hand.
  */
 
@@ -32,27 +32,27 @@ const look = (skin: number, hair: Look['hair'], hairColor: number, beard?: Look[
 
 /** Heren 1. */
 export const HEREN_1: SquadMember[] = [
-  { name: 'Rafi Dvoracek', full: 'Adrián Rafi Dvoracek', number: 1, line: 'GK', look: look(0xe8bf9f, 'parted', 0x5a3a24), face: { jaw: 0.2, eyes: 0.2, smile: 0.4 }, eyes: 'grey' },
-  { name: 'De Paepe', full: 'Reinhard De Paepe', number: 2, line: 'GK', look: look(0xdda584, 'parted', 0x4a2e20, 'stubble'), face: { full: -0.3, chin: 0.3, cheeks: 0.2, nose: 0.3, eyes: -0.2 }, eyes: 'hazel' },
-  { name: 'M. De Witte', full: 'Mathis De Witte', number: 4, line: 'D', look: look(0xce916d, 'buzzed', 0x1c110c), face: { jaw: 0.6, chin: 0.2, cheeks: 0.3, nose: 0.2, lips: 0.3, brows: -0.4 }, eyes: 'brown', glove: true },
-  { name: 'Molenaar', full: 'Hugues Molenaar', number: 10, line: 'D', look: look(0xd09772, 'parted', 0x4a2e1c), face: { full: -0.2, jaw: 0.2, chin: 0.3, nose: 0.3, bridge: 0.3 }, eyes: 'hazel', glove: true },
-  { name: 'Deplus', full: 'Maxime Deplus', number: 11, line: 'D', look: look(0xe6b692, 'parted', 0x7a5232), face: { full: 0.3, jaw: 0.5, cheeks: 0.3, nose: -0.1, eyes: -0.2 }, eyes: 'blue', glove: true },
-  { name: 'Martinache', full: 'Malo Martinache', number: 14, line: 'D', look: look(0xcd9573, 'parted', 0x150c09), face: { full: -0.2, jaw: -0.2, nose: 0.1, lips: 0.2, brows: -0.2 }, eyes: 'brown', glove: true },
-  { name: 'Hendrickx', full: 'Alexander Hendrickx', number: 16, line: 'D', look: look(0xd59275, 'buzzed', 0x130d0c, 'stubble'), face: { full: -0.2, jaw: 0.5, chin: 0.3, cheeks: 0.5, nose: 0.3, eyes: -0.4, brows: -0.6 }, eyes: 'brown', glove: true },
-  { name: 'Rogge', full: 'Nathan Rogge', number: 8, line: 'M', look: look(0xdea989, 'curly', 0x8a6238), face: { jaw: -0.1, chin: -0.2, lips: 0.2, eyes: 0.2 }, eyes: 'blue', glove: true },
-  { name: 'Goyet', full: 'François Goyet', number: 15, line: 'M', look: look(0xcc9170, 'curly', 0x150d0b, 'mustache'), face: { full: -0.4, chin: 0.4, cheeks: 0.2, nose: 0.5, bridge: 0.3 }, eyes: 'brown' },
-  { name: 'Murray', full: 'Sean Murray', number: 17, line: 'M', look: look(0xe5bca2, 'parted', 0x21140f), face: { full: -0.2, jaw: 0.2, chin: 0.2, nose: 0.2, mouth: 0.6, smile: 1 }, eyes: 'brown' },
-  { name: 'J. De Witte', full: 'Joe De Witte', number: 19, line: 'M', look: look(0xd5a080, 'parted', 0x2a170e), face: { full: 0.2, jaw: 0.4, nose: 0.1, lips: 0.3, brows: -0.3 }, eyes: 'hazel', glove: true },
-  { name: 'A. Kina', full: 'Antoine Kina', number: 24, line: 'M', look: look(0xdca38a, 'curly', 0x3a2214, 'mustache'), face: { full: -0.4, chin: 0.3, cheeks: 0.2, nose: 0.4, bridge: 0.3, eyes: -0.2 }, eyes: 'hazel' },
-  { name: 'Sellier', full: 'Corentin Sellier', number: 6, line: 'A', look: look(0xe0ac84, 'curly', 0x1a110e), face: { full: -0.3, jaw: -0.2, chin: 0.2, nose: 0.2, lips: 0.2 }, eyes: 'green', glove: true },
-  { name: 'Hellin', full: 'Guillaume Hellin', number: 7, line: 'A', look: look(0xdbac92, 'parted', 0x4a3020, 'stubble'), face: { full: 0.3, jaw: 0.6, chin: -0.1, cheeks: 0.2, eyes: -0.2 }, eyes: 'blue' },
-  { name: 'Duvekot', full: 'Roman Duvekot', number: 9, line: 'A', look: look(0xd29872, 'curly', 0x0e0a09), face: { full: -0.3, chin: 0.3, cheeks: 0.3, nose: 0.3, brows: -0.3 }, eyes: 'brown', glove: true },
-  { name: 'Tynevez', full: 'Etienne Tynevez', number: 21, line: 'A', look: look(0xd7a28b, 'long', 0x4a2c1a, 'mustache'), face: { jaw: 0.4, chin: 0.2, nose: 0.5, bridge: 0.2, eyes: -0.1 }, eyes: 'hazel' },
-  { name: 'Tichon', full: 'Arthur Tichon', number: 25, line: 'A', look: look(0xe0ab8a, 'long', 0xc29c62), face: { full: 0.4, jaw: 0.4, chin: -0.2, nose: -0.2, lips: 0.2, eyes: -0.3 }, eyes: 'blue' },
-  { name: 'Lauwers', full: 'Mathis Lauwers', number: 27, line: 'A', look: look(0xe4ae91, 'parted', 0x21140f), face: { full: -0.1, nose: 0.2, lips: 0.3, brows: -0.2 }, eyes: 'grey', glove: true },
-  { name: 'Bruggeman', full: 'Adrien Bruggeman', number: 28, line: 'A', look: look(0xcc9375, 'long', 0x3a2216), face: { full: 0.2, jaw: 0.3, chin: -0.1, lips: 0.2, eyes: -0.1 }, eyes: 'hazel' },
-  { name: 'H. Kina', full: 'Harrison Kina', number: 99, line: 'A', look: look(0xdca582, 'long', 0xa07c4e), face: { full: -0.2, chin: 0.2, nose: 0.3, eyes: -0.2, brows: -0.2 }, eyes: 'blue' },
-  { name: 'Esquelin', full: 'Emile Esquelin', number: 12, line: 'A', look: look(0xd99f7a, 'buzzed', 0x1b110e, 'beard'), face: { full: -0.4, jaw: 0.2, chin: 0.4, cheeks: 0.4, nose: 0.4, brows: -0.3 }, eyes: 'brown' },
+  { name: 'Rafi Dvoracek', full: 'Adrián Rafi Dvoracek', number: 1, line: 'GK', look: look(0xe8bf9f, 'parted', 0x5a3a24), face: { wide: 0.4, long: -0.1, jaw: 0.4, full: 0.2, cheeks: 0.3, mouth: 0.4, eyes: 0.2, smile: 0.5 }, eyes: 'grey' },
+  { name: 'De Paepe', full: 'Reinhard De Paepe', number: 2, line: 'GK', look: { ...look(0xdda584, 'parted', 0x4a2e20, 'beard'), beardAmount: 0.6 }, face: { long: 0.5, wide: -0.3, full: -0.4, chin: 0.3, cheeks: -0.2, nose: 0.4, bridge: 0.2, lips: -0.3, eyes: -0.2 }, eyes: 'hazel' },
+  { name: 'M. De Witte', full: 'Mathis De Witte', number: 4, line: 'D', look: look(0xce916d, 'buzzed', 0x1c110c), face: { jaw: 0.8, wide: 0.3, chin: 0.2, cheeks: 0.3, nose: 0.2, lips: 0.3, mouth: 0.2, brows: -0.4 }, eyes: 'brown', glove: true },
+  { name: 'Molenaar', full: 'Hugues Molenaar', number: 10, line: 'D', look: look(0xd09772, 'parted', 0x4a2e1c), face: { long: 0.3, jaw: 0.5, chin: 0.3, full: -0.2, nose: 0.4, bridge: 0.2 }, eyes: 'hazel', glove: true },
+  { name: 'Deplus', full: 'Maxime Deplus', number: 11, line: 'D', look: look(0xe6b692, 'parted', 0x7a5232), face: { wide: 0.5, full: 0.4, jaw: 0.6, cheeks: 0.3, long: -0.1, lips: 0.1, mouth: 0.3, eyes: -0.2 }, eyes: 'blue', glove: true },
+  { name: 'Martinache', full: 'Malo Martinache', number: 14, line: 'D', look: look(0xcd9573, 'parted', 0x2e1d14), face: { wide: -0.1, jaw: -0.1, nose: 0.2, lips: 0.3, brows: -0.2 }, eyes: 'brown', glove: true },
+  { name: 'Hendrickx', full: 'Alexander Hendrickx', number: 16, line: 'D', look: look(0xd59275, 'parted', 0x130d0c, 'stubble'), face: { long: 0.4, full: -0.3, jaw: 0.6, chin: 0.4, cheeks: 0.5, nose: 0.4, bridge: 0.3, eyes: -0.4, brows: -0.6 }, eyes: 'brown', glove: true },
+  { name: 'Rogge', full: 'Nathan Rogge', number: 8, line: 'M', look: look(0xdea989, 'curly', 0x8a6238), face: { wide: 0.1, long: -0.1, jaw: -0.1, chin: -0.1, nose: -0.1, lips: 0.3, eyes: 0.2 }, eyes: 'blue', glove: true },
+  { name: 'Goyet', full: 'François Goyet', number: 15, line: 'M', look: { ...look(0xcc9170, 'curly', 0x150d0b, 'mustache'), beardAmount: 0.6 }, face: { long: 0.5, wide: -0.3, full: -0.4, chin: 0.3, cheeks: 0.2, nose: 0.5, bridge: 0.3 }, eyes: 'brown' },
+  { name: 'Murray', full: 'Sean Murray', number: 17, line: 'M', look: look(0xe5bca2, 'parted', 0x21140f), face: { long: 0.4, wide: -0.1, full: -0.2, jaw: 0.1, chin: 0.3, nose: 0.2, mouth: 0.6, smile: 1.3 }, eyes: 'brown' },
+  { name: 'J. De Witte', full: 'Joe De Witte', number: 19, line: 'M', look: look(0xd5a080, 'parted', 0x2a170e), face: { wide: 0.3, full: 0.2, jaw: 0.5, nose: 0.2, lips: 0.3, mouth: 0.2, brows: -0.3 }, eyes: 'hazel', glove: true },
+  { name: 'A. Kina', full: 'Antoine Kina', number: 24, line: 'M', look: { ...look(0xdca38a, 'curly', 0x3a2214, 'mustache'), beardAmount: 0.5 }, face: { long: 0.3, wide: -0.2, full: -0.3, chin: 0.3, cheeks: 0.2, nose: 0.4, bridge: 0.3, eyes: -0.2 }, eyes: 'hazel' },
+  { name: 'Sellier', full: 'Corentin Sellier', number: 6, line: 'A', look: look(0xe0ac84, 'curly', 0x1a110e), face: { long: 0.4, wide: -0.3, full: -0.4, jaw: -0.1, chin: 0.3, nose: 0.4, bridge: 0.2, lips: 0.1 }, eyes: 'green', glove: true },
+  { name: 'Hellin', full: 'Guillaume Hellin', number: 7, line: 'A', look: { ...look(0xdbac92, 'parted', 0x4a3020, 'stubble'), beardAmount: 0.8 }, face: { wide: 0.4, full: 0.3, jaw: 0.6, cheeks: 0.2, nose: 0.1, mouth: 0.3, eyes: -0.2 }, eyes: 'blue' },
+  { name: 'Duvekot', full: 'Roman Duvekot', number: 9, line: 'A', look: look(0xd29872, 'curly', 0x0e0a09), face: { long: 0.3, wide: -0.1, full: -0.3, chin: 0.3, cheeks: 0.4, nose: 0.3, brows: -0.3, smile: 0.2 }, eyes: 'brown', glove: true },
+  { name: 'Tynevez', full: 'Etienne Tynevez', number: 21, line: 'A', look: { ...look(0xd7a28b, 'long', 0x4a2c1a, 'mustache'), beardAmount: 1.2 }, face: { long: 0.4, jaw: 0.4, chin: 0.3, full: -0.1, nose: 0.6, bridge: 0.3, eyes: -0.1 }, eyes: 'hazel' },
+  { name: 'Tichon', full: 'Arthur Tichon', number: 25, line: 'A', look: { ...look(0xe0ab8a, 'long', 0xc29c62), brows: 0x8a6a48 }, face: { wide: 0.5, full: 0.5, jaw: 0.4, chin: -0.2, long: -0.2, cheeks: 0.2, nose: -0.2, lips: 0.2, eyes: -0.3 }, eyes: 'blue' },
+  { name: 'Lauwers', full: 'Mathis Lauwers', number: 27, line: 'A', look: look(0xe4ae91, 'parted', 0x21140f), face: { jaw: 0.4, wide: 0.1, long: 0.1, chin: 0.1, nose: 0.2, lips: 0.3, brows: -0.2 }, eyes: 'grey', glove: true },
+  { name: 'Bruggeman', full: 'Adrien Bruggeman', number: 28, line: 'A', look: look(0xcc9375, 'long', 0x3a2216), face: { wide: 0.3, full: 0.3, jaw: 0.3, chin: -0.1, long: -0.1, lips: 0.2, mouth: 0.2, eyes: -0.1 }, eyes: 'hazel' },
+  { name: 'H. Kina', full: 'Harrison Kina', number: 99, line: 'A', look: { ...look(0xdca582, 'long', 0xa07c4e), brows: 0x7a5a3c }, face: { long: 0.3, wide: -0.3, full: -0.3, jaw: -0.2, chin: 0.3, nose: 0.3, eyes: -0.2, brows: -0.2 }, eyes: 'blue' },
+  { name: 'Esquelin', full: 'Emile Esquelin', number: 12, line: 'A', look: { ...look(0xd99f7a, 'buzzed', 0x1b110e, 'beard'), beardAmount: 0.55 }, face: { long: 0.5, wide: -0.3, full: -0.4, jaw: 0.2, chin: 0.4, cheeks: 0.4, nose: 0.4, bridge: 0.2, brows: -0.3 }, eyes: 'brown' },
 ]
 
 /** Dames 1. */
