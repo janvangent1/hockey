@@ -327,6 +327,8 @@ export interface BodyLook {
   eyes?: EyeColor
   glove?: number
   keeper: boolean
+  /** A child's height against the children's model (1.42 m, see rig.ts childStature); 1 when not given. */
+  stature?: number
   /** An umpire: the realistic umpire model (trousers, whistle, earpiece) when there is one. */
   umpire?: boolean
   /** Keeper only: leg guards, kickers and hand protectors (see `keeperGear`). */
@@ -913,9 +915,16 @@ const REAL_THUMB_DIRS: [number, number, number][][] = [
 function upd(o: THREE.Object3D): void {
   o.updateWorldMatrix(false, false)
 }
-/** World rotation read straight from the cached world matrix (no scale in this rig). */
+const _unscaled = new THREE.Matrix4()
+/**
+ * World rotation read straight from the cached world matrix. The only scale in this rig is a child's
+ * height (BodyLook.stature), the same every way: taken out first, or the rotation comes out wrong.
+ */
 function wq(o: THREE.Object3D, out: THREE.Quaternion): THREE.Quaternion {
-  return out.setFromRotationMatrix(o.matrixWorld)
+  const e = o.matrixWorld.elements
+  const k = e[0] * e[0] + e[1] * e[1] + e[2] * e[2]
+  if (Math.abs(k - 1) < 1e-3) return out.setFromRotationMatrix(o.matrixWorld)
+  return out.setFromRotationMatrix(_unscaled.copy(o.matrixWorld).multiplyScalar(1 / Math.sqrt(k)))
 }
 function wpos(o: THREE.Object3D, out: THREE.Vector3): THREE.Vector3 {
   return out.setFromMatrixPosition(o.matrixWorld)
@@ -1116,6 +1125,8 @@ export class ModelBody {
     else if (real) mergePlainPieces(this.object, new Set(this.detail))
     // Occlusion, rim light and light through the skin on what doesn't have them yet (playerlight.ts).
     if (real) lightPlayer(this.object, new Set(this.detail))
+    // A smaller or taller child: everything measured below (limbs, hips, `size`) follows from it.
+    if (t.age === 'child' && look.stature) this.object.scale.setScalar(look.stature)
     this.object.updateMatrixWorld(true)
     const bone = (n: string) => {
       const b = this.bones.get(n)
@@ -1239,15 +1250,22 @@ export class ModelBody {
     // The helmet and the face mask are made for the male head; the female head sits a little lower,
     // a child's is smaller (though not as much smaller as the child: CHILD_HEAD).
     const fit = new THREE.Group()
-    const headSize = t.age === 'child' ? CHILD_HEAD : 1
+    const headSize = t.age === 'child' ? CHILD_HEAD * (look.stature ?? 1) : 1
     fit.position.copy(wp('Head')).addScaledVector(MALE_HEAD, -headSize)
     fit.scale.setScalar(headSize)
     attach.add(fit)
     if (look.keeper) {
       if (!realKeeper) fit.add(keeperHelmet(look.helmet ?? look.shirt))
     } else {
-      this.mask = faceMask()
+      this.mask = real ? realFaceMask(t.kind) : faceMask()
       this.mask.visible = false
+      if (real) {
+        // The slit in front of this model's own eyes: placed by the head bone, as on the simple
+        // body, it sat on the forehead with the chin bare.
+        const [y, z] = REAL_EYES[`${t.kind}_${t.age === 'child' ? 'child' : 'adult'}`]
+        const tall = t.age === 'child' ? (look.stature ?? 1) : 1
+        this.mask.position.set(0, y * tall, z * tall).sub(fit.position).divideScalar(headSize).sub(MASK_EYES)
+      }
       fit.add(this.mask)
     }
     head.add(attach)
@@ -1584,6 +1602,10 @@ export class ModelBody {
 const MALE_HEAD = new THREE.Vector3(0, 1.6, -0.017)
 /** A child's head against the man's (the face mask's size). */
 const CHILD_HEAD = 0.9
+/** The eyes of the realistic models (model space, m: height and forward; from their eyelashes). */
+const REAL_EYES: Record<string, [number, number]> = { male_adult: [1.769, 0.15], female_adult: [1.542, 0.127], male_child: [1.309, 0.134], female_child: [1.315, 0.11] }
+/** Where the eyes behind the face mask's slit are, in the mask's own space (see faceMask). */
+const MASK_EYES = new THREE.Vector3(0, 1.7, 0.104)
 /** A foot on the turf: its target's height (the shoe's centre) in the poses (rig.ts). */
 const FOOT_Y = 0.045
 
@@ -1752,6 +1774,35 @@ function faceMask(): THREE.Object3D {
   strap.rotation.x = Math.PI / 2
   strap.position.set(0, 1.7, 0.015)
   g.add(strap)
+  return g
+}
+
+/**
+ * The same mask for a realistic body: from the forehead to the chin, the eye opening curved along
+ * the shell, and the strap close round the head (the women's is shorter from front to back).
+ */
+function realFaceMask(kind: BodyKind): THREE.Object3D {
+  const g = new THREE.Group()
+  const half = Math.PI / 2.7
+  const shell = new THREE.Mesh(
+    new THREE.SphereGeometry(0.128, 24, 12, Math.PI / 2 - half, half * 2, Math.PI * 0.36, Math.PI * 0.38),
+    new THREE.MeshStandardMaterial({ color: 0xf2f2f2, roughness: 0.35, side: THREE.DoubleSide }),
+  )
+  shell.scale.y = 1.25
+  shell.position.set(0, 1.675, 0.012)
+  const slit = new THREE.Mesh(
+    new THREE.SphereGeometry(0.1292, 16, 2, Math.PI / 2 - 0.62, 1.24, Math.PI * 0.43, Math.PI * 0.044),
+    new THREE.MeshStandardMaterial({ color: 0x15171c, roughness: 0.5, side: THREE.DoubleSide }),
+  )
+  slit.scale.y = 1.25
+  slit.position.copy(shell.position)
+  const front = 0.08
+  const back = kind === 'male' ? -0.108 : -0.086
+  const strap = new THREE.Mesh(new THREE.TorusGeometry(0.09, 0.005, 6, 28), new THREE.MeshStandardMaterial({ color: 0x15171c, roughness: 0.7 }))
+  strap.rotation.x = Math.PI / 2
+  strap.scale.set(1, (front - back) / 0.18, 2)
+  strap.position.set(0, 1.7, (front + back) / 2)
+  g.add(shell, slit, strap)
   return g
 }
 

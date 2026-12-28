@@ -77,7 +77,7 @@ AGES = {
         "female": {"age": 0.1875, "muscle": 0.5, "weight": 0.46, "height": 0.64, "proportions": 0.5},
         "stature": 1.42,
         "neck": 0.85,
-        "gear": 0.8,
+        "gear": 0.55,
         "base_face": 0.3,  # the men's base face (faces.MALE_BASE): a boy's face stays a boy's
     },
     # A U14 (13-14 years, 1 + 48 x 0.27 years in MakeHuman's scale): about 1.60 m (1.61 and 1.59 as
@@ -1464,7 +1464,8 @@ def add_leg_guards(rig, body):
         fwd = (Vector((0, -1, 0)) - d * -d.y).normalized()
         side = d.cross(fwd).normalized()
         leg = [mw @ v.co for v in body.data.vertices if any(groups.get(g.group, "") in (f"calf_{sd}", f"thigh_{sd}") and g.weight > 0.3 for g in v.groups)]
-        top, bottom = -0.2 * GEAR, length * 0.9
+        # (Slimmer junior guards still reach as far over the knee.)
+        top, bottom = -0.2 * max(GEAR, 0.85), length * 0.9
         stations = [top + (bottom - top) * i / 15 for i in range(16)]
         rads = slices(leg, a, d, side, fwd, stations)
         n = len(stations)

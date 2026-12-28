@@ -453,6 +453,17 @@ export function sunShadowTexture(): THREE.CanvasTexture {
 
 /* ---------------------------------------------------------------- rig */
 
+/**
+ * A child's height against the children's model (1.42 m, made for both ages): a U10 is about 1.35 m,
+ * a U12 about 1.47 m, each some 4 cm smaller or taller by their number (always the same one).
+ */
+export function childStature(age: string, number: number): number {
+  const own = ((number * 7919) % 11) / 10 - 0.5
+  return (age === 'u10' ? 0.95 : 1.035) + own * 0.056
+}
+
+/** Up to this crouch (m) women and children bend as deep as men (see `crouchOf`). */
+const LIGHT_BEND = 0.16
 const STICK_LEN = 0.95
 /**
  * A child's stick (U10, U12): 34 inches against the adults' 37.5. Measured in the poses' metres
@@ -891,6 +902,7 @@ export class Rig {
         eyes: look.eyes,
         glove: gk ? undefined : look.glove,
         keeper: gk,
+        stature: childStature(category().age, p.number),
       }
       this.template = template
       this.body = new ModelBody(template, this.look)
@@ -907,6 +919,17 @@ export class Rig {
     }
     this.hipH = this.body ? this.body.hipHeight : HIP_H
     this.fitStick()
+  }
+
+  /**
+   * How far the hips come down for a pose's crouch (m, in the poses' metres). The poses are made for
+   * a man's legs. A woman's hips are lower (0.87 m against 1.03) and a child's legs are short for its
+   * height: the deepest crouches (a corner's injector, stopper and drag flick) brought them down
+   * nearly kneeling or lying on the turf. A light bend stays as it is; what goes deeper is less.
+   */
+  private crouchOf(crouch: number): number {
+    if ((this.size === 1 && this.hipH >= HIP_H) || crouch <= LIGHT_BEND) return crouch
+    return LIGHT_BEND + (crouch - LIGHT_BEND) * (this.size === 1 ? 0.55 : 0.45)
   }
 
   /**
@@ -1397,7 +1420,7 @@ export class Rig {
     const moving = Math.min(1, speed / 2) * (1 - this.kneel)
     const bank = Math.max(-0.3, Math.min(0.3, Math.atan(this.accR / 9.81))) * moving
     const drive = Math.max(-0.16, Math.min(0.22, this.accF * 0.03)) * moving
-    this.P.set(ps.shift * 0.6, this.hipH - ps.crouch - (this.gk ? 0.04 : 0) - dip - 0.012 * k, Math.sin(bank) * this.hipH * 0.7 + this.sway)
+    this.P.set(ps.shift * 0.6, this.hipH - this.crouchOf(ps.crouch) - (this.gk ? 0.04 : 0) - dip - 0.012 * k, Math.sin(bank) * this.hipH * 0.7 + this.sway)
     // Celebrations: a jump lifts the whole body; a knee slide brings the hips down to the knees.
     const standingY = this.P.y
     this.P.y += this.hop
