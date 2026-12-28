@@ -28,6 +28,29 @@ body,
   height: 100%;
   /* On a computer the mouse aims passes and shots: a crosshair over the field. */
   cursor: crosshair;
+  /* The first picture fades in over the dark page (main.ts afterPicture). */
+  opacity: 0;
+  transition: opacity 0.6s ease;
+}
+
+#app canvas.view.shown {
+  opacity: 1;
+}
+
+/* A still of the last picture over the view while it changes behind it (main.ts showStill). */
+#app canvas.still {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+  opacity: 0;
+  transition: opacity 0.45s ease;
+}
+
+#app canvas.still.on {
+  opacity: 1;
+  transition: none;
 }
 
 #hud {
@@ -1009,11 +1032,23 @@ body.training .status {
   overflow: hidden;
 }
 
+/*
+ * The fill grows by scaling (main.ts sets it a few times a second), without an animation of its
+ * own: anything that keeps moving on screen has the browser compose the whole page again every
+ * frame, and while loading that took time from the graphics programs being prepared beside it (the
+ * scenery step took some 2 s longer at 3440x1440 in tests with a light running along the bar).
+ */
 #menu .lfill2 {
   height: 100%;
-  width: 0%;
+  width: 100%;
+  transform: scaleX(0);
+  transform-origin: left;
   background: linear-gradient(90deg, #6cc0f0, #ffe08a);
-  transition: width 0.2s;
+}
+
+#menu .loading span {
+  /* The percentage doesn't shift the text as its digits change. */
+  font-variant-numeric: tabular-nums;
 }
 
 #menu button:disabled {

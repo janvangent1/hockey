@@ -50,11 +50,13 @@ export function realProps(): Props | null {
   return level < LITE_LEVEL ? loaded : null
 }
 
-/** Load the realistic scenery (once). */
-export async function loadProps(): Promise<void> {
+/** Load the realistic scenery (once); `onProgress` gets 0..1 as its files arrive. */
+export async function loadProps(onProgress?: (fraction: number) => void): Promise<void> {
   if (loaded) return
   const base = `${import.meta.env.BASE_URL}models/env/`
-  const loader = new GLTFLoader()
+  const manager = new THREE.LoadingManager()
+  manager.onProgress = (_url, done, total) => onProgress?.(total > 0 ? done / total : 0)
+  const loader = new GLTFLoader(manager)
   const [crowd, side, trees, cars] = await Promise.all([
     loader.loadAsync(`${base}crowd.glb`),
     loader.loadAsync(`${base}sideline.glb`),

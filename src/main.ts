@@ -20,6 +20,7 @@ import { Announcer } from './render/announcer'
 import { fallBackToWebgl, GFX } from './render/gfx'
 import { drawingGpuName, firstQualityLevel, gpuKind } from './render/gpu'
 import { calibrate, describe, STEP_UP_COST } from './render/calibrate'
+import { LoadProgress } from './game/loading'
 import { setKeyLight, setPlayerLight } from './render/playerlight'
 import { Match } from './sim/match'
 import { INTRO } from './sim/ceremony'
@@ -159,6 +160,79 @@ const canvas = hud.canvas()
 const vignette = document.createElement('div')
 vignette.className = 'vignette'
 canvas.insertAdjacentElement('afterend', vignette)
+/*
+ * A still of the last picture, over the 3D view and under the vignette and the menu: up while the
+ * start check switches levels behind it (resolution, shadows, a rebuilt stadium: the picture jumped
+ * at each switch) and while the realistic scenery replaces the simpler one, then faded out once the
+ * new picture is on screen (style.css). Copied from the canvas straight after a picture was drawn,
+ * in the same task: later the browser may have handed that picture on and cleared it. Its memory
+ * (the canvas's own size, e.g. 31 MB at ultra at 3440x1440) is given back once it has faded.
+ */
+const still = document.createElement('canvas')
+still.className = 'still'
+canvas.insertAdjacentElement('afterend', still)
+let stillUp = false
+let stillFree = 0
+/** A picture has been drawn (before that the view is empty: nothing to keep). */
+let drawnOnce = false
+/** Put up a still of the picture just drawn; false when none could be taken. */
+function showStill(): boolean {
+  if (!drawnOnce) return false
+  try {
+    window.clearTimeout(stillFree)
+    if (still.width !== canvas.width || still.height !== canvas.height) {
+      still.width = canvas.width
+      still.height = canvas.height
+    }
+    const ctx = still.getContext('2d')
+    if (!ctx) return false
+    ctx.drawImage(canvas, 0, 0)
+  } catch (err) {
+    console.warn('No still of the picture; the view shows what is drawn meanwhile.', err)
+    return false
+  }
+  still.classList.add('on')
+  stillUp = true
+  return true
+}
+function hideStill(): void {
+  if (!stillUp) return
+  stillUp = false
+  still.classList.remove('on')
+  stillFree = window.setTimeout(() => {
+    still.width = 0
+    still.height = 0
+  }, 800)
+}
+/** Waiting to run straight after the next picture, with a still of it up (see stillThen). */
+const stillWaiting: Array<() => void> = []
+let stillWaitUntil = 0
+/** The still put up for the scenery's rebuild goes once the new stadium has been drawn. */
+let uncoverWhenDrawn = false
+/**
+ * Run `then` straight after the next picture with a still of it up; at once when nothing is on
+ * screen yet, and without a still if no picture comes within half a second (programs prepared).
+ */
+function stillThen(then: () => void): void {
+  if (!drawnOnce) return then()
+  stillWaiting.push(then)
+  stillWaitUntil = performance.now() + 500
+}
+/** Each picture, straight after it was drawn. */
+function afterPicture(): void {
+  if (!drawnOnce) {
+    // The first picture fades in over the page's dark background (style.css), not all at once.
+    drawnOnce = true
+    canvas.classList.add('shown')
+  }
+  if (stillWaiting.length) {
+    showStill()
+    for (const then of stillWaiting.splice(0)) then()
+  } else if (uncoverWhenDrawn && !holdPicture()) {
+    uncoverWhenDrawn = false
+    hideStill()
+  }
+}
 // Computers with a separate graphics card: ask for that one rather than the chip built into the
 // processor (browsers on laptops with both otherwise often pick the weaker, energy-saving one).
 // WebGPU where the browser has it (chosen in boot.ts, see render/gfx.ts), otherwise WebGL. Both
@@ -198,6 +272,9 @@ function shadeGround(): void {
   shading++
   void rendererReady
     .then(() => (w === world ? w.shadeGround(renderer) : false))
+    .then(() => {
+      if (sceneryIn && w === world) loading.part('scenery', 'shadows', 1)
+    })
     .catch((err) => console.warn('No stadium shadows on the pitch.', err))
     .finally(() => shading--)
 }
@@ -235,13 +312,13 @@ function warmUp(): void {
   // menu then shows each player as the model it will have.
   drawAllAt = performance.now() + 1000
   restStarted = false
-  const r = renderer as unknown as { compileAsync?: (s: THREE.Object3D, c: THREE.Camera) => Promise<unknown> }
+  const r = renderer as unknown as { compileAsync?: Compile }
   if (!r.compileAsync) return
   warming++
   warmUntil = performance.now() + 6000
   // (Through the renderer's own output target, which render/post.ts frees again once no
   // preparation is running: canFreeOutput below.)
-  const job = r.compileAsync(scene, camera.camera)
+  const job = r.compileAsync(scene, camera.camera, null, counter())
   compiling.add(job)
   job
     .catch(() => {})
@@ -249,6 +326,32 @@ function warmUp(): void {
       warming = Math.max(0, warming - 1)
       compiling.delete(job)
     })
+}
+/** three's compileAsync; WebGPU's also says how many programs it has made of how many (WebGL's doesn't). */
+type Compile = (s: THREE.Object3D, c: THREE.Camera, target?: null, progress?: (e: ProgressEvent) => void) => Promise<unknown>
+/** Programs made and to make by each preparation while loading, for the loading line: [made, of]. */
+const preparations: Array<[number, number]> = []
+/** The preparations from here on count (the ones for the realistic scenery and after). */
+let countFrom = 0
+/** A preparation's counter (none once loading is over). */
+function counter(): ((e: ProgressEvent) => void) | undefined {
+  if (loadingDone) return undefined
+  const count: [number, number] = [0, 0]
+  preparations.push(count)
+  return (e) => {
+    count[0] = e.loaded
+    count[1] = e.total
+  }
+}
+/** The share of the programs counted so far that have been made. */
+function preparedFraction(): number {
+  let made = 0
+  let of = 0
+  for (let i = countFrom; i < preparations.length; i++) {
+    made += preparations[i][0]
+    of += preparations[i][1]
+  }
+  return of > 0 ? made / of : 0
 }
 /** Still compiling: skip drawing this frame (the last picture stays). */
 const holdPicture = (): boolean => warming > 0 && performance.now() < warmUntil
@@ -305,7 +408,7 @@ let restUntil = 0
 function prepareRest(): void {
   restStarted = true
   restDone = true
-  const r = renderer as unknown as { compileAsync?: (s: THREE.Object3D, c: THREE.Camera) => Promise<unknown> }
+  const r = renderer as unknown as { compileAsync?: Compile }
   if (!r.compileAsync) return
   restDone = false
   restUntil = performance.now() + 8000
@@ -314,7 +417,7 @@ function prepareRest(): void {
   let job: Promise<unknown>
   try {
     // (What to draw is taken at once; only the programs are made later.)
-    job = r.compileAsync(scene, camera.camera)
+    job = r.compileAsync(scene, camera.camera, null, counter())
   } finally {
     undo()
   }
@@ -342,6 +445,7 @@ function drawEverything(): void {
     console.warn('Preparing everything for drawing failed; it is prepared on first sight instead.', err)
   } finally {
     undo()
+    if (sceneryIn) loading.part('scenery', 'everything', 1)
   }
 }
 const match = new Match()
@@ -388,29 +492,77 @@ let loaded = false
  * The loading line under the teams, in three steps: the players, then the scenery (the realistic
  * stadium, its programs, its shadows on the pitch), then the check of what the graphics card can
  * draw (startCheck). The start buttons wait for all of it, so the switches and pauses of loading
- * happen while the player can see what is going on, not in the menu that looks ready.
+ * happen while the player can see what is going on, not in the menu that looks ready. One
+ * percentage over all three (game/loading.ts): what can be counted is (the files, the programs
+ * prepared on WebGPU), and between counts each step creeps on with its time against the time it
+ * took on the last visit, so the line never stands still (the scenery step used to stand at 60%
+ * for 6-8 s).
  */
-const PLAYERS_SHARE = 0.6
-const SCENERY_SHARE = 0.2
-let loadingDone = false
-function showLoading(fraction: number, text: string): void {
-  if (!loadingDone) hud.setLoading(fraction, text)
+const LOAD_TIMES_KEY = 'fieldhockey.loadTimes'
+const loading = new LoadProgress(
+  [
+    { id: 'players', text: 'Spelers laden…', expectMs: 2500, parts: { files: 0.85 } },
+    // The scenery's files; the programs of the stadium and the players; the picture with everything
+    // shown (drawEverything); the stadium's shadows on the pitch.
+    { id: 'scenery', text: 'Omgeving laden…', expectMs: 7000, parts: { files: 0.15, programs: 0.35, everything: 0.15, shadows: 0.15 } },
+    { id: 'check', text: 'Beeldkwaliteit bepalen…', expectMs: 1200, parts: { levels: 0.5 } },
+  ],
+  readLoadTimes(),
+)
+function readLoadTimes(): Record<string, number> | null {
+  try {
+    return JSON.parse(localStorage.getItem(LOAD_TIMES_KEY) ?? 'null')
+  } catch {
+    return null
+  }
 }
+let loadingDone = false
+/** The realistic scenery's files are in: what is prepared and drawn from now on is its own. */
+let sceneryIn = !REALISTIC
+let shownPercent = -1
+let shownText = ''
+let shownAt = -Infinity
+/**
+ * Each frame while loading (its own loop: the game's frame skips drawing while programs are
+ * prepared): the line moves on at most four times a second, or when the step changes. Each change
+ * has the browser compose the page again, which takes a little from the preparations beside it.
+ */
+function tickLoading(): void {
+  if (loadingDone) return
+  requestAnimationFrame(tickLoading)
+  const now = performance.now()
+  if (sceneryIn) loading.part('scenery', 'programs', preparedFraction())
+  const { fraction, text } = loading.at(now)
+  const percent = Math.floor(fraction * 100)
+  if (text === shownText && (percent === shownPercent || now - shownAt < 250)) return
+  shownPercent = percent
+  shownText = text
+  shownAt = now
+  hud.setLoading(fraction, `${text} ${percent}%`)
+}
+loading.begin('players', performance.now())
+tickLoading()
 /** The players are in: the scenery step. Should anything after this hang, the buttons free up anyway. */
 function sceneryNext(): void {
-  showLoading(PLAYERS_SHARE, 'Omgeving laden…')
+  loading.begin('scenery', performance.now())
   window.setTimeout(finishLoading, 30_000)
 }
 function finishLoading(): void {
   if (loadingDone) return
   loadingDone = true
+  loading.end('check', performance.now())
+  try {
+    localStorage.setItem(LOAD_TIMES_KEY, JSON.stringify(loading.remember(readLoadTimes())))
+  } catch {
+    // (Private browsing without storage: the defaults next time.)
+  }
   hud.setLoading(null)
+  hideStill()
 }
 // The rigged player model loads in the background; until then the simple players are shown.
 // Add ?simpel to the address to keep the simple players (for slow computers or comparing).
 if (!new URLSearchParams(location.search).has('simpel')) {
-  showLoading(0, 'Spelers laden… 0%')
-  loadBodyTemplate((f) => showLoading(PLAYERS_SHARE * f, `Spelers laden… ${Math.round(f * 100)}%`))
+  loadBodyTemplate((f) => loading.part('players', 'files', f))
     .then((t) => {
       bodyTemplate = t
       actors.useBodies(t, match)
@@ -420,8 +572,17 @@ if (!new URLSearchParams(location.search).has('simpel')) {
       loadYoung()
       // Then the realistic crowd and scenery (render/props.ts): the stadium is built again with them.
       if (REALISTIC) {
-        loadProps()
-          .then(() => rebuildWorld(match.opponent))
+        loadProps((f) => loading.part('scenery', 'files', f))
+          .then(() => {
+            sceneryIn = true
+            countFrom = preparations.length
+            // The simpler stadium on screen (WebGL draws it while WebGPU still prepares) gives way
+            // to the realistic one behind a still of the last picture, which fades once that is drawn.
+            stillThen(() => {
+              rebuildWorld(match.opponent)
+              uncoverWhenDrawn = true
+            })
+          })
           .catch((err) => console.error('Realistic scenery could not be loaded, keeping the simple one.', err))
           .finally(() => (loaded = true))
       } else loaded = true
@@ -646,7 +807,7 @@ if (TEST_SITE) {
   debugWindow.camera = camera
   debugWindow.online = online
   // Scene and renderer, for measuring what is drawn (draw calls, culling, matrix updates).
-  Object.assign(window, { scene, renderer })
+  Object.assign(window, { scene, renderer, post })
   // The tennis/padel match under way (null when none).
   Object.defineProperty(window, 'racket', { get: () => racket.current })
   ;(window as unknown as { sound?: Sound; replay?: Replay }).sound = sound
@@ -1181,6 +1342,15 @@ adviseGpu(hud, () => perf.gpuName())
  * Not with a level or frame rate fixed in the address (tests), nor with ?geenmeting.
  */
 let checkStarted = false
+/**
+ * How much more ultra takes in the start check than level 0, for deciding whether to try it: about
+ * the least it was measured at (1.06-1.29 on a Quadro T2000 at 1920x1080 and 3440x1440, WebGPU
+ * and WebGL; 1.27 on an Intel HD 620 in Firefox at 1920x1080), so ultra is skipped only when it
+ * clearly can't fit and is otherwise measured. Its extra pixels cost the card more, but three's own
+ * work for each picture on the processor, also in the time measured, stays the same: the guess from
+ * the pixels alone (ultraCost, 1.8-1.9) fits the card's own time (the automatic quality's measure).
+ */
+const ULTRA_CHECK_COST = 1.1
 /** The start check is drawing: the frame loop waits meanwhile (a fraction of a second at a time). */
 let measuring = false
 /** Something waits to be prepared or built: not a moment to measure. */
@@ -1190,15 +1360,19 @@ const checkCamera = new MatchCamera()
 const onStartMenu = () => g.menuMode === 'start' && online.role === null && !racket.active
 function startCheck(): void {
   checkStarted = true
+  uncoverWhenDrawn = false
   if (quality.locked || quality.manual || new URLSearchParams(location.search).has('geenmeting') || !onStartMenu()) {
     finishLoading()
     return
   }
   const best = quality.bestLevel < 0 && post.gpu.supported ? quality.bestLevel : 0
   const began = performance.now()
-  const checking = PLAYERS_SHARE + SCENERY_SHARE
   let measured = 0
-  showLoading(checking, 'Beeldkwaliteit bepalen…')
+  loading.begin('check', began)
+  // The levels it switches between (resolution, shadows, a rebuilt stadium) and its own pictures
+  // stay out of sight: a still of the menu's last picture covers the view until the chosen level
+  // is on screen (startCheck runs straight after a picture, so the canvas still holds it).
+  showStill()
   void calibrate({
     start: Math.max(best, quality.level),
     best,
@@ -1206,14 +1380,14 @@ function startCheck(): void {
     // Every level: it decides on what it measures now, with its own room to spare, not on a
     // level having been too slow in an earlier match (see quality.calibrated).
     allowed: () => true,
-    stepUpCost: (level) => (level < 0 ? ultraCost(basePixelRatio, ultraRatio()) : STEP_UP_COST[level] ?? 1.3),
+    stepUpCost: (level) => (level < 0 ? ULTRA_CHECK_COST : STEP_UP_COST[level] ?? 1.3),
     apply: (level) => quality.preview(level, performance.now()),
     settled: () => !drawPending(),
     measure: async () => {
       const ms = await measurePicture()
       // Usually one or two levels, at most five (calibrate.ts).
       measured++
-      showLoading(checking + (1 - checking) * Math.min(0.9, measured / 3), 'Beeldkwaliteit bepalen…')
+      loading.part('check', 'levels', measured / 2)
       return ms
     },
     active: () => onStartMenu() && !quality.manual,
@@ -1288,6 +1462,18 @@ function within<T>(p: Promise<T>): Promise<T> {
   ]).finally(() => clearTimeout(timer))
 }
 
+/*
+ * WebGPU: the picture chain's scene pass (three's PassNode) draws the scene once per frame of
+ * three's own clock (its node frame, stepped once per screen refresh); a second picture in the same
+ * frame only redid the last pass over the first one's scene. So of the start check's four pictures
+ * in one go only the first (the match view) was drawn: the check measured about a quarter of the
+ * real cost, and the screen showed the match view instead of the menu's, a jump behind the menu
+ * each time it measured. The clock is stepped before each of its pictures, so each is drawn whole.
+ */
+function nextNodeFrame(): void {
+  if (GFX.webgpu) (renderer as unknown as { _nodes?: { nodeFrame?: { update(): void } } })._nodes?.nodeFrame?.update()
+}
+
 /**
  * The match view's time per picture at the current level (ms): a few rounds, each drawing the match
  * view three times and the menu's own picture once in one frame (so the screen keeps showing the
@@ -1315,13 +1501,17 @@ async function measurePicture(): Promise<number> {
             world.update(0, match, cam)
             post.focus = null
             post.idle = false
-            for (let k = 0; k < 3; k++) post.render()
+            for (let k = 0; k < 3; k++) {
+              nextNodeFrame()
+              post.render()
+            }
             cam.position.copy(pos)
             cam.quaternion.copy(turn)
             cam.updateMatrixWorld()
             world.update(0, match, cam)
             post.focus = focus
             post.idle = idle
+            nextNodeFrame()
             post.render()
             cardDone().then(() => resolve((performance.now() - t0) / 4), reject)
           } catch (err) {
@@ -1570,7 +1760,10 @@ function drawFrame(now: number): void {
     leaveLesson()
     hud.showLearn('')
     const t1 = performance.now()
-    if (!holdPicture()) post.render()
+    if (!holdPicture()) {
+      post.render()
+      afterPicture()
+    }
     perf.report(now, frameMs, t1 - t0, performance.now() - t1, 0)
     qualityTick()
     if (g.menuMode === null) quality.sample(now, frameMs, post.gpu.ms)
@@ -1702,7 +1895,8 @@ function drawFrame(now: number): void {
     camera.camera.lookAt(p.x + tx, ty, p.z + tz)
   } else if (g.menuMode === 'start' && !role) {
     // Start menu: a drone flying round the ground behind the menu (it stops on slow computers).
-    camera.overview(dt, frameMs)
+    // It waits while a still covers the view, so the picture under it matches when it fades.
+    if (!stillUp) camera.overview(dt, frameMs)
   } else if (match.introAt >= 0 && match.introAt < INTRO.lineTo) {
     camera.intro(match, dt)
     closeCamera = match.introAt >= INTRO.walkTo
@@ -1720,10 +1914,13 @@ function drawFrame(now: number): void {
   world.update(dt, shown, camera.camera)
   hud.update(match, controls.lastDevice, controls.padConnected)
   const t1 = performance.now()
+  // No picture came to take a still of (programs prepared): go on without one.
+  if (stillWaiting.length && performance.now() > stillWaitUntil) for (const then of stillWaiting.splice(0)) then()
   if (!holdPicture()) {
     // Not while the teams walk out either: that is what it prepares for.
     if (everythingDue(performance.now())) drawEverything()
     post.render()
+    afterPicture()
     if (shadeDue && !warming && drawAllAt === Infinity) shadeGround()
     if (loaded && !checkStarted && !drawPending()) startCheck()
   }
