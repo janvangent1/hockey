@@ -129,10 +129,13 @@ export function attacksPositive(team: TeamId, team0AttacksPositive: boolean): bo
   return team === 0 ? team0AttacksPositive : !team0AttacksPositive
 }
 
+/** How far in front of a player the stick plays the ball (m). */
+export const STICK_REACH = 0.82
+
 export function stickPoint(p: Player): { x: number; z: number } {
   return {
-    x: p.x + Math.cos(p.facing) * 0.82,
-    z: p.z + Math.sin(p.facing) * 0.82,
+    x: p.x + Math.cos(p.facing) * STICK_REACH,
+    z: p.z + Math.sin(p.facing) * STICK_REACH,
   }
 }
 

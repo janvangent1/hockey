@@ -29,9 +29,16 @@ const GLOW_KIT = 0.85
  */
 
 export type BodyKind = 'male' | 'female'
+/**
+ * The age a realistic model was built for: the children's models (`<kind>_child.glb`, about 1.42 m,
+ * tools/blender/make_player.py --age child) play the U10 and U12; the rest are adults.
+ */
+export type BodyAge = 'adult' | 'child'
 
 export interface BodyTemplate {
   kind: BodyKind
+  /** Adult unless given (see BodyAge). */
+  age?: BodyAge
   scene: THREE.Object3D
   /** Name of the body mesh in the model. */
   bodyName: string
@@ -136,12 +143,14 @@ const HAIR_FILE: Record<BodyKind, Partial<Record<HairStyle, string>>> = {
  * Load a player model; `onProgress` gets 0..1 as the files arrive. The male model is loaded at the
  * start; the female one when a girls' or women's category is played.
  */
-export async function loadBodyTemplate(onProgress?: (fraction: number) => void, kind: BodyKind = 'male'): Promise<BodyTemplate> {
+export async function loadBodyTemplate(onProgress?: (fraction: number) => void, kind: BodyKind = 'male', age: BodyAge = 'adult'): Promise<BodyTemplate> {
   // Without REALISTIC (?ubc): the older Quaternius models.
   if (REALISTIC) {
-    const r = await loadReal(kind, onProgress)
-    return { kind, scene: r.scene, bodyName: r.bodyName, hair: {}, beard: null, moustache: null, skin: r.skin, normal: null, skinBase: r.skinBase, real: r.real }
+    const r = await loadReal(kind, onProgress, age)
+    return { kind, age, scene: r.scene, bodyName: r.bodyName, hair: {}, beard: null, moustache: null, skin: r.skin, normal: null, skinBase: r.skinBase, real: r.real }
   }
+  // (The Quaternius figures have no children: the caller keeps the adults.)
+  if (age !== 'adult') throw new Error('no children\'s model without the realistic players')
   const base = `${import.meta.env.BASE_URL}models/ubc/`
   const manager = new THREE.LoadingManager()
   manager.onProgress = (_url, loaded, total) => onProgress?.(total > 0 ? loaded / total : 0)
@@ -201,7 +210,7 @@ export async function loadBodyTemplate(onProgress?: (fraction: number) => void, 
 export async function loadBodyLod(full: BodyTemplate): Promise<BodyTemplate> {
   if (!full.real) throw new Error('only a realistic body has a low-poly version')
   const u = full.real.umpire
-  const r = await loadRealLod(full.kind, full.scene, full.real.keeper.scene, u?.scene)
+  const r = await loadRealLod(full.kind, full.scene, full.real.keeper.scene, u?.scene, full.age)
   const umpire = u && r.umpire ? { scene: r.umpire, bodyName: u.bodyName } : undefined
   return { ...full, scene: r.scene, real: { ...full.real, keeper: { scene: r.keeper, bodyName: full.real.keeper.bodyName }, umpire }, lod: true }
 }
@@ -822,6 +831,7 @@ const _hm = new THREE.Matrix4()
 const _hq = new THREE.Quaternion()
 const _hq2 = new THREE.Quaternion()
 const _wrist = new THREE.Vector3()
+const _shoulder = new THREE.Vector3()
 const _Z = new THREE.Vector3(0, 0, 1)
 
 /**
@@ -985,7 +995,16 @@ export class ModelBody {
   private readonly boneRoots: THREE.Object3D[] = []
   private readonly onBones: THREE.Object3D[] = []
   readonly object: THREE.Object3D
-  /** Height of the pelvis joint when standing, in metres. */
+  /**
+   * The body's size against the figure the poses were made for (rig.ts: the stick, the stance and
+   * the stride are in that figure's metres; its head joint at MALE_HEAD). 1 for the adults, who
+   * have always been posed so (the realistic men and women are a little taller and shorter); a
+   * child's model about 0.8. `pose` takes its targets in the poses' metres and scales them to the
+   * body, and what it gives back (hipHeight, shoulders, armReach) is in those metres too, so the
+   * rig works out a child's pose as an adult's and the child does it at its own size.
+   */
+  readonly size: number
+  /** Height of the pelvis joint when standing, in the poses' metres (see `size`). */
   readonly hipHeight: number
   private readonly bones = new Map<string, THREE.Bone>()
   private readonly rest = new Map<string, THREE.Quaternion>()
@@ -1031,12 +1050,16 @@ export class ModelBody {
    */
   private readonly handFix: [THREE.Quaternion, THREE.Quaternion] = [new THREE.Quaternion(), new THREE.Quaternion()]
   private readonly handFixInv: [THREE.Quaternion, THREE.Quaternion] = [new THREE.Quaternion(), new THREE.Quaternion()]
-  /** Shoulder joints [left, right] in the player's frame, from the last pose. */
+  /** Shoulder joints [left, right] in the player's frame, from the last pose (the poses' metres). */
   readonly shoulders: [THREE.Vector3, THREE.Vector3] = [new THREE.Vector3(0.1, 1.3, -0.2), new THREE.Vector3(0.1, 1.3, 0.2)]
-  /** Shoulder-to-wrist length plus the half fist that wraps the stick. */
+  /** Shoulder-to-wrist length plus the half fist that wraps the stick (the poses' metres). */
   get armReach(): number {
-    return this.upperArm + this.foreArm + 0.06
+    return (this.upperArm + this.foreArm) / this.size + 0.06
   }
+  /** The pose's targets scaled to the body (see `size`). */
+  private readonly hipAt = new THREE.Vector3()
+  private readonly handsAt: [THREE.Vector3, THREE.Vector3] = [new THREE.Vector3(), new THREE.Vector3()]
+  private readonly feetAt: [THREE.Vector3, THREE.Vector3] = [new THREE.Vector3(), new THREE.Vector3()]
 
   constructor(t: BodyTemplate, look: BodyLook) {
     const real = t.real
@@ -1102,7 +1125,8 @@ export class ModelBody {
     this.thigh = wp('thigh_l').distanceTo(wp('calf_l'))
     this.shin = wp('calf_l').distanceTo(wp('foot_l'))
     this.ankleH = wp('foot_l').y
-    this.hipHeight = wp('pelvis').y
+    this.size = t.age === 'child' ? wp('Head').y / MALE_HEAD.y : 1
+    this.hipHeight = wp('pelvis').y / this.size
     this.restPelvis.copy(bone('pelvis').position)
     for (let o: THREE.Object3D | null = bone('pelvis').parent; o && o !== this.object; o = o.parent) this.chain.unshift(o)
     this.chain.unshift(this.object)
@@ -1209,9 +1233,12 @@ export class ModelBody {
       if (beard === t.beard) b.applyMatrix4(beard.matrixWorld)
       attach.add(b)
     }
-    // The helmet and the face mask are made for the male head; the female head sits a little lower.
+    // The helmet and the face mask are made for the male head; the female head sits a little lower,
+    // a child's is smaller (though not as much smaller as the child: CHILD_HEAD).
     const fit = new THREE.Group()
-    fit.position.copy(wp('Head')).sub(MALE_HEAD)
+    const headSize = t.age === 'child' ? CHILD_HEAD : 1
+    fit.position.copy(wp('Head')).addScaledVector(MALE_HEAD, -headSize)
+    fit.scale.setScalar(headSize)
     attach.add(fit)
     if (look.keeper) {
       if (!realKeeper) fit.add(keeperHelmet(look.helmet ?? look.shirt))
@@ -1294,6 +1321,7 @@ export class ModelBody {
   }
 
   pose(root: THREE.Object3D, p: BodyPose): void {
+    if (this.size !== 1) p = this.scaled(p)
     const b = (n: string) => this.bones.get(n) as THREE.Bone
     for (const [n, q] of this.rest) b(n).quaternion.copy(q)
     b('pelvis').position.copy(this.restPelvis)
@@ -1353,7 +1381,9 @@ export class ModelBody {
           upd(upper)
         }
       }
-      const sh = toLocal(wpos(upper, this.shoulders[i]))
+      const sh = toLocal(wpos(upper, _shoulder))
+      // (For the rig in the poses' metres; `sh` is the body's own.)
+      this.shoulders[i].copy(sh).divideScalar(this.size)
       const grip = p.grip?.[i] ?? 1
       const holds = p.shaft !== undefined && grip > 0.5
       if (i === 0) this.topHeld = holds
@@ -1393,8 +1423,8 @@ export class ModelBody {
       upd(thigh)
       const hip = toLocal(wpos(thigh, _v))
       const ankle = this.tmp.copy(p.feet[i])
-      ankle.x -= 0.06
-      ankle.y += this.ankleH - 0.045
+      ankle.x -= 0.06 * this.size
+      ankle.y += this.ankleH - FOOT_Y
       ik(hip, ankle, this.thigh, this.shin, _pole.set(1, 0, side * 0.15), this.mid, this.end)
       aimFresh(thigh, b(`calf_${s}`), toWorld(this.mid))
       const foot = b(`foot_${s}`)
@@ -1486,6 +1516,21 @@ export class ModelBody {
     rotWorld(hand, _hq2.copy(want).multiply(this.handFix[i]).multiply(_hq.invert()))
   }
 
+  /**
+   * The pose with its targets scaled from the poses' metres to this body (see `size`), about the
+   * player's feet. The feet's lift is scaled, not their height: a foot on the turf stays on it.
+   */
+  private scaled(p: BodyPose): BodyPose {
+    const k = this.size
+    const feet = this.feetAt
+    for (let i = 0; i < 2; i++) {
+      this.handsAt[i].copy(p.hands[i]).multiplyScalar(k)
+      const f = p.feet[i]
+      feet[i].set(f.x * k, FOOT_Y + (f.y - FOOT_Y) * k, f.z * k)
+    }
+    return { ...p, hip: this.hipAt.copy(p.hip).multiplyScalar(k), hands: this.handsAt, feet }
+  }
+
   /** Hand direction from the arm as posed now: the forearm's direction, square to the shaft. */
   private squareTo(s: THREE.Vector3): void {
     const f = _hy.copy(this.end).sub(this.mid)
@@ -1534,6 +1579,10 @@ export class ModelBody {
 /** A trainer: coloured upper, white sole, laces. `side` is +1 for the left foot (+x). */
 /** Where the male model's head joint is (the helmet and face mask are made for it). */
 const MALE_HEAD = new THREE.Vector3(0, 1.6, -0.017)
+/** A child's head against the man's (the face mask's size). */
+const CHILD_HEAD = 0.9
+/** A foot on the turf: its target's height (the shoe's centre) in the poses (rig.ts). */
+const FOOT_Y = 0.045
 
 /**
  * The hair for a style. Ponytail and bun are the short cap with a tail or a knot at the back of the

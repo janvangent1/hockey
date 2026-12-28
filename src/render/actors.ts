@@ -7,7 +7,7 @@ import { lookOf } from '../sim/looks'
 import { category } from '../sim/category'
 import type { Player } from '../sim/types'
 import type { OpponentTeam } from '../sim/teams'
-import { loadBodyLod, type BodyTemplate, type ModelBody } from './body'
+import { loadBodyLod, type BodyKind, type BodyTemplate, type ModelBody } from './body'
 import { bodyDetail, FAR_LOD_LEVEL, NO_SHADOW_LEVEL } from './quality'
 import { ShadowProxy } from './shadowproxy'
 import { InstanceBatch } from './batch'
@@ -54,6 +54,7 @@ const SHADOW_HEIGHT = 1.75
 const SHADOW_MAX = 6
 const _q = new THREE.Quaternion()
 const _s = new THREE.Vector3()
+const _s2 = new THREE.Vector3()
 const _up = new THREE.Vector3(0, 1, 0)
 /** Shadow stand-ins made per frame at most (shadowproxy.ts; the first of a kind merges its geometry). */
 const NEW_PROXIES_PER_FRAME = 4
@@ -67,11 +68,16 @@ export class Actors {
   private template: BodyTemplate | null = null
   /** The female model (girls and women), loaded when such a category is first played. */
   private female: BodyTemplate | null = null
+  /**
+   * The children's models (boys and girls of the U10 and U12), loaded when such a category is first
+   * played. Until then, or when they can't be loaded (an older build), the adults play.
+   */
+  private readonly young: Record<BodyKind, BodyTemplate | null> = { male: null, female: null }
   private umpires: Umpire[] = []
-  /** The low-poly realistic models (see `setLevel`), loaded when a device first needs them. */
-  private readonly lod: { male: BodyTemplate | null; female: BodyTemplate | null } = { male: null, female: null }
-  private readonly lodLoading = { male: false, female: false }
-  private readonly lodFailed = { male: false, female: false }
+  /** The low-poly version of each realistic model (see `setLevel`), loaded when a device first needs it. */
+  private readonly lod = new Map<BodyTemplate, BodyTemplate>()
+  private readonly lodLoading = new Set<BodyTemplate>()
+  private readonly lodFailed = new Set<BodyTemplate>()
   private level = 0
   private newBodies = 0
   private newProxies = 0
@@ -188,9 +194,19 @@ export class Actors {
     rig.dispose()
   }
 
+  /**
+   * The model a player of this category is drawn with: the children's in the youth categories
+   * (the adults' until it is in), else the men's or the women's.
+   */
+  private playerModel(female: boolean): BodyTemplate | null {
+    const adult = female ? this.female : this.template
+    if (category().age === 'senior') return adult
+    return this.young[female ? 'female' : 'male'] ?? adult
+  }
+
   private makeRig(p: Player): Rig {
     // Until the female model is in, girls are drawn as simple figures (with a skirt).
-    const rig = new Rig(p, this.opponent, lookOf(p).female ? this.female : this.template)
+    const rig = new Rig(p, this.opponent, this.playerModel(lookOf(p).female))
     // The stick is drawn with the others (one batch per stick colour); the rig still moves its
     // holder. The fluo stick (three materials) stays a mesh of its own.
     const stick = rig.stick.children[0] as THREE.Mesh | undefined
@@ -269,6 +285,7 @@ export class Actors {
     this.level = level
     this.spray.setLevel(level)
     if (level >= FAR_LOD_LEVEL && this.template?.real) this.loadLod(this.template)
+    for (const t of [this.young.male, this.young.female]) if (level >= FAR_LOD_LEVEL && t?.real && category().age !== 'senior') this.loadLod(t)
   }
 
   /**
@@ -276,7 +293,8 @@ export class Actors {
    * frame swapped bodies or shadow stand-ins (a few per frame). The start check waits for this.
    */
   get busy(): boolean {
-    const loading = (['male', 'female'] as const).some((k) => this.lodLoading[k] && !this.lod[k] && !this.lodFailed[k])
+    let loading = false
+    for (const t of this.lodLoading) loading ||= !this.lod.has(t) && !this.lodFailed.has(t)
     return !this.template || loading || this.newBodies > 0 || this.newProxies > 0
   }
 
@@ -284,17 +302,16 @@ export class Actors {
   onModelLoaded: (() => void) | null = null
 
   private loadLod(full: BodyTemplate): void {
-    const kind = full.kind
-    if (this.lod[kind] || this.lodLoading[kind]) return
-    this.lodLoading[kind] = true
+    if (this.lod.has(full) || this.lodLoading.has(full)) return
+    this.lodLoading.add(full)
     loadBodyLod(full)
       .then((t) => {
-        this.lod[kind] = t
+        this.lod.set(full, t)
         this.onModelLoaded?.()
       })
       // (Not tried again: the full model is drawn instead.)
       .catch((err) => {
-        this.lodFailed[kind] = true
+        this.lodFailed.add(full)
         console.error('The low-poly player model could not be loaded.', err)
       })
   }
@@ -305,7 +322,7 @@ export class Actors {
    */
   private modelFor(real: BodyTemplate | null, now: BodyTemplate | null, d2: number): BodyTemplate | null {
     if (!real?.real) return real
-    const lod = this.lod[real.kind]
+    const lod = this.lod.get(real)
     const want = bodyDetail(this.level, d2, now !== null && now === lod)
     if (want === 'full') return real
     if (!lod) this.loadLod(real)
@@ -326,7 +343,7 @@ export class Actors {
     if (!body || !model?.real || model.lod || this.level >= NO_SHADOW_LEVEL) return
     let proxy = this.proxies.get(body)
     if (proxy === undefined) {
-      const lod = this.lod[model.kind]
+      const lod = this.lod.get(model)
       if (!lod) {
         this.loadLod(model)
         return
@@ -358,6 +375,17 @@ export class Actors {
     this.female = template
     match.players.forEach((p, i) => {
       if (!lookOf(p).female) return
+      this.dropRig(this.rigs[i])
+      this.rigs[i] = this.makeRig(p)
+    })
+  }
+
+  /** A children's model has loaded: the boys or the girls of a youth category get it. */
+  useYoung(template: BodyTemplate, match: Match): void {
+    this.young[template.kind] = template
+    if (category().age === 'senior') return
+    match.players.forEach((p, i) => {
+      if (lookOf(p).female !== (template.kind === 'female')) return
       this.dropRig(this.rigs[i])
       this.rigs[i] = this.makeRig(p)
     })
@@ -506,8 +534,7 @@ export class Actors {
       }
       if (!rig.root.parent) this.scene.add(rig.root)
       const d2 = this.camPos.distanceToSquared(rig.root.position)
-      const female = lookOf(p).female === true
-      this.switchModel(rig, this.modelFor(female ? this.female : this.template, rig.model, d2))
+      this.switchModel(rig, this.modelFor(this.playerModel(lookOf(p).female === true), rig.model, d2))
       rig.update(p, match, dt, this.ballLocal)
       rig.setMask(match.isMasked(i))
       rig.body?.setDetail(d2 < this.detailRange * this.detailRange)
@@ -522,8 +549,10 @@ export class Actors {
         for (let o = rig.stick.parent; o && o !== this.scene; o = o.parent) _m.premultiply(o.matrix)
         this.sticks.add(stick.geometry, stick.material as THREE.Material, _m)
       }
-      this.blobs.add(BLOB, this.contact, _m.multiplyMatrices(rig.root.matrix, BLOB_LOCAL))
-      if (sunShadows) this.blobs.add(SUN_SHADOW, this.sunShadow, _m.compose(rig.root.position, _q, _s))
+      // (A child's shadows are a child's size.)
+      const size = rig.size
+      this.blobs.add(BLOB, this.contact, _m.multiplyMatrices(rig.root.matrix, BLOB_LOCAL).scale(_s2.setScalar(size)))
+      if (sunShadows) this.blobs.add(SUN_SHADOW, this.sunShadow, _m.compose(rig.root.position, _q, _s2.copy(_s).multiplyScalar(size)))
 
       const isMe = p.index === match.controlled
       const charging = isMe && (match.charging || match.passCharging)
