@@ -84,7 +84,7 @@ function shoot(member, face) {
   const l = member.look
   const look = {
     shirt: 0x9cc3e6, shorts: 0x1f3a66, socks: 0x1f3a66, shoes: 0xffffff, club: 'gantoise', numberTex: blank, numberColor: '#000',
-    skin: l.skin, hair: l.hair, hairColor: l.hairColor, beard: l.beard, brows: l.brows, eyes: l.eyes,
+    skin: l.skin, hair: l.hair, hairColor: l.hairColor, beard: l.beard, brows: l.brows, browShape: l.browShape, eyes: l.eyes,
     face: face ?? member.face ?? l.face, eyes: member.eyes ?? l.eyes, keeper: false,
   }
   const body = new ModelBody(template, look)
@@ -135,6 +135,8 @@ window.faces = (list) => {
   for (const v of list) grid.append(cell(squad.find((m) => m.number === v.n), v.face, v.label))
   return list.length
 }
+// For trying things on the template in the page (e.g. another brow map), before `faces` again.
+window.template = template
 window.facesReady = true
 </script>
 </body>

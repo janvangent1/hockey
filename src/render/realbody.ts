@@ -2,7 +2,7 @@ import * as THREE from 'three'
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js'
 import { GFX } from './gfx'
 import { drawShirt, drawShorts, gantoiseKit, KNIT_TILE, knitTexture, PRINT_ALPHA, type KitDesign } from './kit'
-import { EYE_COLORS, FACE_AXES, type EyeColor, type Face, type HairStyle } from '../sim/looks'
+import { EYE_COLORS, FACE_AXES, type BrowShape, type EyeColor, type Face, type HairStyle } from '../sim/looks'
 import { aoNode, ensureAo, INSIDE, litColor, litEmissive } from './playerlight'
 
 /*
@@ -42,6 +42,8 @@ export interface RealLook {
   face?: Face
   /** Eyebrow colour (default: the hair colour). */
   brows?: number
+  /** The brows' shape (the women's model has two, see BROW_MESH; default thin). */
+  browShape?: BrowShape
   /** The colour of the irises (default: the model's own red-brown map). */
   eyes?: EyeColor
   /** The colour of the left-hand glove, if the player wears one. */
@@ -56,6 +58,9 @@ export interface RealLook {
   club?: 'gantoise'
 }
 
+/** How dark the lashes are drawn (their map is black, its alpha the lashes). */
+const LASH_OPACITY = 0.5
+
 /** The grey hair textures average 0.75 (sRGB) where there is hair: in linear light this. */
 const HAIR_GREY = 0.522
 
@@ -68,6 +73,11 @@ const HAIR_MESH: Record<'male' | 'female', Record<HairStyle, string>> = {
   female: { ponytail: 'hair_ponytail', long: 'hair_long', bun: 'hair_bun', buns: 'hair_bun', buzzed: 'hair_bun', parted: 'hair_ponytail', curly: 'hair_ponytail' },
 }
 const KNOTS: Partial<Record<HairStyle, string>> = { bun: 'hair_bun_knot', buns: 'hair_buns_knots' }
+/**
+ * Which brow mesh shows each brow shape (tools/blender/make_player.py KINDS "eyebrows"). The women's
+ * model has both; a model with one brow (the men's, an older build) shows it for every player.
+ */
+const BROW_MESH: Record<BrowShape, string> = { thin: 'eyebrow010', full: 'eyebrow008' }
 
 /** Sizes on the kit maps (see kit.ts): where the number goes, as [u, v, width, height]. */
 const BACK_NUMBER: [number, number, number, number] = [0.75, 0.49, 0.24, 0.24 * (0.7 / 0.55)]
@@ -241,10 +251,14 @@ function prepare(scene: THREE.Object3D): { bodyName: string; skin: THREE.Texture
     // The hair's cut-off edge softened by the multisampling the picture already has (each of its
     // samples kept or not by the alpha): no hard, stepped outline where the cap stands off the
     // head, and no extra cost or sorting.
-    if (strands) m.alphaToCoverage = true
+    // (Not the brows and lashes: with the coverage three turns every alpha over the cut-off into
+    // a full one, so their soft, sparse strands became solid, hard-edged bands.)
+    if (strands && !fine) m.alphaToCoverage = true
     if (/^hair_curly/.test(mesh.name) && m.map && !m.map.userData.softened) softenCurls(m.map)
     if (fine) {
-      m.opacity = /eyelash/.test(mesh.name) ? 0.75 : 0.9
+      // The lashes' map is solid black: at 0.75 every eye had a heavy black fringe, as if made
+      // up. Half: the dark rim of the lids that the portraits show.
+      m.opacity = /eyelash/.test(mesh.name) ? LASH_OPACITY : 1
       mesh.renderOrder = 1
     }
     if (strands) m.side = THREE.DoubleSide
@@ -1122,6 +1136,11 @@ function dressRealPart(t: RealTemplate, kind: 'male' | 'female', look: RealLook,
   // (Older models had beard meshes; beards are drawn on the skin now, see `skinMaterial`.)
   if (n.startsWith('beard_')) return 'drop'
   if (/eyebrow/.test(n)) {
+    // The player's own brows when the model has a choice (see BROW_MESH).
+    // (Names as three makes them from the file's, e.g. "Humaneyebrow010".)
+    const wanted = BROW_MESH[look.browShape ?? 'thin']
+    const mine = Object.values(BROW_MESH).find((b) => n.endsWith(b))
+    if (mine && mine !== wanted && mesh.parent?.children.some((o) => o.name.endsWith(wanted))) return 'drop'
     const m = mat.clone()
     m.color.set(look.brows ?? look.hairColor).multiplyScalar(1 / HAIR_GREY)
     mesh.material = m
@@ -1214,6 +1233,9 @@ function eyeMaterial(src: THREE.MeshStandardMaterial, iris: number): THREE.Mater
   const c = new THREE.Color(iris)
   // How bright the brown iris of the map is on average (linear), to keep its pattern.
   const IRIS = 0.06
+  // The map's eyeball is a grey white (about 0.65 in sRGB): set deep under the lids it came out
+  // a dull grey next to the portraits' whites. A little brighter (linear factor).
+  const WHITE = 1.25
   if (GFX.webgpu && GFX.gpu && GFX.tsl) {
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     const T = GFX.tsl as any
@@ -1221,7 +1243,7 @@ function eyeMaterial(src: THREE.MeshStandardMaterial, iris: number): THREE.Mater
     const tex = T.texture(src.map, T.uv()).rgb
     const lum = T.dot(tex, T.vec3(0.2126, 0.7152, 0.0722))
     const mask = T.smoothstep(0.35, 0.12, lum)
-    n.colorNode = T.mix(tex, T.vec3(c.r, c.g, c.b).mul(lum.div(IRIS).min(1.6)), mask)
+    n.colorNode = T.mix(tex.mul(WHITE).min(1), T.vec3(c.r, c.g, c.b).mul(lum.div(IRIS).min(1.6)), mask)
     m = n
   } else {
     const s = src.clone()
@@ -1236,11 +1258,11 @@ function eyeMaterial(src: THREE.MeshStandardMaterial, iris: number): THREE.Mater
           {
             float lum = dot(diffuseColor.rgb, vec3(0.2126, 0.7152, 0.0722));
             float mask = smoothstep(0.35, 0.12, lum);
-            diffuseColor.rgb = mix(diffuseColor.rgb, uIris * min(lum / ${IRIS.toFixed(3)}, 1.6), mask);
+            diffuseColor.rgb = mix(min(diffuseColor.rgb * ${WHITE.toFixed(3)}, 1.0), uIris * min(lum / ${IRIS.toFixed(3)}, 1.6), mask);
           }`,
         )
     }
-    s.customProgramCacheKey = () => 'real-eye-v1'
+    s.customProgramCacheKey = () => 'real-eye-v2'
     m = s
   }
   eyeMaterials.set(iris, m)
