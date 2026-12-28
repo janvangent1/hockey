@@ -396,6 +396,9 @@ function runChecks(): string[] {
   // Keep controlling the same player (possession changes would otherwise move control).
   const hold = (n: number, actions = sprintFwd) => {
     for (let i = 0; i < n; i++) {
+      // (A goal or a whistle in the others' play would stop the clock, and the recovery with it.)
+      if (run.phase !== 'play') run.debugForcePlay()
+      run.stopTime = 0
       run.controlled = runner.index
       step(run, 1, actions)
     }
