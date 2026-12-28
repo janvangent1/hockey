@@ -251,7 +251,17 @@ export function drawShorts(d: KitDesign, n: number | null): HTMLCanvasElement {
   const [pc, pg] = canvas()
   for (const gg of [g, pg]) {
     if (n !== null) number(gg, n, 0.75 + 0.07, 0.42, 0.075, SHORTS_PX, d.shortsNumberColor, null)
-    for (const l of d.shortsLogos) logo(gg, l, SHORTS_PX)
+    for (const l of d.shortsLogos) {
+      gg.save()
+      // Both legs' maps run towards the inside of the leg (make_player.py shorts_uv): on the left leg,
+      // the map's first half, that is from right to left, so a print there is drawn mirrored.
+      if (l.u < 0.5) {
+        gg.translate(2 * X(l.u), 0)
+        gg.scale(-1, 1)
+      }
+      logo(gg, l, SHORTS_PX)
+      gg.restore()
+    }
   }
   markPrints(c, pc)
   return c
