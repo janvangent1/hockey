@@ -646,7 +646,7 @@ if (TEST_SITE) {
   debugWindow.camera = camera
   debugWindow.online = online
   // Scene and renderer, for measuring what is drawn (draw calls, culling, matrix updates).
-  Object.assign(window, { scene, renderer })
+  Object.assign(window, { scene, renderer, post })
   // The tennis/padel match under way (null when none).
   Object.defineProperty(window, 'racket', { get: () => racket.current })
   ;(window as unknown as { sound?: Sound; replay?: Replay }).sound = sound
@@ -1181,6 +1181,15 @@ adviseGpu(hud, () => perf.gpuName())
  * Not with a level or frame rate fixed in the address (tests), nor with ?geenmeting.
  */
 let checkStarted = false
+/**
+ * How much more ultra takes in the start check than level 0, for deciding whether to try it: about
+ * the least it was measured at (1.06-1.29 on a Quadro T2000 at 1920x1080 and 3440x1440, WebGPU
+ * and WebGL; 1.27 on an Intel HD 620 in Firefox at 1920x1080), so ultra is skipped only when it
+ * clearly can't fit and is otherwise measured. Its extra pixels cost the card more, but three's own
+ * work for each picture on the processor, also in the time measured, stays the same: the guess from
+ * the pixels alone (ultraCost, 1.8-1.9) fits the card's own time (the automatic quality's measure).
+ */
+const ULTRA_CHECK_COST = 1.1
 /** The start check is drawing: the frame loop waits meanwhile (a fraction of a second at a time). */
 let measuring = false
 /** Something waits to be prepared or built: not a moment to measure. */
@@ -1206,7 +1215,7 @@ function startCheck(): void {
     // Every level: it decides on what it measures now, with its own room to spare, not on a
     // level having been too slow in an earlier match (see quality.calibrated).
     allowed: () => true,
-    stepUpCost: (level) => (level < 0 ? ultraCost(basePixelRatio, ultraRatio()) : STEP_UP_COST[level] ?? 1.3),
+    stepUpCost: (level) => (level < 0 ? ULTRA_CHECK_COST : STEP_UP_COST[level] ?? 1.3),
     apply: (level) => quality.preview(level, performance.now()),
     settled: () => !drawPending(),
     measure: async () => {
@@ -1288,6 +1297,18 @@ function within<T>(p: Promise<T>): Promise<T> {
   ]).finally(() => clearTimeout(timer))
 }
 
+/*
+ * WebGPU: the picture chain's scene pass (three's PassNode) draws the scene once per frame of
+ * three's own clock (its node frame, stepped once per screen refresh); a second picture in the same
+ * frame only redid the last pass over the first one's scene. So of the start check's four pictures
+ * in one go only the first (the match view) was drawn: the check measured about a quarter of the
+ * real cost, and the screen showed the match view instead of the menu's, a jump behind the menu
+ * each time it measured. The clock is stepped before each of its pictures, so each is drawn whole.
+ */
+function nextNodeFrame(): void {
+  if (GFX.webgpu) (renderer as unknown as { _nodes?: { nodeFrame?: { update(): void } } })._nodes?.nodeFrame?.update()
+}
+
 /**
  * The match view's time per picture at the current level (ms): a few rounds, each drawing the match
  * view three times and the menu's own picture once in one frame (so the screen keeps showing the
@@ -1315,13 +1336,17 @@ async function measurePicture(): Promise<number> {
             world.update(0, match, cam)
             post.focus = null
             post.idle = false
-            for (let k = 0; k < 3; k++) post.render()
+            for (let k = 0; k < 3; k++) {
+              nextNodeFrame()
+              post.render()
+            }
             cam.position.copy(pos)
             cam.quaternion.copy(turn)
             cam.updateMatrixWorld()
             world.update(0, match, cam)
             post.focus = focus
             post.idle = idle
+            nextNodeFrame()
             post.render()
             cardDone().then(() => resolve((performance.now() - t0) / 4), reject)
           } catch (err) {
