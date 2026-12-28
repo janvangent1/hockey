@@ -1301,16 +1301,67 @@ function eyeMaterial(src: THREE.MeshStandardMaterial, iris: number): THREE.Mater
   return m
 }
 
+/** Face shapes worked into a geometry, per template geometry and weights (players alike share one). */
+const shapedFaces = new WeakMap<THREE.BufferGeometry, Map<string, THREE.BufferGeometry>>()
+
 /**
- * Give a mesh of the face (skin, brows, lashes, hair, beard, collar) the player's face shape: the
- * weights of its face morphs (tools/blender/faces.py; morph `face_<axis>`).
+ * Give a mesh of the face (skin, brows, lashes, hair, beard, collar) the player's face shape: its
+ * face morphs (tools/blender/faces.py; morph `face_<axis>`) at the player's weights, worked into a
+ * geometry of the player's own once, here. A face never changes during a match, and as morph
+ * targets every vertex of every full-detail body added up each shape in use, in every picture and
+ * shadow pass (with the men's face length and width some 8 per Gantoise player: about 1-4 ms more
+ * a picture at ultra at 3440x1440). Now the drawing costs what a body without shapes costs; the
+ * price is the positions per player (about 0.2 MB on the card for a full body: the other
+ * attributes, the index included, stay shared with the template).
+ * Kept for the visit and never disposed (disposing a geometry frees its attributes, also the
+ * shared ones): there are few of them, as the Gantoise squads have their own faces and everyone
+ * else's follows from shirt number, side and skin (looks.ts defaultFace), so later matches find
+ * theirs again.
  */
 function shapeFace(mesh: THREE.Mesh, face: Face | undefined): void {
   const names = mesh.morphTargetDictionary
-  const weights = mesh.morphTargetInfluences
-  if (!names || !weights) return
+  const g = mesh.geometry
+  const morphs = g.morphAttributes.position
+  if (!names || !morphs) return
+  const use: [number, number][] = []
   for (const axis of FACE_AXES) {
     const i = names[`face_${axis}`]
-    if (i !== undefined) weights[i] = Math.max(-1.5, Math.min(1.5, face?.[axis] ?? 0))
+    const w = Math.max(-1.5, Math.min(1.5, face?.[axis] ?? 0))
+    if (i !== undefined && w !== 0) use.push([i, w])
   }
+  let cache = shapedFaces.get(g)
+  if (!cache) shapedFaces.set(g, (cache = new Map()))
+  const key = use.map(([i, w]) => `${i}:${w}`).join(',')
+  let shaped = cache.get(key)
+  if (!shaped) {
+    shaped = new THREE.BufferGeometry()
+    for (const [name, a] of Object.entries(g.attributes)) shaped.setAttribute(name, a)
+    shaped.setIndex(g.index)
+    for (const gr of g.groups) shaped.addGroup(gr.start, gr.count, gr.materialIndex)
+    shaped.userData = g.userData
+    if (use.length) {
+      const base = g.attributes.position
+      const out = new Float32Array(base.count * 3)
+      for (let v = 0; v < base.count; v++) {
+        out[v * 3] = base.getX(v)
+        out[v * 3 + 1] = base.getY(v)
+        out[v * 3 + 2] = base.getZ(v)
+      }
+      for (const [i, w] of use) {
+        const d = morphs[i]
+        // glTF's targets are offsets (morphTargetsRelative); otherwise whole positions.
+        for (let v = 0; v < base.count; v++) {
+          out[v * 3] += w * (d.getX(v) - (g.morphTargetsRelative ? 0 : base.getX(v)))
+          out[v * 3 + 1] += w * (d.getY(v) - (g.morphTargetsRelative ? 0 : base.getY(v)))
+          out[v * 3 + 2] += w * (d.getZ(v) - (g.morphTargetsRelative ? 0 : base.getZ(v)))
+        }
+      }
+      shaped.setAttribute('position', new THREE.BufferAttribute(out, 3))
+      // (The targets carry no normals: the shapes are small, the base's normals stay, as before.)
+    }
+    cache.set(key, shaped)
+  }
+  mesh.geometry = shaped
+  mesh.morphTargetInfluences = undefined
+  mesh.morphTargetDictionary = undefined
 }
