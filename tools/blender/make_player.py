@@ -226,6 +226,11 @@ NECK_RISE = 0.06  # how much higher it may lie towards the front
 NECK_LOW = -0.12  # how far down the neck's axis it may reach
 NECK_TOP = 0.04  # the shirt piece is taken up to this far up the neck (then cut)
 NECK_REACH = 0.12  # round the neck the shirt is taken by place, not by bone
+COLLAR_STAND = 0.018  # how high the collar's band stands up round the neck
+COLLAR_FOLD = 0.022  # how far its folded-down part reaches out past the band
+COLLAR_SMOOTH = 4  # rounds of evening out the collar's edges along the ring (along_ring)
+COLLAR_GAP = 0.004  # how far the folded-down collar lies off the shirt
+COLLAR_NECK = 0.3  # how much of the neck's weight the collar keeps (collar_weights)
 
 
 def bone_frame(rig, name):
@@ -437,6 +442,8 @@ def make_kit(rig, body):
         if name == "shirt":
             collar = add_collar(bm, marks, mw, neck_edge)
             kit_uv(bm, src, owner, marks, mw, collar)
+            bm.verts.index_update()
+            collar_verts = {v.index for part in ("stand", "fold", "edge") for v in collar[part] if v.is_valid}
         elif name == "shorts":
             shorts_uv(bm, src, owner, marks, mw)
         bm.to_mesh(piece.data)
@@ -444,6 +451,7 @@ def make_kit(rig, body):
         surface_weights(piece, body, tree, weights)
         if name == "shirt":
             hem_weights(piece, marks)
+            collar_weights(piece, collar_verts)
         dress(piece, name)
         # Skin surely under this piece is never seen.
         covered.update(i for i in range(len(world)) if owner[i] in bones and kit_part(name, world[i], owner[i], marks, -0.04))
@@ -490,6 +498,32 @@ def surface_weights(piece, body, tree, weights):
         for g, w in mix.items():
             if w > 1e-4 and names[g] in groups:
                 groups[names[g]].add([v.index], w, "REPLACE")
+
+
+def collar_weights(piece, verts):
+    """The collar lies on the shoulders and moves with the upper back, not with the neck it stands
+    round. By the nearest skin it took a third of its weight from the neck (and a little from the
+    head): a player bent forward and looking up tipped the neck back against the spine, and that
+    pushed the collar up behind it in a flap. Now the neck keeps COLLAR_NECK of its share, the head
+    none; the rest goes to spine_03."""
+    names = {g.index: g.name for g in piece.vertex_groups}
+    groups = {g.name: g for g in piece.vertex_groups}
+    if "spine_03" not in groups:
+        return
+    for i in verts:
+        ws = {names[g.group]: g.weight for g in piece.data.vertices[i].groups if g.group in names}
+        moved = ws.pop("Head", 0.0) + ws.pop("head", 0.0)
+        if "neck_01" in ws:
+            moved += ws["neck_01"] * (1.0 - COLLAR_NECK)
+            ws["neck_01"] *= COLLAR_NECK
+        if moved <= 0.0:
+            continue
+        ws["spine_03"] = ws.get("spine_03", 0.0) + moved
+        for g in piece.vertex_groups:
+            g.remove([i])
+        for g, x in ws.items():
+            if x > 1e-4 and g in groups:
+                groups[g].add([i], x, "REPLACE")
 
 
 def hem_weights(piece, marks):
@@ -709,28 +743,57 @@ def add_collar(bm, marks, mw, edge):
 
     # The opening at the front, between the collar points.
     loop = [e for e in loop if not all(facing(v.co)[0] > 0 and facing(v.co)[1] < 0.014 for v in e.verts)]
+    # The shirt as it is before the collar, for laying the fold on it.
+    cloth = BVHTree.FromBMesh(bm)
+    # A child's collar is smaller, as its neckline is (NECK_R, scaled in main).
+    k = NECK_R / 0.085
     stand = bmesh.ops.extrude_edge_only(bm, edges=loop)["geom"]
     stand_verts = [g for g in stand if isinstance(g, bmesh.types.BMVert)]
     for v in stand_verts:
         inward = neck - v.co
         inward -= up * inward.dot(up)
         # Lower at the front, where the collar opens.
-        v.co += up * (0.026 - 0.008 * max(0.0, facing(v.co)[0])) + inward.normalized() * 0.003
+        v.co += up * (COLLAR_STAND - 0.006 * max(0.0, facing(v.co)[0])) * k + inward.normalized() * 0.003
+    # The neckline is where the cut crossed the shirt's faces, unevenly spaced and a little
+    # wavy: the band's top edge is evened out along the ring, or the collar's edge looks torn.
+    along_ring(stand_verts, COLLAR_SMOOTH)
     top = set(stand_verts)
     rim = [g for g in stand if isinstance(g, bmesh.types.BMEdge) and all(v in top for v in g.verts)]
     fold = bmesh.ops.extrude_edge_only(bm, edges=rim)["geom"]
     fold_verts = [g for g in fold if isinstance(g, bmesh.types.BMVert)]
+    # The cloth runs up the band and folds back down over it, so the side facing out on the band
+    # faces the shirt on the fold: turned round, or the fold's top was shaded (and its occlusion
+    # baked, player_ao.py) as if it looked into the body, a grey ring.
+    bmesh.ops.reverse_faces(bm, faces=[g for g in fold if isinstance(g, bmesh.types.BMFace)])
     for v in fold_verts:
         out = v.co - neck
         out -= up * out.dot(up)
         f = facing(v.co)[0]
         # The points: only the last bit either side of the opening reaches down onto the chest.
         point = max(0.0, min(1.0, (f - 0.72) / 0.26)) ** 1.5
-        # Folded over and lying on the shoulders: out past the neckline, down below it, the
-        # points at the front longer.
-        v.co += out.normalized() * (0.028 + 0.022 * point) - up * (0.040 + 0.05 * point)
+        # Folded over: out past the neckline and down below it, the points at the front longer.
+        v.co += (out.normalized() * (COLLAR_FOLD + 0.012 * point) - up * (COLLAR_STAND + 0.012 + 0.025 * point)) * k
+    along_ring(fold_verts, COLLAR_SMOOTH)
+    # Its edge lies on the shirt. Placed by fixed offsets it stood off where the shoulders and
+    # the back fall away from the neck faster than it does: a white flap in the air, its grey
+    # underside showing.
+    for v in fold_verts:
+        loc, n, _, _ = cloth.find_nearest(v.co)
+        if loc is not None:
+            v.co = loc + n.normalized() * COLLAR_GAP
     bm.normal_update()
     return {"stand": set(stand_verts), "fold": set(fold_verts), "edge": edge}
+
+
+def along_ring(verts, rounds):
+    """Even out a ring of vertices along itself (each towards the middle of its two neighbours on
+    the ring); the ends of an open ring stay where they are."""
+    ring = set(verts)
+    nbrs = {v: [e.other_vert(v) for e in v.link_edges if e.other_vert(v) in ring] for v in verts}
+    for _ in range(rounds):
+        moved = {v: (n[0].co + n[1].co) * 0.5 for v, n in nbrs.items() if len(n) == 2}
+        for v, mid in moved.items():
+            v.co = v.co.lerp(mid, 0.5)
 
 
 def shorts_uv(bm, src, owner, marks, mw):
