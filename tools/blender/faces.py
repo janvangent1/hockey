@@ -61,6 +61,13 @@ AXES = {
 PREFIX = "face_"
 
 
+def _target_path(name):
+    path = LocationService.get_mpfb_data(f"targets/{name}.target.gz") if "/" in name else TargetService.target_full_path(name)
+    if not path or not os.path.isfile(path):
+        raise SystemExit(f"missing MakeHuman target {name}")
+    return path
+
+
 def _world(o):
     mw = o.matrix_world
     return [mw @ v.co for v in o.data.vertices]
@@ -80,10 +87,7 @@ def record(basemesh):
             name, weight = t[side], t[2]
             if not name:
                 continue
-            path = LocationService.get_mpfb_data(f"targets/{name}.target.gz") if "/" in name else TargetService.target_full_path(name)
-            if not path or not os.path.isfile(path):
-                raise SystemExit(f"missing MakeHuman target {name}")
-            keys.append(TargetService.load_target(basemesh, path, weight=weight, name=f"tmp_face_{len(keys)}"))
+            keys.append(TargetService.load_target(basemesh, _target_path(name), weight=weight, name=f"tmp_face_{len(keys)}"))
         for o in meshes:
             ClothesService.fit_clothes_to_human(o, basemesh, set_parent=False)
         bpy.context.view_layer.update()
@@ -159,20 +163,59 @@ def apply(rig, shapes, transfer=("hair_", "beard_", "kit_shirt")):
         print(f"  face shapes on {o.name}: {', '.join(used)}")
 
 
+def _texels(me, co, w, h, polys):
+    """Every texel of the skin map under these polygons: (rows, columns, world points), per
+    triangle. `co`: the vertices in world space (numpy)."""
+    import numpy as np
+
+    uv = me.uv_layers.active.data
+    for poly in polys:
+        vids = list(poly.vertices)
+        pts = co[vids]
+        uvs = np.array([tuple(uv[li].uv) for li in poly.loop_indices])
+        for a, b, c in [(0, i, i + 1) for i in range(1, len(vids) - 1)]:
+            t = uvs[[a, b, c]] * [w, h]
+            x0, y0 = np.floor(t.min(axis=0)).astype(int)
+            x1, y1 = np.ceil(t.max(axis=0)).astype(int)
+            xs, ys = np.meshgrid(np.arange(max(x0, 0), min(x1 + 1, w)), np.arange(max(y0, 0), min(y1 + 1, h)))
+            q = np.stack([xs.ravel() + 0.5, ys.ravel() + 0.5], axis=1)
+            m = np.array([t[1] - t[0], t[2] - t[0]]).T
+            if abs(np.linalg.det(m)) < 1e-9:
+                continue
+            l12 = np.linalg.solve(m, (q - t[0]).T).T
+            bary = np.column_stack([1 - l12.sum(axis=1), l12])
+            inside = (bary >= -1e-3).all(axis=1)
+            if not inside.any():
+                continue
+            yield ys.ravel()[inside], xs.ravel()[inside], bary[inside] @ pts[[a, b, c]]
+
+
+# The eye sockets: the skin round the eyeball, inside the lids. MakeHuman paints it a bright red
+# (as the inside of the mouth), and with the lids' rims it showed between the eyeball and the lids
+# as a red-orange ring round every eye, like eye shadow. Within SOCKET_R of an eye's centre (m) the
+# red texels (SOCKET_RED: their share of red, the plain skin has about 0.41) take the cheeks' colour
+# at their own brightness, a little darker (SOCKET_DARK), as the lid's rim in its own shade. The
+# lids' outer skin (from about 1.7 cm) is left as it is.
+SOCKET_R = (0.016, 0.026)  # fully .. not at all
+SOCKET_RED = (0.43, 0.47)  # not at all .. fully
+SOCKET_DARK = 0.85
+SOCKET_PAD = 6  # texels
+
+
 def warm_skin(rig, body, colour_images, pixels, replace_image):
     """The skin map's face is pale and grey next to the club's portraits, and the game tints the
     skin relative to the whole map's average (scalp stubble and the padding round the islands
     included, and the creases and shadows painted into the map), so the cheeks, where the photos
     were measured, came out much paler and greyer than measured. Here, once: a little colour in the
     cheeks and on the nose (as in the photos), and the skin base becomes the colour of the cheeks
-    themselves (before that colour), so the cheeks take the photo's colour."""
+    themselves (before that colour), so the cheeks take the photo's colour. And the red taken out of
+    the eye sockets (SOCKET_R)."""
     import numpy as np
 
     img = next(colour_images(body))
     w, h = img.size
     px = pixels(img).reshape(h, w, 4).copy()
     me = body.data
-    uv = me.uv_layers.active.data
     mw = body.matrix_world
     marks = rig["face"]
     eyes = [Vector(marks["eye_l"]), Vector(marks["eye_r"])]
@@ -195,49 +238,68 @@ def warm_skin(rig, body, colour_images, pixels, replace_image):
             out = np.maximum(out, k * np.clip(1 - d / r, 0, 1) ** 1.5)
         return out
 
+    def in_face(poly):
+        pts = co[list(poly.vertices)]
+        return not (pts[:, 1].max() > front_y or np.abs(pts[:, 0]).max() > 0.06 or pts[:, 2].max() < eye_z - 0.11 or pts[:, 2].min() > eye_z + 0.03)
+
     face_sum = np.zeros(3)
     face_n = 0
     cheeks = spots[:2]
     warm = np.array([0.86, 0.42, 0.38])
     done = np.zeros((h, w), bool)
-    for poly in me.polygons:
-        vids = list(poly.vertices)
-        pts = co[vids]
-        if pts[:, 1].max() > front_y or np.abs(pts[:, 0]).max() > 0.06 or pts[:, 2].max() < eye_z - 0.11 or pts[:, 2].min() > eye_z + 0.03:
-            continue
-        uvs = np.array([tuple(uv[li].uv) for li in poly.loop_indices])
-        for a, b, c in [(0, i, i + 1) for i in range(1, len(vids) - 1)]:
-            t = uvs[[a, b, c]] * [w, h]
-            x0, y0 = np.floor(t.min(axis=0)).astype(int)
-            x1, y1 = np.ceil(t.max(axis=0)).astype(int)
-            xs, ys = np.meshgrid(np.arange(max(x0, 0), min(x1 + 1, w)), np.arange(max(y0, 0), min(y1 + 1, h)))
-            q = np.stack([xs.ravel() + 0.5, ys.ravel() + 0.5], axis=1)
-            m = np.array([t[1] - t[0], t[2] - t[0]]).T
-            if abs(np.linalg.det(m)) < 1e-9:
-                continue
-            l12 = np.linalg.solve(m, (q - t[0]).T).T
-            bary = np.column_stack([1 - l12.sum(axis=1), l12])
-            inside = (bary >= -1e-3).all(axis=1)
-            if not inside.any():
-                continue
-            bary = bary[inside]
-            ix = xs.ravel()[inside]
-            iy = ys.ravel()[inside]
-            p = bary @ pts[[a, b, c]]
-            texel = px[iy, ix, :3]
-            new = ~done[iy, ix]
-            # The skin base: the middle of the cheeks (plain skin, where the photos were measured).
-            on_cheek = new & np.any([np.hypot(p[:, 0] - c.x, p[:, 2] - c.z) < r * 0.6 for c, r, _ in cheeks], axis=0)
-            face_sum += texel[on_cheek].sum(axis=0)
-            face_n += int(on_cheek.sum())
-            k = blush(p)[:, None] * new[:, None]
-            lum = texel @ [0.3, 0.59, 0.11]
-            px[iy, ix, :3] = texel * (1 - k) + (warm * lum[:, None] / 0.55).clip(0, 1) * k
-            done[iy, ix] = True
-    replace_image(img, px, img.name + "_warm")
+    for iy, ix, p in _texels(me, co, w, h, [poly for poly in me.polygons if in_face(poly)]):
+        texel = px[iy, ix, :3]
+        new = ~done[iy, ix]
+        # The skin base: the middle of the cheeks (plain skin, where the photos were measured).
+        on_cheek = new & np.any([np.hypot(p[:, 0] - c.x, p[:, 2] - c.z) < r * 0.6 for c, r, _ in cheeks], axis=0)
+        face_sum += texel[on_cheek].sum(axis=0)
+        face_n += int(on_cheek.sum())
+        k = blush(p)[:, None] * new[:, None]
+        lum = texel @ [0.3, 0.59, 0.11]
+        px[iy, ix, :3] = texel * (1 - k) + (warm * lum[:, None] / 0.55).clip(0, 1) * k
+        done[iy, ix] = True
     mean = face_sum / max(face_n, 1)
+    # The eye sockets (SOCKET_R): the cheeks' colour at each texel's own brightness.
+    ec = np.array([tuple(e) for e in eyes])
+    lo, hi = SOCKET_R
+
+    def near_eye(poly):
+        pts = co[list(poly.vertices)]
+        return np.linalg.norm(pts[:, None, :] - ec[None], axis=2).min() < hi
+
+    base_lum = float(mean @ [0.3, 0.59, 0.11])
+    sockets = 0
+    done[:] = False
+    changed = np.zeros((h, w), bool)
+    for iy, ix, p in _texels(me, co, w, h, [poly for poly in me.polygons if near_eye(poly)]):
+        new = ~done[iy, ix]
+        d = np.linalg.norm(p[:, None, :] - ec[None], axis=2).min(axis=1)
+        texel = px[iy, ix, :3]
+        red = texel[:, 0] / np.maximum(texel.sum(axis=1), 1e-3)
+        k = (np.clip((hi - d) / (hi - lo), 0, 1) * np.clip((red - SOCKET_RED[0]) / (SOCKET_RED[1] - SOCKET_RED[0]), 0, 1) * new)[:, None]
+        lum = texel @ [0.3, 0.59, 0.11]
+        plain = (mean[None] * (lum / max(base_lum, 1e-3))[:, None] * SOCKET_DARK).clip(0, 1)
+        px[iy, ix, :3] = texel * (1 - k) + plain * k
+        done[iy, ix] = True
+        sockets += int((k[:, 0] > 0.5).sum())
+        changed[iy, ix] |= k[:, 0] > 0.5
+    # The padding round the sockets' islands in the map (read where the picture blends texels, far
+    # off): its red the same way, a few texels out from what changed.
+    near = changed.copy()
+    for _ in range(SOCKET_PAD):
+        near[1:] |= near[:-1]
+        near[:-1] |= near[1:]
+        near[:, 1:] |= near[:, :-1]
+        near[:, :-1] |= near[:, 1:]
+    texel = px[:, :, :3]
+    red = texel[:, :, 0] / np.maximum(texel.sum(axis=2), 1e-3)
+    pad = near & ~changed & (red > SOCKET_RED[0])
+    k = np.clip((red[pad] - SOCKET_RED[0]) / (SOCKET_RED[1] - SOCKET_RED[0]), 0, 1)[:, None]
+    lum = texel[pad] @ [0.3, 0.59, 0.11]
+    px[pad, :3] = texel[pad] * (1 - k) + (mean[None] * (lum / max(base_lum, 1e-3))[:, None] * SOCKET_DARK).clip(0, 1) * k
+    replace_image(img, px, img.name + "_warm")
     rig["skin_base"] = "#" + "".join(f"{round(float(c) * 255):02x}" for c in mean)
-    print(f"  warm skin: {face_n} cheek texels, skin base (cheeks) {rig['skin_base']}")
+    print(f"  warm skin: {face_n} cheek texels, skin base (cheeks) {rig['skin_base']}, {sockets} eye socket texels")
 
 
 # Where the hair grows on the scalp: the hairline's height above the eyes (m) at angles round the

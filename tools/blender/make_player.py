@@ -44,7 +44,8 @@ KINDS = {
         # One mesh per hairstyle of src/sim/looks.ts; the game shows the player's own.
         # (No "long": short03's fringe hung over one eye; the game shows the parted hair for it.)
         "hair": {"buzzed": "short01", "parted": "short02", "curly": "afro01"},
-        "eyebrows": "eyebrows/eyebrow001/eyebrow001.mhclo",
+        # The brows: MakeHuman's, and how dense their strands are drawn (see `grey_hair`).
+        "eyebrows": [("eyebrow001", 2.2)],
         "leg": 0.7,  # shorts to just above the knee
     },
     "female": {
@@ -53,7 +54,9 @@ KINDS = {
         "skin": "skins/young_caucasian_female/young_caucasian_female.mhmat",
         # Buns are the slicked-back cap with a knot (see `add_knots`).
         "hair": {"ponytail": "ponytail01", "long": "long01", "bun": "short04"},
-        "eyebrows": "eyebrows/eyebrow008/eyebrow008.mhclo",  # full and arched (the thin 010 vanished)
+        # Two brows (src/render/realbody.ts BROW_MESH picks one per player): thin and softly
+        # arched (most of Dames 1), and fuller.
+        "eyebrows": [("eyebrow010", 1.6), ("eyebrow008", 1.2)],
         "leg": 0.3,  # under the skirt (src/render/body.ts) the shorts stop high on the thigh
     },
 }
@@ -85,6 +88,14 @@ AGES = {
         "neck": 0.92,
         "gear": 0.9,
     },
+}
+# The lids a little more closed than MakeHuman's own: its eyes stared wide open, the iris free all
+# round with white above and below it. MakeHuman targets (both sides) and their weights, part of the
+# base face (the per-player "eyes" axis, faces.py, still opens or narrows them from there). The men's
+# eyes are smaller to start with: less.
+EYE_RELAX = {
+    "female": (("eye-height2-decr", 0.45), ("eye-eyefold-down", 0.35)),
+    "male": (("eye-height2-decr", 0.25), ("eye-eyefold-down", 0.25)),
 }
 COMMON = {
     "eyes": "eyes/low-poly/low-poly.mhclo",
@@ -141,9 +152,14 @@ def build(kind, age="adult"):
     macro.update(spec["macro"])
     macro.update(AGES[age].get(kind, {}))
     basemesh = HumanService.create_human(mask_helpers=True, detailed_helpers=True, extra_vertex_groups=True, feet_on_ground=True, scale=0.1, macro_detail_dict=macro)
+    # The base face's own targets (kept as shape keys: the fitted meshes and faces.record see them).
+    for name, weight in EYE_RELAX[kind]:
+        for side in "lr":
+            TargetService.load_target(basemesh, TargetService.target_full_path(f"{side}-{name}"), weight=weight, name=f"base_{side}-{name}")
     HumanService.add_builtin_rig(basemesh, "game_engine")
     proxy = HumanService.add_mhclo_asset(data(spec["proxy"]), basemesh, asset_type="Proxymeshes", subdiv_levels=0, material_type="GAMEENGINE")
-    for asset_type, rel in (("Eyes", COMMON["eyes"]), ("Eyebrows", spec["eyebrows"]), ("Eyelashes", COMMON["eyelashes"]), ("Clothes", COMMON["shoes"])):
+    brows = [("Eyebrows", f"eyebrows/{b}/{b}.mhclo") for b, _density in spec["eyebrows"]]
+    for asset_type, rel in [("Eyes", COMMON["eyes"])] + brows + [("Eyelashes", COMMON["eyelashes"]), ("Clothes", COMMON["shoes"])]:
         HumanService.add_mhclo_asset(data(rel), basemesh, asset_type=asset_type, subdiv_levels=0, material_type="GAMEENGINE")
     hair_styles = {} if KEEPER else {k: v for k, v in spec["hair"].items() if not UMPIRE or k in UMPIRE_HAIR}
     for style, name in hair_styles.items():
@@ -918,9 +934,10 @@ def colour_images(o):
                     yield n.image
 
 
-def grey_hair(rig):
+def grey_hair(rig, kind):
     """Hair and eyebrows in grey (averaging 0.75 where there is hair), so the game can colour them
     for each player: its colour times this grey."""
+    density = dict(KINDS[kind]["eyebrows"])
     done = set()
     for o in rig.children:
         if o.type != "MESH" or not (o.name.startswith("hair_") or "eyebrow" in o.name):
@@ -929,6 +946,18 @@ def grey_hair(rig):
             if img.name in done:
                 continue
             px = pixels(img)
+            if "eyebrow" in o.name:
+                # The brows: one even grey, the strands are in the alpha alone. Their maps are
+                # nearly black (a mean of 0.01-0.04), so brought up to 0.75 like the hair most
+                # strands came out white and the faint ones stayed black: drawn blended, those
+                # gave every brow a dark rim and dark strands, whatever the player's colour.
+                # Drawn blended over the skin, MakeHuman's soft strands came out faint (the
+                # men's nearly gone at a few metres): their cover made denser, 1 - (1 - a)^k.
+                k = next((d for b, d in density.items() if b in o.name), 1.0)
+                px[:, 0] = px[:, 1] = px[:, 2] = 0.75
+                px[:, 3] = 1 - (1 - px[:, 3]) ** k
+                done.add(replace_image(img, px, img.name + "_grey").name)
+                continue
             lum = px[:, :3] @ [0.3, 0.59, 0.11]
             hair = px[:, 3] > 0.5
             mean = float(lum[hair].mean() if hair.any() else lum.mean())
@@ -1669,7 +1698,7 @@ def main():
     for o in bpy.context.scene.collection.objects:
         if o.name.startswith("kit_") and o.parent is None:
             o.parent = rig
-    grey_hair(rig)
+    grey_hair(rig, a.kind)
     skin_base(rig, body)
     # Colour in the cheeks; the skin base from the face alone (faces.py).
     faces.warm_skin(rig, body, colour_images, pixels, replace_image)

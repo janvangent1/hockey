@@ -886,6 +886,7 @@ export class Rig {
         beard: look.beard,
         face: look.face,
         brows: look.brows,
+        browShape: look.browShape,
         eyes: look.eyes,
         glove: gk ? undefined : look.glove,
         keeper: gk,

@@ -10,6 +10,8 @@ import { category } from './category'
 
 export type HairStyle = 'buzzed' | 'parted' | 'long' | 'curly' | 'ponytail' | 'bun' | 'buns'
 export type Beard = 'stubble' | 'mustache' | 'beard'
+/** The realistic women's brows: thin and softly arched (the default), or fuller. */
+export type BrowShape = 'thin' | 'full'
 
 /**
  * The face shapes of the realistic model (tools/blender/faces.py), each about -1 to 1 (0: the base
@@ -24,7 +26,7 @@ export type Face = Partial<Record<FaceAxis, number>>
 
 /** Iris colours: the realistic model's own brown, or one of these (linear-ish albedo, hex). */
 export type EyeColor = 'brown' | 'hazel' | 'green' | 'grey' | 'blue'
-export const EYE_COLORS: Record<EyeColor, number> = { brown: 0x4a2c18, hazel: 0x7a5a30, green: 0x5f7148, grey: 0x7c8a94, blue: 0x5a82ad }
+export const EYE_COLORS: Record<EyeColor, number> = { brown: 0x5c3a22, hazel: 0x7a5a30, green: 0x5f7148, grey: 0x7c8a94, blue: 0x5a82ad }
 const EYE_MIX: EyeColor[] = ['brown', 'brown', 'brown', 'hazel', 'blue', 'grey', 'green', 'brown', 'blue', 'hazel']
 
 export interface Look {
@@ -37,6 +39,8 @@ export interface Look {
   face?: Face
   /** Eyebrow colour, when it differs from the hair (e.g. blond hair, darker brows). */
   brows?: number
+  /** The brows' shape (realistic women's model; default thin). */
+  browShape?: BrowShape
   /** Iris colour (realistic model; default brown). */
   eyes?: EyeColor
   /** A padded glove on the left (top) hand, in this colour (realistic model, field players). */

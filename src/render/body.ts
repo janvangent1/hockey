@@ -4,7 +4,7 @@ import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js'
 import * as SkeletonUtils from 'three/examples/jsm/utils/SkeletonUtils.js'
 import { mergeParts } from './merge'
 import { RoundedBoxGeometry } from 'three/examples/jsm/geometries/RoundedBoxGeometry.js'
-import type { Beard, EyeColor, Face, HairStyle } from '../sim/looks'
+import type { Beard, BrowShape, EyeColor, Face, HairStyle } from '../sim/looks'
 import { glowing } from './glow'
 import { dressReal, loadReal, loadRealLod, type RealPart, type RealTemplate } from './realbody'
 import { mergeLodBody } from './lodmerge'
@@ -321,6 +321,7 @@ export interface BodyLook {
   /** Realistic model: the face shape and the eyebrow colour (see looks.ts). */
   face?: Face
   brows?: number
+  browShape?: BrowShape
   eyes?: EyeColor
   glove?: number
   keeper: boolean
