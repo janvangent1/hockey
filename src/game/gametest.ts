@@ -19,6 +19,36 @@ import { Album, KEEPER_SAVES, MatchWatch, stickersForGoals, stickersForMatch, st
 import { defaultSources, fixSources, LocalPlay } from './local-play'
 import { AutoQuality, bodyDetail, FAR_LOD_LEVEL, LOD_FAR, LOD_LEVEL, LOD_NEAR, MAX_QUALITY_LEVEL, ultraCost, ultraPixelRatio } from '../render/quality'
 import { againstComputer, canStart, lineup, type RoomView } from '../net/net'
+import { LoadProgress, type LoadStep } from './loading'
+
+/** The loading line (game/loading.ts): always moving, never at a step's end before it ends. */
+function loadingChecks(failures: string[]): void {
+  const steps: LoadStep[] = [
+    { id: 'a', text: 'A', expectMs: 1000, parts: { files: 0.8 } },
+    { id: 'b', text: 'B', expectMs: 3000, parts: { x: 0.5 } },
+  ]
+  const p = new LoadProgress(steps)
+  p.begin('a', 0)
+  const early = p.at(100).fraction
+  const later = p.at(5000).fraction
+  check('loading: a step creeps on with time but stays short of its end', early > 0 && later > early && later < 0.25 && p.at(5000).text === 'A', failures, `${early} ${later}`)
+  p.part('a', 'files', 1)
+  const counted = p.at(5000).fraction
+  check('loading: counted parts move it on, still short of the end', counted > later && counted < 0.25, failures, String(counted))
+  p.part('a', 'files', 0.2)
+  check('loading: it never goes back', p.at(5000).fraction === counted, failures)
+  p.begin('b', 6000)
+  const b = p.at(6000)
+  check('loading: the next step starts where the last one ended', Math.abs(b.fraction - 0.25) < 1e-9 && b.text === 'B', failures, String(b.fraction))
+  check('loading: a long-overdue step is still not finished', p.at(600_000).fraction < 1, failures)
+  p.end('b', 9000)
+  check('loading: done is all of it', p.at(9000).fraction === 1, failures)
+  check('loading: the durations are remembered', JSON.stringify(p.durations()) === '{"a":6000,"b":3000}', failures, JSON.stringify(p.durations()))
+  // The next visit: the steps share the line as they took the time last visit.
+  const again = new LoadProgress(steps, { a: 1000, b: 1000 })
+  again.begin('b', 0)
+  check('loading: remembered durations set the shares', Math.abs(again.at(0).fraction - 0.5) < 1e-9, failures, String(again.at(0).fraction))
+}
 
 /** Online rooms: when the maker can start, and who plays against whom. */
 function roomChecks(failures: string[]): void {
@@ -61,6 +91,7 @@ export function runGameTests(): string[] {
     periodTitles(failures)
     qualityChecks(failures)
     roomChecks(failures)
+    loadingChecks(failures)
   } catch (err) {
     failures.push(`exception: ${err instanceof Error ? err.message : String(err)}`)
   } finally {

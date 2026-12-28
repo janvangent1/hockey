@@ -721,7 +721,7 @@ export class Hud {
       return
     }
     box.style.display = 'flex'
-    fill.style.width = `${Math.round(fraction * 100)}%`
+    fill.style.transform = `scaleX(${fraction.toFixed(3)})`
     label.textContent = text ?? `Spelers laden… ${Math.round(fraction * 100)}%`
     for (const b of buttons) b.disabled = true
   }

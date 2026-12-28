@@ -1032,11 +1032,23 @@ body.training .status {
   overflow: hidden;
 }
 
+/*
+ * The fill grows by scaling (main.ts sets it a few times a second), without an animation of its
+ * own: anything that keeps moving on screen has the browser compose the whole page again every
+ * frame, and while loading that took time from the graphics programs being prepared beside it (the
+ * scenery step took some 2 s longer at 3440x1440 in tests with a light running along the bar).
+ */
 #menu .lfill2 {
   height: 100%;
-  width: 0%;
+  width: 100%;
+  transform: scaleX(0);
+  transform-origin: left;
   background: linear-gradient(90deg, #6cc0f0, #ffe08a);
-  transition: width 0.2s;
+}
+
+#menu .loading span {
+  /* The percentage doesn't shift the text as its digits change. */
+  font-variant-numeric: tabular-nums;
 }
 
 #menu button:disabled {
