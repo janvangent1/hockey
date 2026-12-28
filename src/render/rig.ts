@@ -6,7 +6,7 @@ import type { SimEvent } from '../sim/events'
 import { rules } from '../sim/category'
 import type { Player } from '../sim/types'
 import type { OpponentTeam } from '../sim/teams'
-import { ModelBody, type BodyTemplate } from './body'
+import { ModelBody, type BodyPose, type BodyTemplate } from './body'
 import { FLUO, FLUO_GEAR, FLUO_KITS, fluoMat, glowing, STICKERS } from './glow'
 import { lookOf } from '../sim/looks'
 import { mergeParts } from './merge'
@@ -539,9 +539,15 @@ export class Rig {
   private hipH: number
   private readonly handT = [new THREE.Vector3(), new THREE.Vector3()] as [THREE.Vector3, THREE.Vector3]
   private readonly shaftT = new THREE.Vector3()
-  /** Extra forward bend so the model's shorter arms reach the stick, and the lean last posed. */
+  /**
+   * Extra forward bend so the model's shorter arms reach the stick; the lean and the hips' place
+   * (player-local) of the last pose put on the body, which its shoulders (ModelBody.shoulders) are
+   * from. (Off camera the body isn't posed for a while, see `finishPose`.)
+   */
   private reachLean = 0
   private posedLean = 0
+  private readonly posedHip = new THREE.Vector3(0, HIP_H, 0)
+  private readonly shoulder = new THREE.Vector3()
   private readonly gripT: [number, number] = [1, 1]
   private readonly footT = [new THREE.Vector3(), new THREE.Vector3()] as [THREE.Vector3, THREE.Vector3]
   private readonly footPitch: [number, number] = [0, 0]
@@ -623,6 +629,12 @@ export class Rig {
   private easy = 0
   /** Seconds this rig has been animated (the waiting players' own rhythm). */
   private idleT = 0
+  /**
+   * The body's pose worked out by `update`, put on the bones by `finishPose` once the camera of
+   * this frame is known (only for figures it may show, see Actors.pose).
+   */
+  private bodyPose: BodyPose | null = null
+  private posePending = false
 
   constructor(p: Player, opp: OpponentTeam, template: BodyTemplate | null = null) {
     this.who = identityOf(p)
@@ -1393,7 +1405,8 @@ export class Rig {
     if (this.body && this.oneHand < 0.5) {
       // The model's arms are shorter than the simple rig's: tilt the stick (blade stays put)
       // until the top hand's fist, just below the end of the shaft, is within reach.
-      const shoulder = this.body.shoulders[0]
+      // (The left shoulder of the last pose, moved with the hips since.)
+      const shoulder = this.shoulder.copy(this.body.shoulders[0]).sub(this.posedHip).add(this.P)
       const reach = this.body.armReach * 0.95
       const fistLen = STICK_LEN - TOP_GRIP
       for (let i = 0; i < 8; i++) {
@@ -1564,20 +1577,28 @@ export class Rig {
     }
 
     if (this.body) {
-      this.body.pose(this.frame, {
-        hip: this.P,
-        lean: spineLean + this.reachLean,
-        yaw: spineYaw,
-        tilt: spineTilt,
-        headYaw: this.headYaw,
-        hands: this.handT,
-        feet: this.footT,
-        footPitch: this.footPitch,
-        shaft: this.shaftT,
-        grip: this.gripT,
-        palms: this.palmT,
-      })
+      // (The vectors and arrays are this rig's own, kept until the next update.)
+      const bp = (this.bodyPose ??= { hip: this.P, lean: 0, yaw: 0, tilt: 0, headYaw: 0, hands: this.handT, feet: this.footT, footPitch: this.footPitch, shaft: this.shaftT, grip: this.gripT, palms: this.palmT })
+      bp.lean = spineLean + this.reachLean
+      bp.yaw = spineYaw
+      bp.tilt = spineTilt
+      bp.headYaw = this.headYaw
+      this.posePending = true
     }
+  }
+
+  /**
+   * Put the pose of the last `update` on the body's bones: the costly part of posing (the body's
+   * IK and its bone matrices). Left out for a figure the camera can't see (Actors.pose), so
+   * everything else (timers, stride, actions, smoothing) still runs every frame and the figure
+   * is right the moment it comes into view.
+   */
+  finishPose(): void {
+    if (!this.posePending || !this.body || !this.bodyPose) return
+    this.posePending = false
+    this.body.pose(this.frame, this.bodyPose)
+    this.posedLean = this.bodyPose.lean
+    this.posedHip.copy(this.P)
   }
 
   /**
@@ -1732,24 +1753,26 @@ export class Rig {
       const low = this.tgt.copy(this.H).addScaledVector(_dir, -(STICK_LEN - TOP_GRIP - 0.1))
       const lowReach = body.armReach * 0.92
       const fits = (extra: number) => {
-        // Turn each shoulder about the hips by the change in lean since the last pose.
+        // Turn each shoulder about the hips by the change in lean since the last pose (and move
+        // it with the hips: after a while off camera they may be somewhere else).
         const d = spineLean + extra - this.posedLean
         const c = Math.cos(d)
         const s = Math.sin(d)
+        const was = this.posedHip
         for (let i = 0; i < 2; i++) {
           const sh = body.shoulders[i]
-          const rx = sh.x - this.P.x
-          const ry = sh.y - this.P.y
+          const rx = sh.x - was.x
+          const ry = sh.y - was.y
           const x = this.P.x + rx * c + ry * s
           const y = this.P.y - rx * s + ry * c
-          if (i === 0 ? Math.hypot(x - this.H.x, y - this.H.y, sh.z - this.H.z) > topFar : Math.hypot(x - low.x, y - low.y, sh.z - low.z) > lowReach) return false
+          const z = sh.z - was.z + this.P.z
+          if (i === 0 ? Math.hypot(x - this.H.x, y - this.H.y, z - this.H.z) > topFar : Math.hypot(x - low.x, y - low.y, z - low.z) > lowReach) return false
         }
         return true
       }
       while (want < MAX_REACH_LEAN && !fits(want)) want = Math.min(MAX_REACH_LEAN, want + 0.05)
     }
     this.reachLean += (want - this.reachLean) * (dt === 0 ? 1 : Math.min(1, dt * 8))
-    this.posedLean = spineLean + this.reachLean
   }
 
   /** The stick heel in world space (where the ball sits while dribbling). */

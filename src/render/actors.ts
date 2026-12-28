@@ -20,6 +20,7 @@ import { GoalFx } from './goalfx'
 import { BallTrail } from './trail'
 import { BALL_EMISSIVE, BALL_R, ballMesh } from './ball'
 import { Umpire } from './umpire'
+import { FIGURE_CENTER_Y, FIGURE_RADIUS, skipMatricesWhileHidden } from './cull'
 
 /*
  * Everything that moves on the field, drawn from the match each frame: the players (rig.ts), the
@@ -57,6 +58,15 @@ const _s = new THREE.Vector3()
 const _up = new THREE.Vector3(0, 1, 0)
 /** Shadow stand-ins made per frame at most (shadowproxy.ts; the first of a kind merges its geometry). */
 const NEW_PROXIES_PER_FRAME = 4
+/**
+ * The top of a figure's sphere (cull.ts), for the length of its shadow; and a margin round the
+ * shadow (m) for its soft edge.
+ */
+const FIGURE_TOP = FIGURE_CENTER_Y + FIGURE_RADIUS
+const SHADOW_EDGE = 0.5
+const _frustum = new THREE.Frustum()
+const _viewProj = new THREE.Matrix4()
+const _centre = new THREE.Vector3()
 
 export class Actors {
   private readonly rigs: Rig[]
@@ -200,6 +210,7 @@ export class Actors {
       this.stickOf.set(rig, stick)
     }
     rig.root.matrixAutoUpdate = false
+    skipMatricesWhileHidden(rig.root)
     this.scene.add(rig.root)
     return rig
   }
@@ -368,6 +379,7 @@ export class Actors {
     this.template = template
     // Two umpires, one on each side-line, each looking after one half.
     this.umpires = [new Umpire(template, this.scene, 1, -0.18, 0.87), new Umpire(template, this.scene, -1, -0.87, 0.18)]
+    for (const u of this.umpires) skipMatricesWhileHidden(u.root)
     match.players.forEach((p, i) => {
       this.dropRig(this.rigs[i])
       this.rigs[i] = this.makeRig(p)
@@ -526,6 +538,9 @@ export class Actors {
       if (sunShadows) this.blobs.add(SUN_SHADOW, this.sunShadow, _m.compose(rig.root.position, _q, _s))
 
       const isMe = p.index === match.controlled
+      // Always posed (see `pose`): the players people steer (their aim arrow reaches further than
+      // the figure) and the one with the ball.
+      this.mustPose[i] = isMe || ball.carrier === i || match.others.some((h) => h.controlled === i)
       const charging = isMe && (match.charging || match.passCharging)
       // The arrow shows where the ball will go: with the ball, while charging, and when taking a set piece.
       rig.aim.visible = isMe && (p.hasBall || charging || match.isTaking(i))
@@ -636,6 +651,60 @@ export class Actors {
       u.body.setDetail(d2 < this.detailRange * this.detailRange)
       this.shadowProxy(u.body, u.model, 'umpire', d2)
       u.root.userData[SUNLIT] = this.sunAt(u.root.position.x, CHEST, u.root.position.z)
+    }
+  }
+
+  /** Per player: posed whether the camera sees them or not (set in `sync`). */
+  private readonly mustPose: boolean[] = []
+  /** Pose every figure, also those off camera (for comparing). */
+  poseAll = false
+
+  /**
+   * After `sync`, once this frame's camera is set: put the poses on the bodies of the figures the
+   * camera may show, and hide the others. In close cameras (the line-up, a celebration, replays)
+   * most of the 24 figures are off screen, and posing a body (its IK and some 65 bone matrices)
+   * is most of what a figure costs. A figure counts as seen when the sphere that holds any pose
+   * (cull.ts), or its shadow on the turf, reaches into the view; hidden, it is not drawn in any
+   * pass (nor its shadow), and three leaves its matrices alone (cull.ts skipMatricesWhileHidden).
+   * Everything else about it went on in `sync` (its place, stride, actions, smoothing), so it is
+   * posed right in the frame it comes into view.
+   */
+  pose(camera: THREE.Camera): void {
+    camera.updateMatrixWorld()
+    _viewProj.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse)
+    _frustum.setFromProjectionMatrix(_viewProj, camera.coordinateSystem, camera.reversedDepth)
+    // The sun's shadow of the top of the sphere: how far it falls from the figure on the turf.
+    // (A low sun, or none: every figure is posed.)
+    const key = keyLight().dir
+    const shadows = this.level < NO_SHADOW_LEVEL
+    const cull = !this.poseAll && (!shadows || key.y > 0.1)
+    const sx = shadows ? (-key.x / key.y) * FIGURE_TOP : 0
+    const sz = shadows ? (-key.z / key.y) * FIGURE_TOP : 0
+    const half = Math.hypot(sx, sz, FIGURE_CENTER_Y) / 2
+    const radius = shadows ? FIGURE_RADIUS + half + SHADOW_EDGE : FIGURE_RADIUS
+    /** The figure at (x, z), or its shadow, may be in view. */
+    const seen = (x: number, z: number) => {
+      // A sphere round the figure and its shadow: centred halfway from the figure's centre to
+      // the shadow's end, it holds the figure's sphere and every point of the shadow.
+      if (shadows) _centre.set(x + sx / 2, FIGURE_CENTER_Y / 2, z + sz / 2)
+      else _centre.set(x, FIGURE_CENTER_Y, z)
+      // Only the four sides of the view (not its near and far ends).
+      const planes = _frustum.planes
+      for (let i = 0; i < 4; i++) if (planes[i].distanceToPoint(_centre) < -radius) return false
+      return true
+    }
+    for (let i = 0; i < this.rigs.length; i++) {
+      const rig = this.rigs[i]
+      // (Benched players are out of the scene, see `sync`.)
+      if (!rig?.root.parent) continue
+      const show = !cull || this.mustPose[i] === true || seen(rig.root.position.x, rig.root.position.z)
+      rig.root.visible = show
+      if (show) rig.finishPose()
+    }
+    for (const u of this.umpires) {
+      const show = !cull || seen(u.root.position.x, u.root.position.z)
+      u.root.visible = show
+      if (show) u.finishPose()
     }
   }
 

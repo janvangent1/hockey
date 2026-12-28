@@ -1694,6 +1694,10 @@ function drawFrame(now: number): void {
   post.focus = closeCamera ? camera.focusDistance() : null
   post.idle = g.menuMode !== null
   actors.setCamera(camera.camera.position)
+  // The bodies are posed now that this frame's camera is known: only those it may show.
+  const tp = performance.now()
+  actors.pose(camera.camera)
+  const posingMs = performance.now() - tp
   world.update(dt, shown, camera.camera)
   hud.update(match, controls.lastDevice, controls.padConnected)
   const t1 = performance.now()
@@ -1706,7 +1710,7 @@ function drawFrame(now: number): void {
   }
   shown.endRender()
   const t2 = performance.now()
-  perf.report(now, frameMs, t1 - t0, t2 - t1, playersMs)
+  perf.report(now, frameMs, t1 - t0, t2 - t1, playersMs + posingMs)
   qualityTick()
   if (g.menuMode === null) quality.sample(now, frameMs, post.gpu.ms)
 }

@@ -9,8 +9,10 @@ import * as THREE from 'three'
  */
 
 /** Centre of the sphere above the root (m) and its radius (m). */
-const CENTER_Y = 1
-const RADIUS = 2.2
+export const FIGURE_CENTER_Y = 1
+export const FIGURE_RADIUS = 2.2
+const CENTER_Y = FIGURE_CENTER_Y
+const RADIUS = FIGURE_RADIUS
 
 const _rel = new THREE.Matrix4()
 const _inv = new THREE.Matrix4()
@@ -31,4 +33,17 @@ export function cullAsFigure(root: THREE.Object3D): void {
     mesh.boundingSphere = new THREE.Sphere(new THREE.Vector3(0, CENTER_Y, 0).applyMatrix4(_rel), RADIUS * scale)
     mesh.frustumCulled = true
   })
+}
+
+/**
+ * While `root` is hidden, three.js leaves its matrices alone. It recomputes the world matrix of
+ * every object in the scene each frame, hidden or not: for a figure that is about 65 bones. A
+ * figure off camera (Actors.pose) is hidden and not posed, so that work is wasted; its matrices
+ * are brought up to date again in the frame it is shown.
+ */
+export function skipMatricesWhileHidden(root: THREE.Object3D): void {
+  const update = root.updateMatrixWorld
+  root.updateMatrixWorld = function (this: THREE.Object3D, force?: boolean) {
+    if (this.visible) update.call(this, force)
+  }
 }
