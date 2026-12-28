@@ -7,6 +7,8 @@
  * Without --url it serves the built game (dist/, run `npm run build` first) on a free port. With
  * --url it opens that address instead, e.g. the Vite dev server: --url http://localhost:5173/
  *
+ * --query 'a=1&b' adds these to the address (e.g. --query renderer=webgl on the built game).
+ *
  * Light by default: the address gets ?kwaliteit=6&fps=30 (the flat lighting, nearly the lowest quality, at most 30 drawn frames
  * a second) unless --full is given or the address already sets them. Not ?simpel: the simple
  * players are hundreds of separate parts and take about twice as long to draw as the 3D models.
@@ -20,6 +22,13 @@
  *
  * --init FILE runs the script in FILE in the page before any of its own (e.g. tools/gpumem.js, which
  * keeps count of what WebGPU puts on the graphics card: window.gpuMemory()).
+ *
+ * --record DIR records what the screen shows from the moment the page opens until the last step
+ * (the browser's own screencast, every composited frame as a JPEG, at most 960 pixels wide) into
+ * DIR, named by milliseconds since the page was opened; with timeline.json beside them: the loading
+ * line's text and bar each time it changes, and the main thread's long tasks (over 50 ms). For
+ * catching what the player sees while loading (a frozen bar, a picture that jumps). Encoding the
+ * frames costs the browser some work: time the loading itself without it.
  *
  * --mobile acts as a phone: the --size viewport (e.g. --size 390x844 or 844x390), sharp pixels and a
  * touch screen, so the game shows its touch layout. A --click is then a tap.
@@ -45,7 +54,7 @@
  * folder are removed, and the script checks that none of its processes are left.
  */
 import { spawn, execFileSync } from 'node:child_process'
-import { existsSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { createServer } from 'node:http'
 import { availableParallelism, tmpdir } from 'node:os'
 import { dirname, extname, join, normalize, resolve } from 'node:path'
@@ -69,7 +78,7 @@ const VRAM_START = process.argv.includes('--vram') ? vram() : null
 
 // ------------------------------------------------------------------ arguments
 
-const opts = { url: '', full: false, uncapped: false, size: '1280x720', mobile: false, allowSoftware: false, seed: '', init: '', steps: [] }
+const opts = { url: '', full: false, uncapped: false, size: '1280x720', mobile: false, allowSoftware: false, seed: '', init: '', record: '', query: '', steps: [] }
 const STEP_ARGS = new Set(['--wait', '--click', '--key', '--eval', '--shot', '--measure', '--profile', '--vram'])
 {
   const argv = process.argv.slice(2)
@@ -86,6 +95,8 @@ const STEP_ARGS = new Set(['--wait', '--click', '--key', '--eval', '--shot', '--
     else if (a === '--mobile') opts.mobile = true
     else if (a === '--seed') opts.seed = value()
     else if (a === '--init') opts.init = value()
+    else if (a === '--record') opts.record = value()
+    else if (a === '--query') opts.query = value()
     else if (a === '--uncapped') opts.uncapped = true
     else if (STEP_ARGS.has(a)) opts.steps.push([a.slice(2), value()])
     else if (a === '--help' || a === '-h') {
@@ -202,6 +213,8 @@ class Page {
     this.id = 0
     this.pending = new Map()
     this.problems = []
+    /** Event handlers by DevTools method name (one each). */
+    this.listeners = new Map()
     ws.addEventListener('message', (e) => {
       const m = JSON.parse(e.data)
       if (m.id && this.pending.has(m.id)) {
@@ -209,6 +222,8 @@ class Page {
         this.pending.delete(m.id)
         if (m.error) reject(new Error(`${m.error.message}`))
         else resolve(m.result)
+      } else if (m.method && this.listeners.has(m.method)) {
+        this.listeners.get(m.method)(m.params)
       } else if (m.method === 'Runtime.exceptionThrown') {
         const d = m.params.exceptionDetails
         this.report(`exception: ${d.exception?.description ?? d.text}`)
@@ -234,6 +249,27 @@ class Page {
     return r.result.value
   }
 }
+
+/** --record: the loading line's text and bar as they change, and the long tasks, in window.__timeline. */
+const RECORD_TIMELINE = `(() => {
+  const t = (window.__timeline = { loading: [], longTasks: [] })
+  try {
+    new PerformanceObserver((list) => {
+      for (const e of list.getEntries()) t.longTasks.push([Math.round(e.startTime), Math.round(e.duration)])
+    }).observe({ type: 'longtask', buffered: true })
+  } catch {}
+  let last = ''
+  const look = () => {
+    const box = document.querySelector('[data-loading]')
+    const fill = document.querySelector('.lfill2')
+    const text = document.querySelector('[data-loadtext]')
+    if (box && fill && text) {
+      const now = box.style.display === 'none' ? 'done' : text.textContent + ' | ' + (fill.style.transform || fill.style.width)
+      if (now !== last) t.loading.push([Math.round(performance.now()), (last = now)])
+    }
+  }
+  new MutationObserver(look).observe(document, { subtree: true, childList: true, attributes: true, characterData: true })
+})()`
 
 const KEYS = {
   Enter: { code: 'Enter', keyCode: 13, text: '\r' }, Escape: { code: 'Escape', keyCode: 27 }, Tab: { code: 'Tab', keyCode: 9 },
@@ -320,6 +356,7 @@ async function main() {
     url = `http://127.0.0.1:${server.address().port}/`
   }
   const u = new URL(url)
+  for (const [k, v] of new URLSearchParams(opts.query)) u.searchParams.set(k, v)
   if (!opts.full) for (const [k, v] of Object.entries(LIGHT)) if (!u.searchParams.has(k)) u.searchParams.set(k, v)
   // "simpel=" works, but "?simpel" reads better in the log.
   url = u.toString().replace(/([?&]simpel)=(?=&|$)/, '$1')
@@ -362,7 +399,22 @@ async function main() {
     await page.send('Page.addScriptToEvaluateOnNewDocument', { source })
   }
   if (opts.init) await page.send('Page.addScriptToEvaluateOnNewDocument', { source: readFileSync(opts.init, 'utf8') })
+  let opened = 0
+  let frames = 0
+  if (opts.record) {
+    mkdirSync(opts.record, { recursive: true })
+    await page.send('Page.addScriptToEvaluateOnNewDocument', { source: RECORD_TIMELINE })
+    page.listeners.set('Page.screencastFrame', ({ data, sessionId }) => {
+      void page.send('Page.screencastFrameAck', { sessionId }).catch(() => {})
+      if (!opened) return
+      const ms = Math.round(performance.now() - opened)
+      writeFileSync(join(opts.record, `${String(ms).padStart(6, '0')}.jpg`), Buffer.from(data, 'base64'))
+      frames++
+    })
+    await page.send('Page.startScreencast', { format: 'jpeg', quality: 70, maxWidth: 960, maxHeight: 960, everyNthFrame: 1 })
+  }
   console.log(`open ${url}`)
+  opened = performance.now()
   await page.send('Page.navigate', { url })
   for (let i = 0; i < 120; i++) {
     await sleep(250)
@@ -392,6 +444,13 @@ async function main() {
       writeFileSync(value, Buffer.from(data, 'base64'))
       console.log(`screenshot: ${resolve(value)}`)
     }
+  }
+  if (opts.record) {
+    await page.send('Page.stopScreencast').catch(() => {})
+    const timeline = await page.eval('window.__timeline ?? null').catch(() => null)
+    // The page's clock starts at its navigation, a few ms after `opened`: close enough.
+    writeFileSync(join(opts.record, 'timeline.json'), JSON.stringify(timeline, null, 1))
+    console.log(`recorded ${frames} frames and the timeline into ${resolve(opts.record)}`)
   }
   if (page.problems.length) console.log(`${page.problems.length} error(s)/warning(s) on the page`)
   ws.close()
