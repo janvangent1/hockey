@@ -159,6 +159,79 @@ const canvas = hud.canvas()
 const vignette = document.createElement('div')
 vignette.className = 'vignette'
 canvas.insertAdjacentElement('afterend', vignette)
+/*
+ * A still of the last picture, over the 3D view and under the vignette and the menu: up while the
+ * start check switches levels behind it (resolution, shadows, a rebuilt stadium: the picture jumped
+ * at each switch) and while the realistic scenery replaces the simpler one, then faded out once the
+ * new picture is on screen (style.css). Copied from the canvas straight after a picture was drawn,
+ * in the same task: later the browser may have handed that picture on and cleared it. Its memory
+ * (the canvas's own size, e.g. 31 MB at ultra at 3440x1440) is given back once it has faded.
+ */
+const still = document.createElement('canvas')
+still.className = 'still'
+canvas.insertAdjacentElement('afterend', still)
+let stillUp = false
+let stillFree = 0
+/** A picture has been drawn (before that the view is empty: nothing to keep). */
+let drawnOnce = false
+/** Put up a still of the picture just drawn; false when none could be taken. */
+function showStill(): boolean {
+  if (!drawnOnce) return false
+  try {
+    window.clearTimeout(stillFree)
+    if (still.width !== canvas.width || still.height !== canvas.height) {
+      still.width = canvas.width
+      still.height = canvas.height
+    }
+    const ctx = still.getContext('2d')
+    if (!ctx) return false
+    ctx.drawImage(canvas, 0, 0)
+  } catch (err) {
+    console.warn('No still of the picture; the view shows what is drawn meanwhile.', err)
+    return false
+  }
+  still.classList.add('on')
+  stillUp = true
+  return true
+}
+function hideStill(): void {
+  if (!stillUp) return
+  stillUp = false
+  still.classList.remove('on')
+  stillFree = window.setTimeout(() => {
+    still.width = 0
+    still.height = 0
+  }, 800)
+}
+/** Waiting to run straight after the next picture, with a still of it up (see stillThen). */
+const stillWaiting: Array<() => void> = []
+let stillWaitUntil = 0
+/** The still put up for the scenery's rebuild goes once the new stadium has been drawn. */
+let uncoverWhenDrawn = false
+/**
+ * Run `then` straight after the next picture with a still of it up; at once when nothing is on
+ * screen yet, and without a still if no picture comes within half a second (programs prepared).
+ */
+function stillThen(then: () => void): void {
+  if (!drawnOnce) return then()
+  stillWaiting.push(then)
+  stillWaitUntil = performance.now() + 500
+}
+/** Each picture, straight after it was drawn. */
+function afterPicture(): void {
+  if (!drawnOnce) {
+    // The first picture fades in over the page's dark background (style.css), not all at once.
+    drawnOnce = true
+    canvas.classList.add('shown')
+  }
+  if (stillWaiting.length) {
+    showStill()
+    for (const then of stillWaiting.splice(0)) then()
+  } else if (uncoverWhenDrawn && !holdPicture()) {
+    uncoverWhenDrawn = false
+    hideStill()
+  }
+}
 // Computers with a separate graphics card: ask for that one rather than the chip built into the
 // processor (browsers on laptops with both otherwise often pick the weaker, energy-saving one).
 // WebGPU where the browser has it (chosen in boot.ts, see render/gfx.ts), otherwise WebGL. Both
@@ -405,6 +478,7 @@ function finishLoading(): void {
   if (loadingDone) return
   loadingDone = true
   hud.setLoading(null)
+  hideStill()
 }
 // The rigged player model loads in the background; until then the simple players are shown.
 // Add ?simpel to the address to keep the simple players (for slow computers or comparing).
@@ -421,7 +495,14 @@ if (!new URLSearchParams(location.search).has('simpel')) {
       // Then the realistic crowd and scenery (render/props.ts): the stadium is built again with them.
       if (REALISTIC) {
         loadProps()
-          .then(() => rebuildWorld(match.opponent))
+          .then(() => {
+            // The simpler stadium on screen (WebGL draws it while WebGPU still prepares) gives way
+            // to the realistic one behind a still of the last picture, which fades once that is drawn.
+            stillThen(() => {
+              rebuildWorld(match.opponent)
+              uncoverWhenDrawn = true
+            })
+          })
           .catch((err) => console.error('Realistic scenery could not be loaded, keeping the simple one.', err))
           .finally(() => (loaded = true))
       } else loaded = true
@@ -1199,6 +1280,7 @@ const checkCamera = new MatchCamera()
 const onStartMenu = () => g.menuMode === 'start' && online.role === null && !racket.active
 function startCheck(): void {
   checkStarted = true
+  uncoverWhenDrawn = false
   if (quality.locked || quality.manual || new URLSearchParams(location.search).has('geenmeting') || !onStartMenu()) {
     finishLoading()
     return
@@ -1208,6 +1290,10 @@ function startCheck(): void {
   const checking = PLAYERS_SHARE + SCENERY_SHARE
   let measured = 0
   showLoading(checking, 'Beeldkwaliteit bepalen…')
+  // The levels it switches between (resolution, shadows, a rebuilt stadium) and its own pictures
+  // stay out of sight: a still of the menu's last picture covers the view until the chosen level
+  // is on screen (startCheck runs straight after a picture, so the canvas still holds it).
+  showStill()
   void calibrate({
     start: Math.max(best, quality.level),
     best,
@@ -1595,7 +1681,10 @@ function drawFrame(now: number): void {
     leaveLesson()
     hud.showLearn('')
     const t1 = performance.now()
-    if (!holdPicture()) post.render()
+    if (!holdPicture()) {
+      post.render()
+      afterPicture()
+    }
     perf.report(now, frameMs, t1 - t0, performance.now() - t1, 0)
     qualityTick()
     if (g.menuMode === null) quality.sample(now, frameMs, post.gpu.ms)
@@ -1727,7 +1816,8 @@ function drawFrame(now: number): void {
     camera.camera.lookAt(p.x + tx, ty, p.z + tz)
   } else if (g.menuMode === 'start' && !role) {
     // Start menu: a drone flying round the ground behind the menu (it stops on slow computers).
-    camera.overview(dt, frameMs)
+    // It waits while a still covers the view, so the picture under it matches when it fades.
+    if (!stillUp) camera.overview(dt, frameMs)
   } else if (match.introAt >= 0 && match.introAt < INTRO.lineTo) {
     camera.intro(match, dt)
     closeCamera = match.introAt >= INTRO.walkTo
@@ -1745,10 +1835,13 @@ function drawFrame(now: number): void {
   world.update(dt, shown, camera.camera)
   hud.update(match, controls.lastDevice, controls.padConnected)
   const t1 = performance.now()
+  // No picture came to take a still of (programs prepared): go on without one.
+  if (stillWaiting.length && performance.now() > stillWaitUntil) for (const then of stillWaiting.splice(0)) then()
   if (!holdPicture()) {
     // Not while the teams walk out either: that is what it prepares for.
     if (everythingDue(performance.now())) drawEverything()
     post.render()
+    afterPicture()
     if (shadeDue && !warming && drawAllAt === Infinity) shadeGround()
     if (loaded && !checkStarted && !drawPending()) startCheck()
   }
