@@ -552,7 +552,7 @@ function finishLoading(): void {
   loadingDone = true
   loading.end('check', performance.now())
   try {
-    localStorage.setItem(LOAD_TIMES_KEY, JSON.stringify({ ...readLoadTimes(), ...loading.durations() }))
+    localStorage.setItem(LOAD_TIMES_KEY, JSON.stringify(loading.remember(readLoadTimes())))
   } catch {
     // (Private browsing without storage: the defaults next time.)
   }

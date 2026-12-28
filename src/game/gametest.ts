@@ -44,6 +44,7 @@ function loadingChecks(failures: string[]): void {
   p.end('b', 9000)
   check('loading: done is all of it', p.at(9000).fraction === 1, failures)
   check('loading: the durations are remembered', JSON.stringify(p.durations()) === '{"a":6000,"b":3000}', failures, JSON.stringify(p.durations()))
+  check('loading: remembered halfway to the last visit', JSON.stringify(p.remember({ a: 2000, c: 5 })) === '{"a":4000,"c":5,"b":3000}', failures, JSON.stringify(p.remember({ a: 2000, c: 5 })))
   // The next visit: the steps share the line as they took the time last visit.
   const again = new LoadProgress(steps, { a: 1000, b: 1000 })
   again.begin('b', 0)

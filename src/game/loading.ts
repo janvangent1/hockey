@@ -104,7 +104,21 @@ export class LoadProgress {
     return { fraction: this.shown, text }
   }
 
-  /** Each finished step's duration (ms), to remember for the next visit. */
+  /**
+   * What to remember for the next visit: each finished step's duration (ms), halfway between this
+   * visit's and the one remembered before, so one slow visit (a first one without the browser's
+   * caches, a start check that tried several levels) doesn't throw the next line out.
+   */
+  remember(before: Record<string, number> | null): Record<string, number> {
+    const out: Record<string, number> = { ...before }
+    for (const [id, ms] of Object.entries(this.durations())) {
+      const old = before?.[id]
+      out[id] = typeof old === 'number' && Number.isFinite(old) ? Math.round((old + ms) / 2) : ms
+    }
+    return out
+  }
+
+  /** Each finished step's duration (ms). */
   durations(): Record<string, number> {
     const out: Record<string, number> = {}
     for (const s of this.steps) if (s.began !== null && s.ended !== null) out[s.spec.id] = Math.round(s.ended - s.began)
