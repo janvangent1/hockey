@@ -56,6 +56,11 @@ function solarTexture(): THREE.CanvasTexture {
 
 /** Width of the Watersportbaan (metres). */
 const WATER_WIDTH = 65
+/**
+ * The ground of the surroundings at night, times this (linear): as the lawn round the stadium
+ * (world.ts: its `surround` goes from #5a7c40 by day to #22301f at night, about 0.15 in linear light).
+ */
+const NIGHT_GROUND = 0.15
 
 /**
  * The second, smaller blue hockey pitch: `len` along x, `wid` across. White border, centre line
@@ -423,6 +428,12 @@ function addSurroundings(
   at: { far: number; hallBack: number; houseLeft: number },
 ): Updatable {
   const { box, concrete, concreteDark, black } = m
+  // At night the light standing for the floodlights reaches everything alike, also the verges,
+  // the road and the far bank 150 m off, which glowed as bright as by day: the ground round the
+  // stadium is darkened (world.ts, the venue's `surround`), and these with it.
+  const nightGround = WEATHER.night ? NIGHT_GROUND : 1
+  // (A photo surface sets its colour again once the photo is in: dim the colour it is given.)
+  const dim = (hex: number) => (nightGround === 1 ? hex : new THREE.Color(hex).multiplyScalar(nightGround).getHex())
   /** A flat strip on the ground, drawn just above it. */
   const flat = (x0: number, x1: number, z0: number, z1: number, mat: THREE.Material, y = 0.005) => {
     const p = new THREE.Mesh(new THREE.PlaneGeometry(x1 - x0, z1 - z0), mat)
@@ -433,7 +444,7 @@ function addSurroundings(
     return p
   }
   const ground = (color: number, roughness = 0.95) => {
-    const mat = std(color, roughness)
+    const mat = std(dim(color), roughness)
     // Laid on top of the big ground plane: keep it from flickering through.
     mat.polygonOffset = true
     mat.polygonOffsetFactor = -2
@@ -457,7 +468,7 @@ function addSurroundings(
     mesh.receiveShadow = true
     return mesh
   }
-  const asphalt = paved(surface('asphalt', { color: 0x6a6d72, tile: 3, roughness: 0.92 }))
+  const asphalt = paved(surface('asphalt', { color: dim(0x6a6d72), tile: 3, roughness: 0.92 }))
   const cycle = ground(0x9c4a3f, 0.9)
   const verge = ground(0x6f9a4a)
   const paint = ground(0xf2f2ee, 0.6)
@@ -494,8 +505,8 @@ function addSurroundings(
     // Realistic (scenery.ts), as on photos of the Watersportbaan: grass banks sloping down into
     // the water, a strip of grey stone along the waterline, the water mirroring the sky and the
     // far bank, with drifting ripples.
-    const lawn = surface('lawn', { color: 0x5b8a4a, tile: 5, roughness: 1, normalScale: 0.6 })
-    const stone = surface('concrete', { color: 0x8f8d86, tile: 2.5 })
+    const lawn = surface('lawn', { color: dim(0x5b8a4a), tile: 5, roughness: 1, normalScale: 0.6 })
+    const stone = surface('concrete', { color: dim(0x8f8d86), tile: 2.5 })
     for (const [x, dir] of [[wx, 1], [bank, -1]] as const) {
       root.add(slope(x, x + dir * 4.4, -0.05, -1.0, lawn))
       root.add(slope(x + dir * 3.2, x + dir * 4.6, -0.6 + 0.02, -1.05 + 0.02, stone))
@@ -516,7 +527,7 @@ function addSurroundings(
   }
   // The far bank: the Zuiderlaan with its trees and parked cars, Sport Vlaanderen, a school, Bleau
   // and the wood (see addFarBank).
-  const farLand = new THREE.Mesh(new THREE.PlaneGeometry(420 - bank, 700), std(0x5b8a4a, 1))
+  const farLand = new THREE.Mesh(new THREE.PlaneGeometry(420 - bank, 700), ground(0x5b8a4a, 1))
   farLand.rotation.x = -Math.PI / 2
   farLand.position.set((bank + 420) / 2, -0.05, 0)
   farLand.receiveShadow = true
@@ -735,7 +746,7 @@ function addSurroundings(
   // outer edge (a few more by the building), a grass kerb, and the road round the halls.
   const pz = at.hallBack - 6
   // Light grey paving, as on the aerial photo (the road is darker asphalt). Strips side by side.
-  const pave = paved(surface('concrete', { color: 0xa9aaa7, tile: 3 }))
+  const pave = paved(surface('concrete', { color: dim(0xa9aaa7), tile: 3 }))
   const x0 = at.houseLeft
   const x1 = PITCH.halfL + 4
   flat(x0, x1, pz + 0.5, pz + 4, verge)
