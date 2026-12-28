@@ -1,9 +1,10 @@
 import * as THREE from 'three'
 import { OWN_MATERIALS } from './realbody'
 import { Match } from '../sim/match'
+import { STICK_REACH } from '../sim/player'
 import { INTRO } from '../sim/ceremony'
 import type { SimEvent } from '../sim/events'
-import { rules } from '../sim/category'
+import { category, rules } from '../sim/category'
 import type { Player } from '../sim/types'
 import type { OpponentTeam } from '../sim/teams'
 import { ModelBody, type BodyTemplate } from './body'
@@ -453,6 +454,11 @@ export function sunShadowTexture(): THREE.CanvasTexture {
 /* ---------------------------------------------------------------- rig */
 
 const STICK_LEN = 0.95
+/**
+ * A child's stick (U10, U12): 34 inches against the adults' 37.5. Measured in the poses' metres
+ * (see ModelBody.size) it is the longer one: a child's stick reaches higher up its body.
+ */
+const CHILD_STICK = 0.865
 /** The top hand's fist centre, this far down from the end of the shaft (a fist is about 9 cm wide). */
 const TOP_GRIP = 0.05
 /** Most the model bends further forward to reach the stick (radians). */
@@ -492,10 +498,10 @@ interface Limb {
   sleeve?: THREE.Mesh
 }
 
-/** Name, shirt number, skin, keeper or not, and boy or girl: what a player's model is made from. */
+/** Name, shirt number, skin, keeper or not, boy or girl, child or adult: what a player's model is made from. */
 export function identityOf(p: Player): string {
   // In fluo the model is dressed again (glow.ts).
-  return `${p.name}#${p.number}#${p.skin}#${p.role === 'GK' ? 'GK' : ''}#${lookOf(p).female ? 'f' : 'm'}#${glowing() ? 'fluo' : ''}`
+  return `${p.name}#${p.number}#${p.skin}#${p.role === 'GK' ? 'GK' : ''}#${lookOf(p).female ? 'f' : 'm'}#${category().age === 'senior' ? '' : 'y'}#${glowing() ? 'fluo' : ''}`
 }
 
 export class Rig {
@@ -537,6 +543,8 @@ export class Rig {
   /** The face mask on the simple shapes (field players only). */
   private mask: THREE.Object3D | null = null
   private hipH: number
+  /** The stick's length (m; a child's is shorter, CHILD_STICK). */
+  private stickLen = STICK_LEN
   private readonly handT = [new THREE.Vector3(), new THREE.Vector3()] as [THREE.Vector3, THREE.Vector3]
   private readonly shaftT = new THREE.Vector3()
   /** Extra forward bend so the model's shorter arms reach the stick, and the lean last posed. */
@@ -884,6 +892,21 @@ export class Rig {
       }
     }
     this.hipH = this.body ? this.body.hipHeight : HIP_H
+    this.fitStick()
+  }
+
+  /**
+   * The body's size against the figure the poses were made for (ModelBody.size): 1 for the adults
+   * and the simple shapes. The pose is worked out in that figure's metres and scaled to the body.
+   */
+  get size(): number {
+    return this.body?.size ?? 1
+  }
+
+  /** The stick for the model's age: a child's is shorter (the stick is drawn scaled to it). */
+  private fitStick(): void {
+    this.stickLen = this.template?.age === 'child' ? CHILD_STICK : STICK_LEN
+    this.stick.scale.setScalar(this.stickLen / STICK_LEN)
   }
 
   /** The model this player is drawn with (the realistic one or its low-poly version), or null for the simple shapes. */
@@ -935,6 +958,7 @@ export class Rig {
     this.body = body
     this.template = t
     this.hipH = body.hipHeight
+    this.fitStick()
     return !made
   }
 
@@ -1153,7 +1177,7 @@ export class Rig {
     // Far enough over that the stretched pads reach where the ball passes.
     const off = Math.min(1.4, Math.max(0.75, (a?.reach ?? 0) + 0.15))
     this.frame.rotation.set(-s * DIVE_ROLL * dv, 0, 0)
-    this.frame.position.set(0, DIVE_LIFT * dv, s * off * dv)
+    this.frame.position.set(0, DIVE_LIFT * dv * this.size, s * off * dv)
     this.frame.updateMatrix()
     this.framed = dv > 0
   }
@@ -1301,7 +1325,9 @@ export class Rig {
       this.lastX = p.x
       this.lastZ = p.z
     }
-    let speed = Math.hypot(this.mvx, this.mvz)
+    // In the poses' metres (see `size`): a child runs with quicker, shorter strides.
+    const size = this.size
+    let speed = Math.hypot(this.mvx, this.mvz) / size
     if (speed < 0.15) speed = 0
     // Lying on the turf after a dive the legs don't run, whatever the keeper's spot does.
     if (dv > 0) speed *= 1 - dv
@@ -1385,17 +1411,19 @@ export class Rig {
     this.head.rotation.set(0, this.headYaw, ps.lean * 0.6)
 
     // Stick from the pose: heel at H, shaft pointing toward the grip hint.
-    this.H.set(ps.hx + bodyBack, ps.hy + bodyRise, ps.hz)
+    this.H.set(ps.hx + bodyBack + this.reachOut(ps.hy), ps.hy + bodyRise, ps.hz)
     this.G.set(ps.gx + bodyBack, ps.gy + bodyRise, ps.gz)
     _dir.subVectors(this.H, this.G).normalize()
-    this.G.copy(this.H).addScaledVector(_dir, -STICK_LEN)
-    if (this.body) this.bendToStick(spineLean, dt)
+    // The stick's length in the poses' metres.
+    const stickLen = this.stickLen / size
+    this.G.copy(this.H).addScaledVector(_dir, -stickLen)
+    if (this.body) this.bendToStick(spineLean, dt, stickLen)
     if (this.body && this.oneHand < 0.5) {
       // The model's arms are shorter than the simple rig's: tilt the stick (blade stays put)
       // until the top hand's fist, just below the end of the shaft, is within reach.
       const shoulder = this.body.shoulders[0]
       const reach = this.body.armReach * 0.95
-      const fistLen = STICK_LEN - TOP_GRIP
+      const fistLen = stickLen - TOP_GRIP
       for (let i = 0; i < 8; i++) {
         this.tgt.copy(this.H).addScaledVector(_dir, -fistLen)
         const d = this.tgt.distanceTo(shoulder)
@@ -1403,9 +1431,9 @@ export class Rig {
         this.tgt.sub(shoulder).multiplyScalar(reach / d).add(shoulder)
         _dir.subVectors(this.H, this.tgt).normalize()
       }
-      this.G.copy(this.H).addScaledVector(_dir, -STICK_LEN)
+      this.G.copy(this.H).addScaledVector(_dir, -stickLen)
     }
-    this.stick.position.copy(this.G)
+    this.stick.position.copy(this.G).multiplyScalar(size)
     // Kept for the hands: `_dir` is reused by the arm and leg IK below.
     this.shaftT.copy(_dir)
     this.q.setFromUnitVectors(DOWN, _dir)
@@ -1433,7 +1461,7 @@ export class Rig {
         }
       } else {
         // (Not `_dir`: the left arm's IK just reused it.)
-        this.tgt.copy(this.G).addScaledVector(this.shaftT, Math.max(0.06, ps.rightT * STICK_LEN))
+        this.tgt.copy(this.G).addScaledVector(this.shaftT, Math.max(0.06, ps.rightT * stickLen))
       }
       this.handT[i].copy(this.tgt)
       // The left hand lets go of the stick while it swings free (a fist when punching the air).
@@ -1482,19 +1510,20 @@ export class Rig {
       if (foot.load > 0 && speed > 0.3 && !jumped && this.hop === 0 && this.kneel === 0 && dt > 0) {
         const c = Math.cos(this.shownFacing)
         const sn = Math.sin(this.shownFacing)
+        // (On the turf in metres; the foot in the poses' metres.)
         if (!pl.on) {
           pl.on = true
-          pl.x = p.x + fx * c - fz * sn
-          pl.z = p.z + fx * sn + fz * c
+          pl.x = p.x + (fx * c - fz * sn) * size
+          pl.z = p.z + (fx * sn + fz * c) * size
         }
-        const wx = pl.x - p.x
-        const wz = pl.z - p.z
+        const wx = (pl.x - p.x) / size
+        const wz = (pl.z - p.z) / size
         const lx = wx * c + wz * sn
         const lz = -wx * sn + wz * c
         if (Math.hypot(lx - fx, lz - fz) > 0.3) {
           // Too far from where the stride wants it (a sharp turn): a quick step to put it down again.
-          pl.x = p.x + fx * c - fz * sn
-          pl.z = p.z + fx * sn + fz * c
+          pl.x = p.x + (fx * c - fz * sn) * size
+          pl.z = p.z + (fx * sn + fz * c) * size
           pl.ox = 0
           pl.oz = 0
         } else {
@@ -1721,15 +1750,15 @@ export class Rig {
    * little further, just as much as needed (both shoulders within reach of their grip).
    * Uses the shoulders from the last pose and turns them about the hips to test each lean.
    */
-  private bendToStick(spineLean: number, dt: number): void {
+  private bendToStick(spineLean: number, dt: number, stickLen: number): void {
     const body = this.body as ModelBody
     let want = 0
     if (this.oneHand < 0.5) {
       const reach = body.armReach * 0.95
       // Blade to left shoulder: the stick may tilt, so only the length counts. The bottom hand
       // grips a fist below the top one; its shoulder must reach that point on the shaft.
-      const topFar = STICK_LEN - TOP_GRIP + reach
-      const low = this.tgt.copy(this.H).addScaledVector(_dir, -(STICK_LEN - TOP_GRIP - 0.1))
+      const topFar = stickLen - TOP_GRIP + reach
+      const low = this.tgt.copy(this.H).addScaledVector(_dir, -(stickLen - TOP_GRIP - 0.1))
       const lowReach = body.armReach * 0.92
       const fits = (extra: number) => {
         // Turn each shoulder about the hips by the change in lean since the last pose.
@@ -1752,8 +1781,22 @@ export class Rig {
     this.posedLean = spineLean + this.reachLean
   }
 
+  /**
+   * How much further forward (the poses' metres) a smaller player puts the stick's heel when it is
+   * on the turf. The game plays the ball STICK_REACH in front of every player, and the poses put the
+   * blade there for the figure they were made for; scaled down to a child the blade fell 15 cm
+   * short of the ball at a free hit or a push-in. So the blade reaches out to the ball, and the arms
+   * and the back follow (`bendToStick`). Nothing for the adults, and nothing for a raised stick.
+   */
+  private reachOut(heelY: number): number {
+    const size = this.size
+    if (size === 1 || this.gk) return 0
+    return ((STICK_REACH * (1 - size)) / size) * Math.max(0, Math.min(1, 1 - heelY / 0.5))
+  }
+
   /** The stick heel in world space (where the ball sits while dribbling). */
   bladeWorld(out: THREE.Vector3): THREE.Vector3 {
-    return out.set(this.pose.hx + 0.14, 0.12, this.pose.hz).applyMatrix4(this.root.matrix)
+    const size = this.size
+    return out.set((this.pose.hx + this.reachOut(this.pose.hy)) * size + 0.14 * (this.stickLen / STICK_LEN), 0.12, this.pose.hz * size).applyMatrix4(this.root.matrix)
   }
 }

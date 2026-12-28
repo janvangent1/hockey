@@ -57,6 +57,35 @@ KINDS = {
         "leg": 0.3,  # under the skirt (src/render/body.ts) the shorts stop high on the thigh
     },
 }
+# Younger players (--age): MakeHuman's own age macro, which on the way down from 25 years blends in
+# its child shape (at 0.1875, 11 years: a bigger head for the height, shorter legs, narrower
+# shoulders, no adult chest or hips). The rest of the macros as for the adults, but average muscle
+# and ordinary proportions, and the height set for about the stature of that age. "height" is the
+# macro, "stature" what the build should come out at (m; printed after the build, see `build`).
+# "neck" scales the neckline (NECK_*), made for an adult neck; "gear" the keeper's leg guards,
+# kickers and blocker (junior sizes: made round the body, but with an adult's padding on a child's
+# thin legs they came out nearly as wide as the child).
+AGES = {
+    "adult": {},
+    # U10 and U12 (8-11 years): about 1.42 m.
+    "child": {
+        "male": {"age": 0.1875, "muscle": 0.5, "weight": 0.48, "height": 0.556, "proportions": 0.5},
+        "female": {"age": 0.1875, "muscle": 0.5, "weight": 0.46, "height": 0.64, "proportions": 0.5},
+        "stature": 1.42,
+        "neck": 0.85,
+        "gear": 0.8,
+    },
+    # A U14 (13-14 years, 1 + 48 x 0.27 years in MakeHuman's scale): about 1.60 m (1.61 and 1.59 as
+    # built). Not used by the game yet; before it is: the girls' shirt hem came out ragged at the
+    # front in the preview, with skin showing between it and the skirt.
+    "teen": {
+        "male": {"age": 0.27, "muscle": 0.55, "weight": 0.48, "height": 0.64, "proportions": 0.55},
+        "female": {"age": 0.27, "muscle": 0.52, "weight": 0.47, "height": 0.71, "proportions": 0.55},
+        "stature": 1.60,
+        "neck": 0.92,
+        "gear": 0.9,
+    },
+}
 COMMON = {
     "eyes": "eyes/low-poly/low-poly.mhclo",
     "eyelashes": "eyelashes/eyelashes01/eyelashes01.mhclo",
@@ -68,6 +97,7 @@ def args():
     argv = sys.argv[sys.argv.index("--") + 1:] if "--" in sys.argv else []
     p = argparse.ArgumentParser()
     p.add_argument("--kind", choices=sorted(KINDS), default="male")
+    p.add_argument("--age", choices=sorted(AGES), default="adult", help="child (U10-U12) or teen (U14) instead of an adult")
     p.add_argument("--out", required=True, help="GLB file to write")
     p.add_argument("--render", help="also render a preview PNG")
     p.add_argument("--keeper", action="store_true", help="the goalkeeper: smock, pads, gloves, helmet")
@@ -103,12 +133,13 @@ def face_marks(basemesh):
     return out
 
 
-def build(kind):
+def build(kind, age="adult"):
     spec = KINDS[kind]
     bpy.ops.wm.read_factory_settings(use_empty=True)
     addon_utils.enable("bl_ext.user_default.mpfb", default_set=True)
     macro = TargetService.get_default_macro_info_dict()
     macro.update(spec["macro"])
+    macro.update(AGES[age].get(kind, {}))
     basemesh = HumanService.create_human(mask_helpers=True, detailed_helpers=True, extra_vertex_groups=True, feet_on_ground=True, scale=0.1, macro_detail_dict=macro)
     HumanService.add_builtin_rig(basemesh, "game_engine")
     proxy = HumanService.add_mhclo_asset(data(spec["proxy"]), basemesh, asset_type="Proxymeshes", subdiv_levels=0, material_type="GAMEENGINE")
@@ -166,6 +197,7 @@ UMPIRE_KIT = {
 UMPIRE_HAIR = ("buzzed", "parted", "bun", "ponytail")
 HEM = 0.94  # the trousers end this far down the shin (into the shoe, whose top is cut at the ankle)
 FACE_SHAPES = None  # the face shapes recorded in `build`, added as morph targets before the export
+GEAR = 1.0  # the keeper's padding is this size (AGES "gear")
 KEEPER = False  # --keeper: the goalkeeper's smock, pads, gloves and helmet instead of the field kit
 UMPIRE = False  # --umpire: an umpire's trousers, whistle and earpiece instead of the field kit
 SLEEVE = 0.42  # short sleeves end this far down the upper arm
@@ -1115,7 +1147,7 @@ def add_leg_guards(rig, body):
         fwd = (Vector((0, -1, 0)) - d * -d.y).normalized()
         side = d.cross(fwd).normalized()
         leg = [mw @ v.co for v in body.data.vertices if any(groups.get(g.group, "") in (f"calf_{sd}", f"thigh_{sd}") and g.weight > 0.3 for g in v.groups)]
-        top, bottom = -0.2, length * 0.9
+        top, bottom = -0.2 * GEAR, length * 0.9
         stations = [top + (bottom - top) * i / 15 for i in range(16)]
         rads = slices(leg, a, d, side, fwd, stations)
         n = len(stations)
@@ -1141,8 +1173,8 @@ def add_leg_guards(rig, body):
             t = i / (n - 1)
             # A little wider at the knee, rounded off at both ends.
             ends = math.sin(math.pi * (0.06 + 0.88 * t)) ** 0.25
-            half_w = (wides[i] + 0.035 + 0.015 * (1 - t)) * (0.9 + 0.1 * ends)
-            depth = fronts[i] + (0.04 + 0.012 * (1 - t)) * ends
+            half_w = (wides[i] + (0.035 + 0.015 * (1 - t)) * GEAR) * (0.9 + 0.1 * ends)
+            depth = fronts[i] + (0.04 + 0.012 * (1 - t)) * GEAR * ends
             loop = []
             arc = [math.radians(-112 + 224 * k / 40) for k in range(41)]
             centre = a + d * at
@@ -1214,8 +1246,8 @@ def add_kickers(rig, body):
         n = len(stations)
         for i, (at, (mid, half, top)) in enumerate(zip(stations, prof)):
             ends = math.sin(math.pi * (0.08 + 0.84 * i / (n - 1))) ** 0.35
-            half_w = (half + 0.034) * ends
-            h_top = (top + 0.045) * (0.55 + 0.45 * ends)
+            half_w = (half + 0.034 * GEAR) * ends
+            h_top = (top + 0.045 * GEAR) * (0.55 + 0.45 * ends)
             zc = (h_top + 0.006) / 2
             hz = (h_top - 0.006) / 2 * ends + 0.002
             centre = heel_a + fwd * at + side * mid
@@ -1242,20 +1274,20 @@ def add_blocker(rig):
     # In the rest pose the palms face the thighs: the back of the left hand faces outwards (+x).
     out = (Vector((1, 0, 0)) - d * d.x).normalized()
     across = d.cross(out).normalized()
-    centre = a + d * 0.08 + out * 0.058
+    centre = a + d * 0.08 * GEAR + out * 0.058 * GEAR
     bm = bmesh.new()
     bmesh.ops.create_cube(bm, size=1.0)
     bmesh.ops.bevel(bm, geom=bm.edges[:], offset=0.18, segments=3, affect="EDGES")
     for v in bm.verts:
         x, y, z = v.co
-        v.co = centre + d * (x * 0.34) + across * (y * 0.21) + out * (z * 0.065)
+        v.co = centre + (d * (x * 0.34) + across * (y * 0.21) + out * (z * 0.065)) * GEAR
     # The rim: a second, thinner board standing on its face.
     rim = bmesh.new()
     bmesh.ops.create_cube(rim, size=1.0)
     bmesh.ops.bevel(rim, geom=rim.edges[:], offset=0.2, segments=2, affect="EDGES")
     for v in rim.verts:
         x, y, z = v.co
-        v.co = centre + d * (x * 0.28) + across * (y * 0.16) + out * (0.03 + z * 0.02)
+        v.co = centre + (d * (x * 0.28) + across * (y * 0.16) + out * (0.03 + z * 0.02)) * GEAR
     me = bpy.data.meshes.new("rim")
     rim.to_mesh(me)
     rim.free()
@@ -1521,7 +1553,8 @@ VIEWS = {
 }
 
 
-def render(rig, png):
+def render(rig, png, k=1.0):
+    """Preview renders; `k` scales the views to a smaller (younger) player."""
     scene = bpy.context.scene
     scene.render.engine = "BLENDER_EEVEE_NEXT"
     scene.render.resolution_x, scene.render.resolution_y = 900, 1100
@@ -1538,24 +1571,37 @@ def render(rig, png):
     scene.camera = cam
     base, ext = os.path.splitext(png)
     for name, (loc, at, lens) in VIEWS.items():
+        loc, at = Vector(loc), Vector(at)
+        loc.z *= k
+        at.z *= k
+        if name == "full":
+            loc *= k
         cam.location = loc
         cam.data.lens = lens
-        cam.rotation_euler = (Vector(at) - Vector(loc)).to_track_quat("-Z", "Y").to_euler()
+        cam.rotation_euler = (at - loc).to_track_quat("-Z", "Y").to_euler()
         scene.render.filepath = png if name == "full" else f"{base}_{name}{ext}"
         bpy.ops.render.render(write_still=True)
         print(f"  rendered {scene.render.filepath}")
 
 
 def main():
-    global LEG, KEEPER, UMPIRE
+    global LEG, KEEPER, UMPIRE, GEAR, NECK_R, NECK_SCOOP, NECK_NARROW, NECK_REACH
     a = args()
     LEG = KINDS[a.kind]["leg"]
     KEEPER = a.keeper
     UMPIRE = a.umpire
     if KEEPER:
         LEG = 0.66  # padded shorts to just above the knee, under the leg guards' tops
-    rig = build(a.kind)
+    # A child's neck is thinner: the neckline round it smaller.
+    neck = AGES[a.age].get("neck", 1.0)
+    NECK_R, NECK_SCOOP, NECK_NARROW, NECK_REACH = NECK_R * neck, NECK_SCOOP * neck, NECK_NARROW * neck, NECK_REACH * neck
+    GEAR = AGES[a.age].get("gear", 1.0)
+    rig = build(a.kind, a.age)
     body = next(o for o in rig.children if o.type == "MESH" and "muscle" in o.name)
+    top = max((body.matrix_world @ v.co).z for v in body.data.vertices)
+    want = AGES[a.age].get("stature")
+    print(f"stature {top:.3f} m" + (f" (aimed at {want:.2f} m)" if want else ""))
+    rig["age"] = a.age
     make_kit(rig, body)
     for o in bpy.context.scene.collection.objects:
         if o.name.startswith("kit_") and o.parent is None:
@@ -1591,7 +1637,7 @@ def main():
     player_ao.bake(rig)
     stats(rig)
     if a.render:
-        render(rig, a.render)
+        render(rig, a.render, top / 1.8 if a.age != "adult" else 1.0)
     if UMPIRE:
         # Geometry only, as the low-poly models: the game draws the umpire with the field player's
         # materials and textures (mesh by mesh, by name; src/render/realbody.ts).

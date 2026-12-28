@@ -9,6 +9,12 @@ the full model and its LOD together, always (from the repository root):
     blender.exe -b --factory-startup -P tools/blender/make_player.py -- --kind female --keeper --out public/models/mh/keeper_female.glb --lod public/models/mh/keeper_female_lod.glb
     blender.exe -b --factory-startup -P tools/blender/make_player.py -- --kind male --umpire --out public/models/mh/umpire_male.glb --lod public/models/mh/umpire_male_lod.glb
 
+    (The children's models for the U10 and U12:)
+    blender.exe -b --factory-startup -P tools/blender/make_player.py -- --kind male --age child --out public/models/mh/male_child.glb --lod public/models/mh/male_child_lod.glb
+    blender.exe -b --factory-startup -P tools/blender/make_player.py -- --kind male --age child --keeper --out public/models/mh/keeper_male_child.glb --lod public/models/mh/keeper_male_child_lod.glb
+    blender.exe -b --factory-startup -P tools/blender/make_player.py -- --kind female --age child --out public/models/mh/female_child.glb --lod public/models/mh/female_child_lod.glb
+    blender.exe -b --factory-startup -P tools/blender/make_player.py -- --kind female --age child --keeper --out public/models/mh/keeper_female_child.glb --lod public/models/mh/keeper_female_child_lod.glb
+
 (about 10 s each). So the low-poly model has exactly the same skeleton (bones, rest pose, names),
 the same mesh names and the same UV layout as the full one: the game draws it with the full model's
 own materials and textures (src/render/realbody.ts `loadRealLod`), so switching between the two

@@ -417,6 +417,7 @@ if (!new URLSearchParams(location.search).has('simpel')) {
       warmUp()
       sceneryNext()
       loadFemale()
+      loadYoung()
       // Then the realistic crowd and scenery (render/props.ts): the stadium is built again with them.
       if (REALISTIC) {
         loadProps()
@@ -444,6 +445,22 @@ function loadFemale(): void {
       warmUp()
     })
     .catch((err) => console.error('Female player model could not be loaded, keeping simple players.', err))
+}
+/**
+ * The children's model for the boys or the girls: loaded once a youth category (U10, U12) is played,
+ * after the men's (which the umpires keep). Without it (an older build) the adults play.
+ */
+const youngLoad: Partial<Record<'male' | 'female', Promise<void>>> = {}
+function loadYoung(): void {
+  const c = category()
+  const kind = c.girls ? 'female' : 'male'
+  if (youngLoad[kind] || !bodyTemplate || c.age === 'senior') return
+  youngLoad[kind] = loadBodyTemplate(undefined, kind, 'child')
+    .then((t) => {
+      actors.useYoung(t, match)
+      warmUp()
+    })
+    .catch((err) => console.warn('Children\'s player model could not be loaded, the adults play.', err))
 }
 const post = new Post(renderer, scene, camera.camera, rendererReady)
 // A preparation in progress still draws into the renderer's output target.
@@ -723,6 +740,7 @@ function selectCategory(id: CategoryId): void {
   match.startMatch()
   actors.fit(match)
   loadFemale()
+  loadYoung()
   warmUp()
   // Formations are named after the team size (3-3-1 or 4-3-3).
   hud.selectTactic(settings.tactic)
@@ -785,6 +803,7 @@ function useSettings(game: GameMode, difficulty: DifficultyId | null, opponent: 
   setCategory(cat)
   hud.selectCategory(cat)
   loadFemale()
+  loadYoung()
   setWeather(weather)
   hud.selectWeather(weather)
   match.difficulty = difficulty ? DIFFICULTIES[difficulty] : VERSUS

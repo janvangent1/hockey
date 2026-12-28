@@ -83,18 +83,31 @@ const BACK_PRINT: [number, number, number, number] = (() => {
   return [cu, cv + (h2 - h) / 2, w * 1.5, h2]
 })()
 
-/** Load a realistic body (`public/models/mh/<kind>.glb`) and Gantoise's kit images. */
-export async function loadReal(kind: 'male' | 'female', onProgress?: (fraction: number) => void): Promise<{ scene: THREE.Object3D; bodyName: string; skin: THREE.Texture; skinBase: number; real: RealTemplate }> {
+/** The file name of a realistic model: `<kind>` for the adults, `<kind>_child` for the children. */
+function modelFile(kind: 'male' | 'female', age: 'adult' | 'child'): string {
+  return age === 'adult' ? kind : `${kind}_${age}`
+}
+
+/**
+ * Load a realistic body (`public/models/mh/<kind>.glb`, a child's `<kind>_child.glb`) and Gantoise's
+ * kit images. The children have no umpire of their own: the adults umpire their matches.
+ */
+export async function loadReal(
+  kind: 'male' | 'female',
+  onProgress?: (fraction: number) => void,
+  age: 'adult' | 'child' = 'adult',
+): Promise<{ scene: THREE.Object3D; bodyName: string; skin: THREE.Texture; skinBase: number; real: RealTemplate }> {
   const base = import.meta.env.BASE_URL
   const manager = new THREE.LoadingManager()
   manager.onProgress = (_url, loaded, total) => onProgress?.(total > 0 ? loaded / total : 0)
   const loader = new GLTFLoader(manager)
+  const file = modelFile(kind, age)
   const [gltf, keeper, gantoise, umpire] = await Promise.all([
-    loader.loadAsync(`${base}models/mh/${kind}.glb`),
-    loader.loadAsync(`${base}models/mh/keeper_${kind}.glb`),
+    loader.loadAsync(`${base}models/mh/${file}.glb`),
+    loader.loadAsync(`${base}models/mh/keeper_${file}.glb`),
     gantoiseKit(base),
     // (An older build has no women's umpire: then the men's stands in.)
-    loader.loadAsync(`${base}models/mh/umpire_${kind}.glb`).catch(() => null),
+    age === 'adult' ? loader.loadAsync(`${base}models/mh/umpire_${kind}.glb`).catch(() => null) : null,
   ])
   const keeperBody = prepare(keeper.scene)
   const r = prepare(gltf.scene)
@@ -120,12 +133,14 @@ export async function loadRealLod(
   full: THREE.Object3D,
   fullKeeper: THREE.Object3D,
   fullUmpire?: THREE.Object3D,
+  age: 'adult' | 'child' = 'adult',
 ): Promise<{ scene: THREE.Object3D; keeper: THREE.Object3D; umpire?: THREE.Object3D }> {
   const base = import.meta.env.BASE_URL
   const loader = new GLTFLoader()
+  const file = modelFile(kind, age)
   const [gltf, keeper, umpire] = await Promise.all([
-    loader.loadAsync(`${base}models/mh/${kind}_lod.glb`),
-    loader.loadAsync(`${base}models/mh/keeper_${kind}_lod.glb`),
+    loader.loadAsync(`${base}models/mh/${file}_lod.glb`),
+    loader.loadAsync(`${base}models/mh/keeper_${file}_lod.glb`),
     fullUmpire ? loader.loadAsync(`${base}models/mh/umpire_${kind}_lod.glb`) : null,
   ])
   for (const s of [gltf.scene, keeper.scene, umpire?.scene]) {
@@ -133,8 +148,8 @@ export async function loadRealLod(
     ensureAo(s)
     fitKit(s)
   }
-  checkLod(gltf.scene, full, `${kind}_lod.glb`)
-  checkLod(keeper.scene, fullKeeper, `keeper_${kind}_lod.glb`)
+  checkLod(gltf.scene, full, `${file}_lod.glb`)
+  checkLod(keeper.scene, fullKeeper, `keeper_${file}_lod.glb`)
   borrowMaterials(gltf.scene, full)
   borrowMaterials(keeper.scene, fullKeeper)
   if (!umpire || !fullUmpire) return { scene: gltf.scene, keeper: keeper.scene }
