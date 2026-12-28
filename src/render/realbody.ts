@@ -247,8 +247,25 @@ const SKIRT_INSIDE = 0.4
 /** How far below the top of the shorts the shirt follows them fully (m); above, it blends back. */
 const HEM_FOLLOW = 0.06
 
-/** Over how far of the cloth under it each point of the shirt takes the weights (m). */
-const HEM_REACH = 0.07
+/**
+ * Over how far of the cloth under it each point of the shirt takes the weights (m): wide round the
+ * waist (x), narrow up and down (y), and front to back (z) narrow enough to keep the front and
+ * the back apart.
+ */
+const HEM_REACH = { x: 0.35, y: 0.05, z: 0.06 }
+
+/** From how far below the shirt's hem the shorts take the same weights as the hem over them (m). */
+const SHORTS_FOLLOW = 0.05
+
+/** How far outside the cloth under it the shirt's lower part lies (m; it stood off 2.4-3.2 cm). */
+const HEM_CLOSE = 0.012
+
+/** The shirt's shade on the shorts under its hem: how much darker, over how far down (m). */
+const HEM_SHADE = 0.75
+const HEM_SHADE_DEPTH = 0.04
+
+/** The hem's own edge, this much darker over its lowest 2.5 cm. */
+const HEM_EDGE_SHADE = 0.25
 
 /** How far round each point of the skirt its share of the thighs is averaged (m). */
 const SKIRT_BLUR = 0.05
@@ -327,14 +344,15 @@ function nearest4(at: number[], x: number, y: number, z: number, near: number[],
 
 /**
  * The points of `at` within `radius` of (x, y, z), each counting less further off (summing to 1):
- * pushed onto `near` and `share` (cleared first). With none that close, the nearest four.
+ * pushed onto `near` and `share` (cleared first). With none that close, the nearest four. `rx` and
+ * `ry` stretch the reach along x and y (an ellipsoid; `radius` is then the reach along z).
  */
-function around(at: number[], x: number, y: number, z: number, radius: number, near: number[], share: number[]): void {
+function around(at: number[], x: number, y: number, z: number, radius: number, near: number[], share: number[], rx = radius, ry = radius): void {
   near.length = 0
   share.length = 0
   let sum = 0
   for (let j = 0; j < at.length / 3; j++) {
-    const d = Math.sqrt((at[j * 3] - x) ** 2 + (at[j * 3 + 1] - y) ** 2 + (at[j * 3 + 2] - z) ** 2)
+    const d = Math.sqrt(((at[j * 3] - x) * radius / rx) ** 2 + ((at[j * 3 + 1] - y) * radius / ry) ** 2 + (at[j * 3 + 2] - z) ** 2)
     if (d >= radius) continue
     const w = (1 - d / radius) ** 2
     near.push(j)
@@ -423,28 +441,33 @@ function skirtFollowsSeat(skirt: THREE.SkinnedMesh): void {
  * (tools/blender/make_player.py, clear_hem). But it took its skin weights from the skin under it,
  * blurred (hem_weights), and the shorts theirs unblurred: when the hips bent deep the shorts moved
  * further back and down than the shirt over them and poked through its lower edge in ragged bits
- * over the backside. So there each shirt vertex takes the weights of the cloth under it (of the
- * shorts' and skirt's vertices within HEM_REACH, the nearer counting more: averaged that wide, so
- * neighbouring points of the hem don't take different sides of the seat and pull it into tabs),
- * fully from HEM_FOLLOW below the shorts' top down and blending back to its own above: the two
- * then move together and the gap between them stays.
+ * over the backside. So there each shirt vertex takes the weights of the cloth under it, fully
+ * from HEM_FOLLOW below the shorts' top down and blending back to its own above. They are averaged
+ * over HEM_REACH, widely round the waist: with the seat's own weights (the cleft with the pelvis,
+ * the cheeks with the thighs) the hem's middle stuck out behind in a point and its sides were
+ * pulled down, a ragged edge against the white shorts. The top of the shorts under the hem takes
+ * the same averaged weights (blending back to its own over SHORTS_FOLLOW below the hem), so the
+ * two layers move together there and the gap between them stays. That lets the shirt's lower part
+ * lie closer over them (HEM_CLOSE; standing off it made a bump over the backside when bent). And
+ * the cloth under the hem is in its shade (HEM_SHADE, in the occlusion the materials read): the
+ * shirt's white stripes against white shorts had no edge, and its blue ones looked like loose tabs.
  */
 function shirtFollowsShorts(shirt: THREE.SkinnedMesh): void {
   const g = shirt.geometry
   if (g.userData.followsShorts) return
   const under = clothUnder(shirt, /^kit_(shorts|skirt)/)
   if (!under) return
-  const pos = g.attributes.position
-  const skinIndex = g.attributes.skinIndex
-  const skinWeight = g.attributes.skinWeight
   const near: number[] = []
   const share: number[] = []
+  const near4 = [0, 0, 0, 0]
+  const share4 = [0, 0, 0, 0]
   const mix = new Map<number, number>()
-  for (let i = 0; i < pos.count; i++) {
-    const y = pos.getY(i)
-    const t = THREE.MathUtils.clamp((under.top - y) / HEM_FOLLOW, 0, 1)
-    if (t <= 0) continue
-    around(under.at, pos.getX(i), y, pos.getZ(i), HEM_REACH, near, share)
+  /** Vertex i of `geo` takes the cloth's averaged weights by t (keeping its own by 1 - t). */
+  const follow = (geo: THREE.BufferGeometry, i: number, t: number) => {
+    const pos = geo.attributes.position
+    const skinIndex = geo.attributes.skinIndex
+    const skinWeight = geo.attributes.skinWeight
+    around(under.at, pos.getX(i), pos.getY(i), pos.getZ(i), HEM_REACH.z, near, share, HEM_REACH.x, HEM_REACH.y)
     mix.clear()
     const add = (bone: number, w: number) => {
       if (w > 0) mix.set(bone, (mix.get(bone) ?? 0) + w)
@@ -458,10 +481,55 @@ function shirtFollowsShorts(shirt: THREE.SkinnedMesh): void {
       skinIndex.setComponent(i, c, best[c]?.[0] ?? 0)
       skinWeight.setComponent(i, c, best[c] ? best[c][1] / total : 0)
     }
+    skinIndex.needsUpdate = true
+    skinWeight.needsUpdate = true
   }
-  skinIndex.needsUpdate = true
-  skinWeight.needsUpdate = true
+  const pos = g.attributes.position
+  const ao = g.attributes._ao
+  let hem = Infinity
+  for (let i = 0; i < pos.count; i++) hem = Math.min(hem, pos.getY(i))
+  for (let i = 0; i < pos.count; i++) {
+    const x = pos.getX(i)
+    const y = pos.getY(i)
+    const z = pos.getZ(i)
+    const t = THREE.MathUtils.clamp((under.top - y) / HEM_FOLLOW, 0, 1)
+    if (t <= 0) continue
+    follow(g, i, t)
+    // In to HEM_CLOSE from the cloth under it, so it lies over the seat instead of standing off it.
+    nearest4(under.at, x, y, z, near4, share4)
+    const j = near4[0] * 3
+    const dx = under.at[j] - x
+    const dy = under.at[j + 1] - y
+    const dz = under.at[j + 2] - z
+    const d = Math.hypot(dx, dy, dz)
+    if (d > HEM_CLOSE) {
+      const k = ((d - HEM_CLOSE) / d) * t
+      pos.setXYZ(i, x + dx * k, y + dy * k, z + dz * k)
+    }
+    // The hem's turned edge, a little darker.
+    if (ao) ao.setX(i, ao.getX(i) * (1 - HEM_EDGE_SHADE * (1 - THREE.MathUtils.smoothstep(y, hem, hem + 0.025))))
+  }
+  pos.needsUpdate = true
+  if (ao) ao.needsUpdate = true
+  g.computeBoundingSphere()
   g.userData.followsShorts = true
+  for (const c of shirt.parent?.children ?? []) {
+    // The shorts, and the skirt over them (which keeps its own weights, see skirtFollowsSeat).
+    const shorts = c as THREE.SkinnedMesh
+    if (!shorts.isSkinnedMesh || !/^kit_(shorts|skirt)/.test(shorts.name) || shorts.geometry.userData.followsShirt) continue
+    const skirt = shorts.name.startsWith('kit_skirt')
+    const sp = shorts.geometry.attributes.position
+    const sao = shorts.geometry.attributes._ao
+    for (let i = 0; i < sp.count; i++) {
+      const y = sp.getY(i)
+      const t = THREE.MathUtils.clamp((y - (hem - SHORTS_FOLLOW)) / SHORTS_FOLLOW, 0, 1)
+      if (t > 0 && !skirt) follow(shorts.geometry, i, t)
+      // In the shirt's shade just under its hem (and above it, seen when the hem rides up).
+      if (sao) sao.setX(i, sao.getX(i) * (1 - HEM_SHADE * THREE.MathUtils.smoothstep(y, hem - HEM_SHADE_DEPTH, hem)))
+    }
+    if (sao) sao.needsUpdate = true
+    shorts.geometry.userData.followsShirt = true
+  }
 }
 
 /**

@@ -292,7 +292,7 @@ export async function gantoiseKit(base: string): Promise<KitDesign> {
     ],
     back: [
       { image: exmar, u: 0.75, v: 0.3, width: 0.13 },
-      { image: cmb, u: 0.75, v: 0.12, width: 0.13 },
+      { image: cmb, u: 0.75, v: 0.155, width: 0.13 },
     ],
     shortsLogos: [
       { image: crest, u: 0.82, v: 0.2, width: 0.06 },

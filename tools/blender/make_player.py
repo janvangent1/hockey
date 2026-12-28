@@ -172,6 +172,13 @@ LEG = 0.7  # shorts end this far down the thigh (just above the knee)
 SOCK = 0.12  # socks start this far down the shin
 SMOOTH = 6  # how often the shirt and shorts are smoothed
 HEM_TUCK = 0.06  # the shorts lie on the skin from this far below the shirt's hem (m)
+# The shirt's hem, this far below the pelvis bone (m). It hung 5 cm below it, halfway down the
+# seat: when the hips bent it stood out over the backside in a bump and its edge broke up against
+# the shorts. Now just above the seat's fullest part (field players; the keeper and the umpire as before).
+HEM_BELOW_PELVIS = 0.005
+# Where the shirt's map starts (v 0), this far below the pelvis: where the hem was, so the prints
+# keep their size and place (src/render/kit.ts) and the shorter shirt just ends higher on it.
+MAP_BELOW_PELVIS = 0.05
 HEM_GAP = 0.024  # the shirt stays at least this far outside the shorts (m), see `clear_hem`
 HEM_THIGH = 1.0  # the most a thigh may move the shirt's lower half (see `hem_weights`)
 HEM_BLUR = 10  # rounds of averaging the shirt's lower half's weights with its neighbours
@@ -315,7 +322,8 @@ def make_kit(rig, body):
     marks = {n: bone_frame(rig, n) for n in ("upperarm_l", "upperarm_r", "lowerarm_l", "lowerarm_r", "thigh_l", "thigh_r", "calf_l", "calf_r")}
     pelvis = bone_frame(rig, "pelvis")[0]
     neck = bone_frame(rig, "neck_01")[0]
-    marks["hem"] = pelvis.z - 0.05
+    marks["hem"] = pelvis.z - (MAP_BELOW_PELVIS if KEEPER or UMPIRE else HEM_BELOW_PELVIS)
+    marks["map_hem"] = pelvis.z - MAP_BELOW_PELVIS
     marks["waist"] = pelvis.z + 0.08
     marks["collar"] = neck.z - 0.03
     marks["ankle"] = bone_frame(rig, "foot_l")[0].z
@@ -703,7 +711,7 @@ def kit_uv(bm, src, owner, marks, mw, collar):
     """The kit UV map (see TORSO_V, SLEEVE_V, COLLAR_V)."""
     uvl = bm.loops.layers.uv.new("kit")
     centre = marks["neck_centre"]
-    span = marks["collar"] - marks["hem"]
+    span = marks["collar"] - marks["map_hem"]
 
     def part_of(v):
         if v in collar["stand"] or v in collar["fold"]:
@@ -738,7 +746,7 @@ def kit_uv(bm, src, owner, marks, mw, collar):
             else:
                 t = max(0.0, min(1.0, along(w, marks[part]) / SLEEVE))
             return u, SLEEVE_V[0] + (SLEEVE_V[1] - SLEEVE_V[0]) * t
-        t = max(0.0, min(1.0, (w.z - marks["hem"]) / span))
+        t = max(0.0, min(1.0, (w.z - marks["map_hem"]) / span))
         return round_u(w, centre), TORSO_V[0] + (TORSO_V[1] - TORSO_V[0]) * t
 
     edge = [(round_u(mw @ v.co, centre), coords(v, "torso")[1]) for v in collar["edge"] if v.is_valid]
@@ -895,10 +903,10 @@ def add_skirt(rig, body):
     centre_y = sum(w.y for w in ws if abs(w.z - pelvis.z) < 0.02) / max(1, sum(1 for w in ws if abs(w.z - pelvis.z) < 0.02))
     around, rows = 48, 10
     heights = [waist + (hem - waist) * k / (rows - 1) for k in range(rows)]
-    # Under the shirt (down to its hem, pelvis - 0.05 as in make_kit) the skirt lies close on the
+    # Under the shirt (down to its hem, as in make_kit) the skirt lies close on the
     # body and moves with the pelvis alone, flaring out only below it: a full skirt up there came
     # through the shirt's hem in ragged bits when the hips bent.
-    shirt_hem = pelvis.z - 0.05
+    shirt_hem = pelvis.z - HEM_BELOW_PELVIS
 
     def loose(z):
         return max(0.0, min(1.0, (shirt_hem - z) / HEM_TUCK))
