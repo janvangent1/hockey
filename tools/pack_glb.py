@@ -2,11 +2,12 @@
 
 Blender writes the skin, hair and eyes as PNG: 3 of the 5.5 MB of male.glb. As WebP (quality 92, the
 transparency kept exactly) they take a quarter of that and look the same. Run it after
-tools/blender/make_player.py; files already done are left alone.
+tools/blender/make_player.py; files already done are left alone. The hair is finished here too
+(hair_edge.py).
 
     python tools/pack_glb.py public/models/mh/*.glb
 
-Needs Pillow. The WebP textures are stored as glTF describes it (EXT_texture_webp), which three.js reads.
+Needs Pillow and numpy. The WebP textures are stored as glTF describes it (EXT_texture_webp), which three.js reads.
 """
 
 import glob
@@ -17,6 +18,8 @@ import struct
 import sys
 
 from PIL import Image
+
+import hair_edge
 
 QUALITY = 92
 
@@ -41,7 +44,8 @@ def pack(path: str) -> None:
         raw[k] = out.getvalue()
         img["mimeType"] = "image/webp"
         done.add(i)
-    if not done:
+    hair = hair_edge.dress(doc, raw, QUALITY)
+    if not done and not hair:
         print(f"{path}: already done")
         return
     for tex in doc.get("textures", []):

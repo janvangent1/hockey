@@ -27,7 +27,7 @@ export type Face = Partial<Record<FaceAxis, number>>
 
 /** Iris colours: the realistic model's own brown, or one of these (linear-ish albedo, hex). */
 export type EyeColor = 'brown' | 'hazel' | 'green' | 'grey' | 'blue'
-export const EYE_COLORS: Record<EyeColor, number> = { brown: 0x5c3a22, hazel: 0x7a5a30, green: 0x5f7148, grey: 0x7c8a94, blue: 0x5a82ad }
+export const EYE_COLORS: Record<EyeColor, number> = { brown: 0x5c3a22, hazel: 0x7a5a30, green: 0x6f7458, grey: 0x868b8c, blue: 0x7890a0 }
 const EYE_MIX: EyeColor[] = ['brown', 'brown', 'brown', 'hazel', 'blue', 'grey', 'green', 'brown', 'blue', 'hazel']
 
 export interface Look {
