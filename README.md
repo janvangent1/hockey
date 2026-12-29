@@ -65,7 +65,7 @@ Online te spelen op **https://hockey.jbouquet.be**.
 |---|---|---|
 | ![Zaal](screenshots/17-zaal.png) | ![Training](screenshots/16-training.png) | ![Lobby](screenshots/18-lobby.png) |
 
-| Positiespel: uitleg vooraf | Je zone op het veld | Beoordeling na de helft | Zone van de keeper |
+| Positiespel: uitleg vooraf | Je zone op het veld | Beoordeling na elk kwart (jeugd: na de helft) | Zone van de keeper |
 |---|---|---|---|
 | ![Uitleg zones](screenshots/19-positiespel-uitleg.png) | ![Zone op het veld](screenshots/20-positiespel-zone.png) | ![Beoordeling](screenshots/21-positiespel-kwart.png) | ![Keeper](screenshots/22-positiespel-keeper.png) |
 
