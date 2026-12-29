@@ -38,14 +38,79 @@ function membraneTexture(): THREE.CanvasTexture {
   return tex
 }
 
-/** The spectators' benches: seat height (m), the first row's distance outside the side-line and the rows' spacing. */
+/**
+ * The stand: seat height above its step (the sitting figures have their feet this far below their
+ * seat, stands.ts), the front row's distance outside the side-line, and each row's depth and rise (m).
+ */
 const SEAT_H = 0.45
-const BENCH_Z = 2.5
-const BENCH_ROW = 1.0
+const STAND_Z = 4.3
+const ROWS = 4
+const ROW_DEPTH = 0.85
+const ROW_RISE = 0.36
+/** Half the stand's length, and half the stairs in its middle: the membrane curves in beyond it. */
+const STAND_HALF = 15.5
+const AISLE_HALF = 0.6
+
+/**
+ * A wooden stand along the far side, behind the team benches: there the match camera has it in the
+ * picture (it stood behind the camera before). Sitting spectators on four rows either side of the
+ * stairs, a few standing at the ends.
+ */
+function addStand(root: THREE.Group, fans: Fan[], rand: () => number, glow: boolean): void {
+  const step = std(glow ? 0x17152a : 0x8b929b, 0.8)
+  const riser = std(glow ? 0x100e1e : 0x6d747d, 0.85)
+  const plank = std(glow ? 0x241f3d : 0xc9a77c, 0.65)
+  const rail = std(glow ? 0x2a2547 : 0x59616b, 0.45, 0.5)
+  const box = (m: THREE.Material, w: number, h: number, d: number, x: number, y: number, z: number) => {
+    const b = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), m)
+    b.position.set(x, y, z)
+    root.add(b)
+  }
+  const front = -(PITCH.halfW + STAND_Z)
+  const half = STAND_HALF - AISLE_HALF
+  for (let row = 0; row < ROWS; row++) {
+    const y = (row + 1) * ROW_RISE
+    const z = front - row * ROW_DEPTH
+    // The step: a dark front with a lighter floor on it.
+    box(riser, STAND_HALF * 2, y - 0.04, ROW_DEPTH, 0, (y - 0.04) / 2, z - ROW_DEPTH / 2)
+    box(step, STAND_HALF * 2, 0.04, ROW_DEPTH + 0.03, 0, y - 0.02, z - ROW_DEPTH / 2 + 0.015)
+    // Half a step between two rows, on the stairs.
+    box(step, AISLE_HALF * 2, ROW_RISE / 2, 0.3, 0, y - ROW_RISE * 0.75, z + 0.15)
+    const seatZ = z - 0.55
+    for (const side of [-1, 1]) {
+      box(plank, half, 0.05, 0.34, side * (AISLE_HALF + half / 2), y + SEAT_H - 0.025, seatZ - 0.08)
+      for (let k = 0; k < 6; k++) box(rail, 0.05, SEAT_H - 0.05, 0.26, side * (AISLE_HALF + 0.4 + (k * (half - 0.8)) / 5), y + (SEAT_H - 0.05) / 2, seatZ - 0.08)
+      // About two seats in three taken, 0.58 m apart; fuller near the middle, the visitors on the right.
+      for (let x = AISLE_HALF + 0.35; x < STAND_HALF - 0.25; x += 0.58) {
+        if (rand() > 0.78 - 0.3 * (x / STAND_HALF)) continue
+        const at = side * x + (rand() - 0.5) * 0.1
+        const away = rand() < (at > 8 ? 0.8 : 0.06)
+        fans.push({ x: at, y: y + SEAT_H, z: seatZ, rot: 0, phase: rand() * 6, team: away ? 1 : 0, standing: false, kid: rand() < 0.2 })
+      }
+    }
+  }
+  // Railings at both ends and behind the top row.
+  const top = ROWS * ROW_RISE
+  const back = front - ROWS * ROW_DEPTH
+  for (const side of [-1, 1]) {
+    for (let row = 0; row < ROWS; row++) box(rail, 0.05, 0.95, 0.05, side * STAND_HALF, (row + 1) * ROW_RISE + 0.475, front - (row + 0.5) * ROW_DEPTH)
+    const slope = new THREE.Mesh(new THREE.BoxGeometry(0.05, 0.05, Math.hypot((ROWS - 1) * ROW_DEPTH, (ROWS - 1) * ROW_RISE)), rail)
+    slope.position.set(side * STAND_HALF, ((ROWS + 1) / 2) * ROW_RISE + 0.95, front - (ROWS / 2) * ROW_DEPTH)
+    slope.rotation.x = Math.atan2(ROW_RISE, ROW_DEPTH)
+    root.add(slope)
+  }
+  for (let k = 0; k <= 10; k++) box(rail, 0.05, 1.05, 0.05, -STAND_HALF + (k * STAND_HALF) / 5, top + 0.525, back + 0.03)
+  for (const y of [0.55, 1.05]) box(rail, STAND_HALF * 2, 0.05, 0.05, 0, top + y, back + 0.03)
+  // Some standing on the floor beside the stand.
+  for (let i = 0; i < 12; i++) {
+    const side = i % 2 ? 1 : -1
+    fans.push({ x: side * (STAND_HALF + 0.9 + rand() * 3.2), y: 0, z: front + 0.6 - rand() * 1.5, rot: 0, phase: rand() * 6, team: side > 0 ? 1 : 0, standing: true })
+  }
+}
 
 /**
  * The air dome ("blaashal"): a white inflated membrane over the hall, ceiling lamps,
- * a beige tiled floor round the field, benches and spectators along the side.
+ * a beige tiled floor round the field, team benches and a stand with spectators along the far side.
  * Only the inside of the membrane is drawn, so the high camera looks in through the roof.
  */
 export function buildHall(root: THREE.Group, fans: Fan[]): void {
@@ -73,7 +138,7 @@ export function buildHall(root: THREE.Group, fans: Fan[]): void {
 
   // (No lamp fittings: from the high camera they got in the way. The hall is lit by the scene lights.)
 
-  // Team benches (blue chairs) along the far side, spectators sitting along the near side.
+  // Team benches (blue chairs) along the far side, the spectators' stand behind them.
   const chair = std(0x2f6fd6, 0.6)
   for (let i = 0; i < 14; i++) {
     const x = -10 + i * 1.5 + (i >= 7 ? 3 : 0)
@@ -84,32 +149,7 @@ export function buildHall(root: THREE.Group, fans: Fan[]): void {
     back.position.set(x, 0.65, -(PITCH.halfW + 2.85))
     root.add(back)
   }
-  // Two rows of spectator benches: the sitting figures sit at their seat with the feet SEAT_H
-  // below it (stands.ts, crowd.glb). Set on the floor they sank into it to the knees.
-  const benchMat = std(glow ? 0x1c1a2e : 0xc9a77c, 0.7)
-  const legMat = std(glow ? 0x111019 : 0x4a4f57, 0.5, 0.4)
-  const benchLen = PITCH.length - 6
-  for (let row = 0; row < 2; row++) {
-    const z = PITCH.halfW + BENCH_Z + row * BENCH_ROW
-    // (The figures face the pitch, -z: their seat just behind the point they sit at.)
-    const seat = new THREE.Mesh(new THREE.BoxGeometry(benchLen, 0.05, 0.36), benchMat)
-    seat.position.set(0, SEAT_H - 0.025, z + 0.1)
-    root.add(seat)
-    for (let x = -benchLen / 2 + 0.3; x <= benchLen / 2 - 0.3; x += 1.6) {
-      const leg = new THREE.Mesh(new THREE.BoxGeometry(0.05, SEAT_H - 0.05, 0.3), legMat)
-      leg.position.set(x, (SEAT_H - 0.05) / 2, z + 0.1)
-      root.add(leg)
-    }
-  }
-  // Seats along the benches, 0.6 m apart; about one in five taken.
-  const seats: [number, number][] = []
-  for (let row = 0; row < 2; row++) for (let x = -benchLen / 2 + 0.5; x < benchLen / 2 - 0.4; x += 0.6) if (rand() < 0.22) seats.push([x + (rand() - 0.5) * 0.12, PITCH.halfW + BENCH_Z + row * BENCH_ROW])
-  for (const [x, z] of seats) fans.push({ x, y: SEAT_H, z, rot: Math.PI, phase: rand() * 6, team: rand() < 0.75 ? 0 : 1, standing: false })
-  // Some standing behind the benches.
-  for (let i = 0; i < 14; i++) {
-    const x = -PITCH.halfL + 4 + rand() * (PITCH.length - 8)
-    fans.push({ x, y: 0, z: PITCH.halfW + BENCH_Z + 2 * BENCH_ROW + 0.3 + rand() * 1.2, rot: Math.PI, phase: rand() * 6, team: rand() < 0.75 ? 0 : 1, standing: true })
-  }
+  addStand(root, fans, rand, glow)
   // Entrance door (airlock) at one end.
   const door = new THREE.Mesh(new THREE.BoxGeometry(0.3, 2.4, 1.6), std(0xe6e9ec, 0.6))
   door.position.set(a - 1.2, 1.2, c * 0.45)

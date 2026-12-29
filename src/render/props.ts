@@ -71,7 +71,9 @@ export async function loadProps(onProgress?: (fraction: number) => void): Promis
     if (!mesh.isMesh || !m) return
     const kid = m[1].startsWith('kid')
     const kind = m[1] === 'female' || m[1] === 'kidgirl' ? 'female' : 'male'
-    figures.push({ geometry: crowdGeometry(mesh.geometry), kind, kid, pose: m[2] as 'sit' | 'stand' })
+    const geometry = crowdGeometry(mesh.geometry)
+    if (geometry.index) markFace(geometry)
+    figures.push({ geometry, kind, kid, pose: m[2] as 'sit' | 'stand' })
   })
   if (!figures.length) throw new Error('crowd.glb has no figures')
   const sideline: SideFigure[] = []
@@ -97,6 +99,84 @@ function crowdGeometry(src: THREE.BufferGeometry): THREE.BufferGeometry {
   const cheer = src.morphAttributes.position?.[0]
   g.setAttribute('aCheer', cheer ?? new THREE.BufferAttribute(new Float32Array(src.attributes.position.count * 3), 3))
   if (src.index) g.setIndex(src.index)
-  g.computeBoundingSphere()
-  return g
+  const out = g.index ? cutShoes(g) : g
+  out.computeBoundingSphere()
+  return out
+}
+
+/** Part codes of make_crowd.py (PARTS). */
+const SKIN = 0
+const SHOES = 4
+/** A man's nose tip is this far below his crown (m); other heads in proportion. */
+const NOSE_BELOW_TOP = 0.151
+
+/**
+ * A clean edge between the shoe and the leg: a triangle with corners in two parts blends their
+ * colours, and those from the ankle up are long (white trainers turned the whole lower leg white).
+ * Those triangles belong to the leg; the corners on the edge are there once for each part.
+ */
+function cutShoes(g: THREE.BufferGeometry): THREE.BufferGeometry {
+  const index = (g.index as THREE.BufferAttribute).array
+  const part = g.attributes.aPart
+  const codeOf = (v: number) => Math.floor(part.getX(v) * 8)
+  /** The new vertices: which old one, and the part it belongs to. */
+  const from: number[] = []
+  const codes: number[] = []
+  const known = new Map<number, number>()
+  const out: number[] = []
+  for (let i = 0; i < index.length; i += 3) {
+    const t = [index[i], index[i + 1], index[i + 2]]
+    const leg = t.map(codeOf).find((c) => c !== SHOES)
+    for (const v of t) {
+      const code = codeOf(v) === SHOES && leg !== undefined ? leg : codeOf(v)
+      const key = v * 8 + code
+      let at = known.get(key)
+      if (at === undefined) {
+        at = from.push(v) - 1
+        codes.push(code)
+        known.set(key, at)
+      }
+      out.push(at)
+    }
+  }
+  const cut = new THREE.BufferGeometry()
+  for (const name of Object.keys(g.attributes)) {
+    const a = g.attributes[name]
+    const size = a.itemSize
+    const data = new Float32Array(from.length * size)
+    from.forEach((v, i) => {
+      for (let k = 0; k < size; k++) data[i * size + k] = a.getComponent(v, k)
+      if (name === 'aPart') data[i * size] = (codes[i] + 0.5) / 8
+    })
+    cut.setAttribute(name, new THREE.BufferAttribute(data, size))
+  }
+  cut.setIndex(out)
+  return cut
+}
+
+/**
+ * Where each vertex is seen from the nose tip (aPart.z to the side, .w up, in metres on a man's
+ * head): there the shader draws the eyes, eyebrows and mouth (stands.ts). The back of the head is
+ * moved aside, so no face shows there.
+ */
+function markFace(g: THREE.BufferGeometry): void {
+  const p = g.attributes.position
+  const part = g.attributes.aPart as THREE.BufferAttribute
+  let top = -Infinity
+  for (let i = 0; i < p.count; i++) top = Math.max(top, p.getY(i))
+  let nose = -1
+  for (let i = 0; i < p.count; i++) {
+    const own = Math.floor(part.getX(i) * 8) === SKIN && p.getY(i) > top - 0.2 && Math.abs(p.getX(i)) < 0.03
+    if (own && (nose < 0 || p.getZ(i) > p.getZ(nose))) nose = i
+  }
+  const scale = nose < 0 ? 1 : NOSE_BELOW_TOP / (top - p.getY(nose))
+  for (let i = 0; i < p.count; i++) {
+    if (nose < 0) {
+      part.setZ(i, 9)
+      continue
+    }
+    const x = p.getX(i) * scale
+    part.setZ(i, p.getZ(i) > p.getZ(nose) - 0.11 ? x : x < 0 ? x - 0.2 : x + 0.2)
+    part.setW(i, (p.getY(i) - p.getY(nose)) * scale)
+  }
 }
