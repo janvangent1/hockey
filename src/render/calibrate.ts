@@ -115,7 +115,7 @@ export function expectedMs(results: Map<number, number>, level: number, b: Bound
 }
 
 /**
- * Is `ms` at `level` too slow, and well over what it should take after the better levels measured?
+ * Is `ms` at `level` too slow, and over what it should take after the better levels measured?
  * A built-in chip draws at about half its speed for a while (1 to 15 s) after a lot of new programs
  * were made, as a change of level does: an Intel UHD at 1920x1080 read 25 ms at level 0, then 23 at
  * level 4, where it takes 14 once it has calmed down. The check went on down to 7 because of that, or
@@ -123,7 +123,10 @@ export function expectedMs(results: Map<number, number>, level: number, b: Bound
  */
 export function unlikely(results: Map<number, number>, level: number, ms: number, b: Bounds): boolean {
   const expected = expectedMs(results, level, b)
-  return expected !== null && ms > fitMs(level) && ms > expected * 1.15
+  if (expected === null || ms <= fitMs(level)) return false
+  // Where the level should fit, a little over is enough to doubt it: at the very edge (1080p on a
+  // built-in chip) the same laptop got the realistic crowd on one visit and the simple one on the next.
+  return ms > expected * (expected <= fitMs(level) ? 1.05 : 1.15)
 }
 
 /** The level to play at: the best measured one that fits; when none fit, one below the lowest measured. */
@@ -166,6 +169,17 @@ const SETTLE_MAX_MS = 8000
 /** An unlikely reading is taken again at most this often, after a pause (ms). */
 const RETRIES = 2
 const RETRY_PAUSE_MS = 700
+/**
+ * Only just too slow at the first level: taken again more often. Nothing tells yet what it should take,
+ * the chip is slowest right after loading, and going a level down takes longer than this wait.
+ */
+const CLOSE = 1.12
+const CLOSE_RETRIES = 6
+/**
+ * Still this little over after that: it fits. The chip can stay slow for 15 s after loading, and this is
+ * still 60 pictures a second; the automatic quality steps down in the match if it doesn't hold.
+ */
+const NEARLY = 1.06
 /** Frames in a row it must stay settled before measuring (new bodies arrive a few per frame). */
 const SETTLE_FRAMES = 10
 
@@ -198,11 +212,12 @@ export async function calibrate(h: CalibrateHooks): Promise<{ level: number; res
     let ms = await measure()
     // (The first level right after loading is no different: too slow, and it is taken again too.)
     const again = (l: number) => (results.size ? unlikely(results, l, ms, h) : ms > fitMs(l))
-    for (let k = 0; k < RETRIES && h.active() && again(level); k++) {
+    for (let k = 0; k < (results.size || ms > fitMs(level) * CLOSE ? RETRIES : CLOSE_RETRIES) && h.active() && again(level); k++) {
       const resume = performance.now() + RETRY_PAUSE_MS
       while (performance.now() < resume && h.active()) await h.nextFrame()
       if (h.active()) ms = Math.min(ms, await measure())
     }
+    if (!results.size && ms > fitMs(level) && ms <= fitMs(level) * NEARLY && h.cardBound()) ms = fitMs(level)
     // Still slow, and it is the card that takes the time: go by the known ratio. (When the processor
     // takes it, the ratios say nothing.) The automatic quality corrects it in the match if need be.
     results.set(level, unlikely(results, level, ms, h) && h.cardBound() ? expectedMs(results, level, h)! : ms)

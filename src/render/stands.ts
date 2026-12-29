@@ -7,6 +7,7 @@ import { css } from '../sim/teams'
 import { type Venue, NORTH, OPP, mulberry32, std, canvas2d, type Updatable, type Fan } from './world-common'
 import { realProps, type CrowdFigure } from './props'
 import { SKIN_TONES } from '../sim/looks'
+import { PIXEL_SCALE } from './quality'
 import { glowing } from './glow'
 
 /* The advertising boards round the pitch and the crowd in the stands. */
@@ -410,9 +411,14 @@ function addRealCrowd(root: THREE.Group, fans: Fan[], figures: CrowdFigure[]): U
   }
   const show = farFigures(levels)
   let excite = 0
+  // The share of the screen's resolution that is drawn: a smaller picture shows less of a figure.
+  let share = 1
   return {
+    setDetail(level) {
+      share = PIXEL_SCALE[Math.max(0, level)]
+    },
     update(dt, match, camera) {
-      show(camera)
+      show(camera, share)
       uniforms.uTime.value += dt
       if (match.phase === 'goal') {
         uniforms.uCheer.value = match.goalTeam
@@ -458,12 +464,12 @@ function withDistance(geo: THREE.BufferGeometry, part: THREE.BufferAttribute | T
  * triangles, together a third of everything in the picture. From that far a simpler version
  * is drawn; close by (a replay, a goal, the camera behind the player) the full one.
  */
-function farFigures(levels: { mesh: THREE.InstancedMesh; lod: FigureLevels }[]): (camera: THREE.Camera) => void {
+function farFigures(levels: { mesh: THREE.InstancedMesh; lod: FigureLevels }[]): (camera: THREE.Camera, share: number) => void {
   const centre = new THREE.Vector3()
-  return (camera) => {
+  return (camera, share) => {
     const cam = camera as THREE.PerspectiveCamera
     // Pixels per metre at 1 m, from the height of the screen (a sharper screen shows more).
-    const rows = typeof innerHeight === 'number' ? innerHeight * Math.min(devicePixelRatio || 1, 2) : 1080
+    const rows = typeof innerHeight === 'number' ? innerHeight * Math.min(devicePixelRatio || 1, 2) * share : 1080
     const scale = rows / (2 * Math.tan(((cam.fov ?? 46) * Math.PI) / 360))
     for (const { mesh, lod } of levels) {
       const s = mesh.boundingSphere

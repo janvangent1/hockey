@@ -811,6 +811,9 @@ export function buildGantoise(root: THREE.Group, fans: Fan[], sky: THREE.Texture
   // Light grey-brown vertical boards.
   // The boards themselves stay drawn (clear vertical slats from afar); the photo adds the grain.
   const cladding = surface('cladding', { map: woodTexture(), tile: 2, roughness: 0.85, normalScale: 0.6 })
+  // The undersides of the roof and the balcony face the blue pitch and turned saturated blue: a little
+  // warm light, as from the terrace and the crowd below them.
+  if (!WEATHER.night) cladding.emissive.setRGB(0.11, 0.07, 0.032)
   const woodMat = (_w: number, _h: number): THREE.Material => cladding
   /** Where `box` puts things unless told otherwise. */
   let into: THREE.Object3D = root

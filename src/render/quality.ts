@@ -21,16 +21,16 @@ import { GFX } from './gfx'
  *      version of the realistic model (same kit, colours and moves, a quarter of the triangles)
  *   2  resolution 80%, enlarged and sharpened (render/post-gpu.ts)
  *   3  no real-time shadows (each player's own soft shadow and the stadium's painted ones stay)
- *   4  resolution 67%, still with the realistic crowd, trees and full lighting
+ *   4  resolution 64%, still with the realistic crowd, trees and full lighting
  *   5  every player and umpire as the low-poly model; the older, simpler crowd, trees and cars;
  *      face details only close to the camera
- *   6  simpler lighting on the stadium, no crowd; resolution 65%
+ *   6  simpler lighting on the stadium, no crowd; resolution 62%
  *   7  drawing at 30 frames per second (the game itself keeps its speed); resolution 50%
  *
  * That is the ladder on WebGPU (nearly every computer). There a lower resolution is enlarged with a
  * sharpening filter and is hardly seen in the match view, while the simple crowd of boxes is seen
  * at once: the resolution goes first and the crowd late. On a built-in Intel UHD at 1920x1080
- * (Firefox, 2026-12-29) the levels take 23.5, 19.8, 17.3, 15.5, 13.8 and 11.5 ms a picture.
+ * (Firefox, 2026-12-29) the levels take 23.5, 19.8, 17.3, 15.5, 13.4 and 11.2 ms a picture.
  *
  * WebGL (tablets, phones, old browsers) has no such filter: the browser stretches a smaller picture,
  * which blurs. There the shadows go at 2, the simpler players, crowd, trees and cars come at 3, and
@@ -71,7 +71,7 @@ export const LITE_LEVEL = GFX.webgpu ? 5 : 3
 /** From this level, every player and umpire is the low-poly realistic model. */
 export const LOD_LEVEL = LITE_LEVEL
 /** The drawn resolution at each level, as a share of the screen's (0 to MAX_QUALITY_LEVEL). */
-export const PIXEL_SCALE = GFX.webgpu ? [1, 1, 0.8, 0.8, 0.67, 0.67, 0.65, 0.5] : [1, 1, 1, 1, 0.8, 0.65, 0.65, 0.5]
+export const PIXEL_SCALE = GFX.webgpu ? [1, 1, 0.8, 0.8, 0.64, 0.64, 0.62, 0.5] : [1, 1, 1, 1, 0.8, 0.65, 0.65, 0.5]
 /**
  * From FAR_LOD_LEVEL on, players and umpires further from the camera than this (m) are drawn as the
  * low-poly model, and as the full one again closer than LOD_NEAR (the gap keeps them from switching

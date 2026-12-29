@@ -999,7 +999,8 @@ body,
 
 /* Make room for the on-screen buttons. */
 body.touch .staminabar { bottom: 260px; left: auto; right: 18px; transform: none; }
-body.touch .playercard { bottom: auto; top: 160px; }
+body.touch .playercard { bottom: auto; top: 92px; }
+body.touch .bench { top: 150px; }
 
 /* Training mode: no scoreboard, bench or minimap clutter */
 body.training .scoreboard,
