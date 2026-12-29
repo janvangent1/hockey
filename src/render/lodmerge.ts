@@ -1,7 +1,7 @@
 import * as THREE from 'three'
 import { GFX } from './gfx'
 import { HAIR_GRAIN_GLSL, hairGrainNode, OWN_MATERIALS, type KitPart, type SkinPart } from './realbody'
-import { coarseIndex } from './scenerycost'
+import { simplify } from './simplify'
 import { aoNode, INSIDE, litColor, litEmissive, scatterNode } from './playerlight'
 
 /*
@@ -119,22 +119,33 @@ const TINY = [
   { pixels: 16, cell: 0.11 },
 ]
 
-/** Put the simpler versions of a merged figure behind its own triangles. */
+/**
+ * Put the simpler versions of a merged figure behind its own triangles. They come in a moment later
+ * (simplify.ts, on another processor core); until then the whole figure is drawn at every size.
+ */
 function addTiny(geo: THREE.BufferGeometry): void {
-  const index = Array.from((geo.index as THREE.BufferAttribute).array)
+  const whole = (geo.index as THREE.BufferAttribute).array
   const { position, lodPart } = geo.attributes
   // Not across the pieces, nor from one leg to the other (they walk).
-  const part = new THREE.BufferAttribute(new Float32Array(position.count), 1)
-  for (let i = 0; i < position.count; i++) part.setX(i, (lodPart.getX(i) * 2 + (position.getX(i) < 0 ? 1 : 0)) / 8)
-  const ranges: Range[] = [[0, index.length]]
-  const all = [...index]
-  for (const { cell } of TINY) {
-    const simple = coarseIndex(geo, part, cell)
-    ranges.push([all.length, simple.length])
-    for (const i of simple) all.push(i)
-  }
-  geo.setIndex(new THREE.BufferAttribute(position.count > 65535 ? new Uint32Array(all) : new Uint16Array(all), 1))
+  const part = new Float32Array(position.count)
+  for (let i = 0; i < position.count; i++) part[i] = (lodPart.getX(i) * 2 + (position.getX(i) < 0 ? 1 : 0)) / 8
+  // Room for all versions from the start: the buffer on the graphics card stays the same one.
+  const room = whole.length * (1 + TINY.length)
+  const all = position.count > 65535 ? new Uint32Array(room) : new Uint16Array(room)
+  all.set(whole)
+  const index = new THREE.BufferAttribute(all, 1)
+  geo.setIndex(index)
+  const ranges: Range[] = [[0, whole.length], ...TINY.map((): Range => [0, whole.length])]
   geo.userData.ranges = ranges
+  simplify({ position: position.array, part, index: whole }, TINY.map((t) => t.cell), (versions) => {
+    let at = whole.length
+    versions.forEach((v, k) => {
+      all.set(v, at)
+      ranges[k + 1] = [at, v.length]
+      at += v.length
+    })
+    index.needsUpdate = true
+  })
 }
 
 /** How a piece's material draws, or null if it can't be merged. */

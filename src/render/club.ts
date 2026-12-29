@@ -245,17 +245,22 @@ function realTreePlanter(rand: () => number, far: boolean, mix: TreeMix): Plante
   }
 }
 
+/** The shapes every broad-leaved tree is made of, worked out once (hundreds of trees, each stadium). */
+let treeShapes: { trunk: THREE.BufferGeometry; blob: THREE.BufferGeometry } | null = null
+
 /** One broad-leaved tree: a trunk and a few low-poly blobs of leaves. */
 function leafyTree(rand: () => number, scale: number, leaves: THREE.Material[], bark: THREE.Material): THREE.Group {
   const g = new THREE.Group()
-  const trunk = new THREE.Mesh(new THREE.CylinderGeometry(0.25, 0.35, 3.2, 5), bark)
+  treeShapes ??= { trunk: new THREE.CylinderGeometry(0.25, 0.35, 3.2, 5), blob: new THREE.IcosahedronGeometry(1, 0) }
+  const trunk = new THREE.Mesh(treeShapes.trunk, bark)
   trunk.position.y = 1.6
   g.add(trunk)
   const m = leaves[Math.floor(rand() * leaves.length)]
   const blobs = 3 + Math.floor(rand() * 2)
   for (let i = 0; i < blobs; i++) {
     const r = 2 + rand() * 1.2
-    const b = new THREE.Mesh(new THREE.IcosahedronGeometry(r, 0), m)
+    const b = new THREE.Mesh(treeShapes.blob, m)
+    b.scale.setScalar(r)
     b.position.set((rand() - 0.5) * 2.6, 4.6 + rand() * 2.6, (rand() - 0.5) * 2.6)
     b.rotation.set(rand() * 3, rand() * 3, 0)
     g.add(b)

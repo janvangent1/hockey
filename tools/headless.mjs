@@ -33,6 +33,9 @@
  * --mobile acts as a phone: the --size viewport (e.g. --size 390x844 or 844x390), sharp pixels and a
  * touch screen, so the game shows its touch layout. A --click is then a tap.
  *
+ * --slow N makes the page's own processor core N times slower (--slow 4 is roughly a mid-range phone
+ * beside this PC). Only that core: the graphics card and the page's workers keep their speed.
+ *
  * Steps run in the order given, after the page has loaded:
  *   --wait S          wait S seconds
  *   --click SELECTOR  click the first element matching the CSS selector
@@ -78,7 +81,7 @@ const VRAM_START = process.argv.includes('--vram') ? vram() : null
 
 // ------------------------------------------------------------------ arguments
 
-const opts = { url: '', full: false, uncapped: false, size: '1280x720', mobile: false, allowSoftware: false, seed: '', init: '', record: '', query: '', steps: [] }
+const opts = { url: '', full: false, uncapped: false, size: '1280x720', mobile: false, allowSoftware: false, seed: '', init: '', record: '', query: '', slow: 0, steps: [] }
 const STEP_ARGS = new Set(['--wait', '--click', '--key', '--eval', '--shot', '--measure', '--profile', '--vram'])
 {
   const argv = process.argv.slice(2)
@@ -97,6 +100,7 @@ const STEP_ARGS = new Set(['--wait', '--click', '--key', '--eval', '--shot', '--
     else if (a === '--init') opts.init = value()
     else if (a === '--record') opts.record = value()
     else if (a === '--query') opts.query = value()
+    else if (a === '--slow') opts.slow = Number(value())
     else if (a === '--uncapped') opts.uncapped = true
     else if (STEP_ARGS.has(a)) opts.steps.push([a.slice(2), value()])
     else if (a === '--help' || a === '-h') {
@@ -399,6 +403,7 @@ async function main() {
     await page.send('Page.addScriptToEvaluateOnNewDocument', { source })
   }
   if (opts.init) await page.send('Page.addScriptToEvaluateOnNewDocument', { source: readFileSync(opts.init, 'utf8') })
+  if (opts.slow > 1) await page.send('Emulation.setCPUThrottlingRate', { rate: opts.slow })
   let opened = 0
   let frames = 0
   if (opts.record) {

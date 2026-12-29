@@ -20,6 +20,7 @@ import { defaultSources, fixSources, LocalPlay } from './local-play'
 import { AutoQuality, bodyDetail, FAR_LOD_LEVEL, LOD_FAR, LOD_LEVEL, LOD_NEAR, MAX_QUALITY_LEVEL, ultraCost, ultraPixelRatio } from '../render/quality'
 import { againstComputer, canStart, lineup, type RoomView } from '../net/net'
 import { LoadProgress, type LoadStep } from './loading'
+import { coarseTriangles } from '../render/coarse'
 
 /** The loading line (game/loading.ts): always moving, never at a step's end before it ends. */
 function loadingChecks(failures: string[]): void {
@@ -810,5 +811,23 @@ function qualityChecks(failures: string[]): void {
     store.set('fieldhockey.quality', '2')
     const next = new AutoQuality({ apply: () => {}, notify: () => {}, ultraCost: () => 1.2 }, true, { storage, search: '', now: 0 })
     check('quality: the next visit opens at the level the start check chose, not the one a match ended on', store.get('fieldhockey.qualityChecked3') === '0' && next.level === 0, failures)
+  }
+  {
+    // A square of 10 x 10 small ones (0.1 m each), as two parts side by side.
+    const position: number[] = []
+    const part: number[] = []
+    const index: number[] = []
+    for (let y = 0; y <= 10; y++) for (let x = 0; x <= 10; x++) {
+      position.push(x / 10 + 0.01, y / 10 + 0.01, 0)
+      part.push(x < 5 ? 0 : 0.5)
+      if (x < 10 && y < 10) {
+        const a = y * 11 + x
+        index.push(a, a + 1, a + 11, a + 1, a + 12, a + 11)
+      }
+    }
+    const same = coarseTriangles({ position, part, index }, 0.05)
+    const few = coarseTriangles({ position, part, index }, 0.3)
+    check('far players: nothing falls away with cells smaller than the triangles', same.join() === index.join(), failures)
+    check('far players: larger cells leave fewer triangles, on the same vertices', few.length > 0 && few.length < index.length / 3 && few.every((i) => i >= 0 && i < part.length), failures)
   }
 }

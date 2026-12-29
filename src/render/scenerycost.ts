@@ -1,5 +1,6 @@
 /* eslint-disable @typescript-eslint/no-explicit-any */
 import * as THREE from 'three'
+import { coarseTriangles } from './coarse'
 import { GFX } from './gfx'
 import { followSurface } from './surfaces'
 
@@ -324,51 +325,14 @@ export class InstanceCuller {
   }
 }
 
-/**
- * A simpler version of a figure for a distance: vertices of the same part within `cell` metres
- * become one, and the triangles that fall away with that are left out. Returned as triangles on
- * the figure's own vertices, so the cheer and the colours work as they are.
- */
+/** A simpler version of a figure for a distance (coarse.ts), as triangles on its own vertices. */
 export function coarseIndex(g: THREE.BufferGeometry, part: THREE.BufferAttribute | THREE.InterleavedBufferAttribute, cell: number): number[] {
   const pos = g.attributes.position
-  const cells = new Map<string, { sum: [number, number, number]; members: number[] }>()
-  const keys: string[] = []
+  const position = new Float64Array(pos.count * 3)
+  const parts = new Float64Array(pos.count)
   for (let i = 0; i < pos.count; i++) {
-    const p: [number, number, number] = [pos.getX(i), pos.getY(i), pos.getZ(i)]
-    const key = `${Math.floor(part.getX(i) * 8)}|${p.map((v) => Math.floor(v / cell)).join()}`
-    keys.push(key)
-    let c = cells.get(key)
-    if (!c) cells.set(key, (c = { sum: [0, 0, 0], members: [] }))
-    p.forEach((v, k) => (c.sum[k] += v))
-    c.members.push(i)
+    position.set([pos.getX(i), pos.getY(i), pos.getZ(i)], i * 3)
+    parts[i] = part.getX(i)
   }
-  // Each cell's vertex nearest its middle stands for all of them.
-  const chosen = new Map<string, number>()
-  for (const [key, c] of cells) {
-    const mid = c.sum.map((v) => v / c.members.length)
-    let best = c.members[0]
-    let least = Infinity
-    for (const i of c.members) {
-      const d = (pos.getX(i) - mid[0]) ** 2 + (pos.getY(i) - mid[1]) ** 2 + (pos.getZ(i) - mid[2]) ** 2
-      if (d < least) {
-        least = d
-        best = i
-      }
-    }
-    chosen.set(key, best)
-  }
-  const index = g.index ? Array.from(g.index.array as ArrayLike<number>) : [...Array(pos.count).keys()]
-  const out: number[] = []
-  const seen = new Set<string>()
-  for (let i = 0; i < index.length; i += 3) {
-    const t = [0, 1, 2].map((k) => chosen.get(keys[index[i + k]]) as number)
-    if (t[0] === t[1] || t[1] === t[2] || t[0] === t[2]) continue
-    // The same triangle once (turned round, it is the other side and stays).
-    const first = t.indexOf(Math.min(...t))
-    const id = [t[first], t[(first + 1) % 3], t[(first + 2) % 3]].join()
-    if (seen.has(id)) continue
-    seen.add(id)
-    out.push(...t)
-  }
-  return out
+  return coarseTriangles({ position, part: parts, index: g.index ? g.index.array : [...Array(pos.count).keys()] }, cell)
 }

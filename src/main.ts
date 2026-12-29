@@ -9,6 +9,7 @@ import type { Bindings } from './input/keymap'
 import { Hud, keyLetter, type MenuTab } from './render/hud'
 import { Actors } from './render/actors'
 import { OWN_SHADOW } from './render/shadowproxy'
+import { simplifying } from './render/simplify'
 import { buildWorld, type World } from './render/world'
 import { AutoQuality, LAMBERT_LEVEL, LITE_LEVEL, MAX_QUALITY_LEVEL, NO_SHADOW_LEVEL, PIXEL_SCALE, ultraCost, ultraPixelRatio } from './render/quality'
 import { loadProps, setPropsLevel } from './render/props'
@@ -1415,7 +1416,7 @@ const ULTRA_CHECK_COST = 1.1
 /** The start check is drawing: the frame loop waits meanwhile (a fraction of a second at a time). */
 let measuring = false
 /** Something waits to be prepared or built: not a moment to measure. */
-const drawPending = () => holdPicture() || rebuildPending || drawAllAt !== Infinity || actors.busy || shadeDue || shading > 0
+const drawPending = () => holdPicture() || rebuildPending || drawAllAt !== Infinity || actors.busy || shadeDue || shading > 0 || simplifying()
 /** The camera the match view is measured with (the player's own camera choice and zoom). */
 const checkCamera = new MatchCamera()
 const onStartMenu = () => g.menuMode === 'start' && online.role === null && !racket.active

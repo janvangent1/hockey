@@ -214,8 +214,20 @@ function wornPaint(ctx: CanvasRenderingContext2D): CanvasPattern {
 /**
  * A tileable normal map of the turf's fibres: thousands of short strands, most of them lying the
  * same way as on a real pile, drawn as a height field and turned into normals. 512 px over 2 m.
+ * Drawn once; each stadium gets a texture of its own on it (an old stadium's is thrown away).
  */
 export function turfNormalMap(): THREE.CanvasTexture {
+  turfNormals ??= drawTurfNormals()
+  const tex = new THREE.CanvasTexture(turfNormals)
+  tex.wrapS = THREE.RepeatWrapping
+  tex.wrapT = THREE.RepeatWrapping
+  tex.repeat.set(PITCH.length / 1.25, PITCH.width / 1.25)
+  tex.anisotropy = 8
+  return tex
+}
+
+let turfNormals: HTMLCanvasElement | null = null
+function drawTurfNormals(): HTMLCanvasElement {
   const n = 512
   const rand = mulberry32(11)
   const [, hg] = canvas2d(n, n)
@@ -262,12 +274,7 @@ export function turfNormalMap(): THREE.CanvasTexture {
     }
   }
   g.putImageData(img, 0, 0)
-  const tex = new THREE.CanvasTexture(c)
-  tex.wrapS = THREE.RepeatWrapping
-  tex.wrapT = THREE.RepeatWrapping
-  tex.repeat.set(PITCH.length / 1.25, PITCH.width / 1.25)
-  tex.anisotropy = 8
-  return tex
+  return c
 }
 
 /**
