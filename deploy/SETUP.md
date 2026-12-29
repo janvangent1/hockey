@@ -128,3 +128,23 @@ df -h /                          # free space on the SD card
 curl -I http://127.0.0.1:8766/
 systemctl status cloudflared
 ```
+
+## Lock-in on the Pi (read-only sandbox)
+
+Since 27 December 2026 the `hockey` service, and the test server `hockey-dev`, each runs locked in. A systemd drop-in,
+`/etc/systemd/system/hockey.service.d/10-hardening.conf`, makes the whole disk read-only for the
+app except its `data/` folder (`/home/pi/hockey/data`, `/home/pi/hockey-dev/data`), gives it a private `/tmp`, and blocks `sudo` and every other way to gain rights
+(`NoNewPrivileges`). Deploys don't touch this file, so it stays in place across updates.
+
+**When a new version writes somewhere new** (a new data folder, a log file, a cache outside the
+paths above), that write fails with `Read-only file system` (in Python: `OSError: [Errno 30] Read-only file system`). Then:
+
+1. Right away: `sudo app-lockin off hockey` switches the lock-in off and restarts the app.
+   `sudo app-lockin status` shows all apps; `on` switches it back.
+2. Add the new path to `ReadWritePaths=` in `10-hardening.conf` (paths separated by spaces; put
+   `-` in front of a path that may not exist yet), then `sudo systemctl daemon-reload` and
+   `sudo app-lockin on hockey`.
+
+Easiest is to keep new files under the writable folder above, so nothing needs to change.
+
+For the test server use `hockey-dev` in the commands above (its drop-in is `/etc/systemd/system/hockey-dev.service.d/10-hardening.conf`).
