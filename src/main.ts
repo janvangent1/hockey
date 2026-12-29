@@ -382,7 +382,8 @@ function revealAll(casters: boolean): () => void {
   const culled: THREE.Object3D[] = []
   const casting: THREE.Object3D[] = []
   scene.traverse((o) => {
-    if (!o.visible) {
+    // (Not a lamp that is off, world.ts: with one lamp more, every program is another one.)
+    if (!o.visible && !(o as THREE.Light).isLight) {
       shown.push(o)
       o.visible = true
     }
