@@ -469,8 +469,10 @@ function addSurroundings(
     return mesh
   }
   const asphalt = paved(surface('asphalt', { color: dim(0x6a6d72), tile: 3, roughness: 0.92 }))
-  const cycle = ground(0x9c4a3f, 0.9)
-  const verge = ground(0x6f9a4a)
+  // Photo surfaces, not plain colours: from the match camera the verges and paths read as painted.
+  const cycle = paved(surface('asphalt', { color: dim(0x8d4a40), tile: 3, roughness: 0.92 }))
+  const verge = paved(surface('lawn', { color: dim(0x5f8a48), tile: 5, roughness: 1, normalScale: 0.6 }))
+  const clay = paved(surface('concrete', { color: dim(0xa65f3e), tile: 6, roughness: 0.95, normalScale: 0.5 }))
   const paint = ground(0xf2f2ee, 0.6)
   const under = std(0x1c1d20, 0.9)
   const carGlass = std(0x1d2733, 0.2, 0.3)
@@ -495,9 +497,9 @@ function addSurroundings(
   // Strips side by side, never on top of each other (from afar overlapping flats flicker).
   const bike = lanesA + 10
   flat(lanesA + 7.5, bike, z0, z1, verge)
-  flat(bike, bike + 3.5, z0, z1, ground(0x5d6066, 0.9))
+  flat(bike, bike + 3.5, z0, z1, paved(surface('asphalt', { color: dim(0x5d6066), tile: 3, roughness: 0.92 })))
   flat(bike + 3.5, bike + 5, z0, z1, verge)
-  flat(bike + 5, bike + 7.5, z0, z1, ground(0x8a6646, 1))
+  flat(bike + 5, bike + 7.5, z0, z1, paved(surface('lawn', { color: dim(0x7d6248), tile: 3, roughness: 1, normalScale: 0.6 })))
   flat(bike + 7.5, wx, z0, z1, verge)
   // Quay edges, and the Watersportbaan between them: a long, straight rowing canal.
   const bank = wx + WATER_WIDTH
@@ -527,7 +529,7 @@ function addSurroundings(
   }
   // The far bank: the Zuiderlaan with its trees and parked cars, Sport Vlaanderen, a school, Bleau
   // and the wood (see addFarBank).
-  const farLand = new THREE.Mesh(new THREE.PlaneGeometry(420 - bank, 700), ground(0x5b8a4a, 1))
+  const farLand = new THREE.Mesh(new THREE.PlaneGeometry(420 - bank, 700), paved(surface('lawn', { color: dim(0x5b8a4a), tile: 5, roughness: 1, normalScale: 0.6 })))
   farLand.rotation.x = -Math.PI / 2
   farLand.position.set((bank + 420) / 2, -0.05, 0)
   farLand.receiveShadow = true
@@ -619,7 +621,6 @@ function addSurroundings(
   // Behind the pavilions, as on the aerial photo: a smaller second hockey pitch on the east,
   // clay tennis courts to the west of it and in a row below it. Everything runs the same way
   // as the main pitch.
-  const clay = ground(0xb5562f, 0.95)
   const clayLine = ground(0xf2efe8, 0.6)
   clayLine.polygonOffsetFactor = -4
   clayLine.polygonOffsetUnits = -4
@@ -680,7 +681,7 @@ function addSurroundings(
   const p2wid = 46
   const p2x = 22
   const p2z = t0 + 2 + p2wid / 2 + 2
-  flat(p2x - p2len / 2 - 2, p2x + p2len / 2 + 2, p2z - p2wid / 2 - 2, p2z + p2wid / 2 + 2, ground(0x1f3f86, 0.9))
+  flat(p2x - p2len / 2 - 2, p2x + p2len / 2 + 2, p2z - p2wid / 2 - 2, p2z + p2wid / 2 + 2, ground(0x24427f, 0.9))
   const p2Mat = new THREE.MeshStandardMaterial({ map: secondPitchTexture(p2len, p2wid, 12), roughness: 0.66 })
   // Pulled forward more than the surround under it, so the lines always win.
   p2Mat.polygonOffset = true
@@ -798,6 +799,9 @@ export function buildGantoise(root: THREE.Group, fans: Fan[], sky: THREE.Texture
   const concrete = surface('concrete', { color: 0xd8d5cf, tile: 2.5 })
   const concreteDark = surface('concrete', { color: 0xbdb9b2, tile: 2.5 })
   concreteDark.name = 'concreteDark'
+  // The steps' fronts are in the shade and saw only the blue pitch: saturated blue. A little warm
+  // light from the people and the concrete round them. (Not at night, when all of it is lamps.)
+  if (!WEATHER.night) for (const m of [concrete, concreteDark]) m.emissive.copy(m.color).multiply(new THREE.Color().setRGB(0.09, 0.07, 0.045))
   const black = std(0x1b1d21, 0.5, 0.4)
   // Glass that picks up the sky, as on the photos.
   const glass = new THREE.MeshStandardMaterial({ color: 0x6f8ea6, roughness: 0.05, metalness: 0.35, envMapIntensity: 2.5 })
@@ -918,11 +922,11 @@ export function buildGantoise(root: THREE.Group, fans: Fan[], sky: THREE.Texture
   const ultraTo = stairs[0] - 1
   const awayFrom = stairs[1] + 1
   for (let r = 0; r < rows; r++) {
-    const seats = Math.round(len * 1.5)
-    let fill = 0.9
+    const seats = Math.round(len * 1.85)
+    let fill = 0.95
     for (let i = 0; i < seats; i++) {
       // A new group every few seats, some fuller than others.
-      if (i % 5 === 0) fill = 0.72 + rand() * 0.28
+      if (i % 5 === 0) fill = 0.84 + rand() * 0.16
       const skip = rand() > fill
       const x = TC - len / 2 + 0.4 + i * (len / seats)
       const roll = rand()
@@ -939,7 +943,7 @@ export function buildGantoise(root: THREE.Group, fans: Fan[], sky: THREE.Texture
     }
   }
   // People standing on the terrace in front of the clubhouse, looking over the stand.
-  for (let i = 0; i < 60; i++) {
+  for (let i = 0; i < 85; i++) {
     fans.push({ x: houseX0 + MAIN_X + rand() * (hw - 2), y: top, z: back - 0.6 - rand() * 2.4, rot: Math.PI, phase: rand() * 6, team: 0, standing: true, kid: rand() < 0.1 })
   }
   into = root

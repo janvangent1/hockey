@@ -2,11 +2,12 @@ import * as THREE from 'three'
 import { GFX } from './gfx'
 import { coarseIndex } from './scenerycost'
 import { WEATHER } from '../sim/weather'
-import { PITCH } from '../sim/pitch'
+import { MODE, PITCH } from '../sim/pitch'
 import { css } from '../sim/teams'
 import { type Venue, NORTH, OPP, mulberry32, std, canvas2d, type Updatable, type Fan } from './world-common'
 import { realProps, type CrowdFigure } from './props'
 import { SKIN_TONES } from '../sim/looks'
+import { glowing } from './glow'
 
 /* The advertising boards round the pitch and the crowd in the stands. */
 
@@ -255,12 +256,13 @@ export function addCrowd(root: THREE.Group, fans: Fan[]): Updatable {
   }
   const bodies = new THREE.InstancedMesh(bodyGeo, crowdMaterial(0.85), n)
   const heads = new THREE.InstancedMesh(headGeo, crowdMaterial(0.8), n)
-  const neutral = [0xffffff, 0xd8dde6, 0x2b2b2b, 0xc0392b, 0x16a085, 0x8e44ad, 0x34495e]
-  const skins = [0xf0c7a4, 0xd9a47a, 0xc68642, 0x8d5524, 0xf3d3b8]
+  // Outdoors the same colours as the realistic crowd it stands in for (addRealCrowd).
+  const neutral = MODE.indoor ? [0xffffff, 0xd8dde6, 0x2b2b2b, 0xc0392b, 0x16a085, 0x8e44ad, 0x34495e] : [0xf4f4f0, 0xecebe5, 0xe4e1d6, 0xf7f5ee, 0xd8c9a8, 0xcdc6ba, 0xe3b9a4, 0x2b2b2e, 0x1f2a44, 0x4a3b33]
+  const skins = [0xf0c7a4, 0xd9a47a, 0xc68642, 0x8d5524, 0xf3d3b8, 0xf0c7a4, 0xf3d3b8]
   const color = new THREE.Color()
   const dummy = new THREE.Object3D()
   fans.forEach((f, i) => {
-    const shirt = rand() < 0.55 ? (f.team === 0 ? NORTH : OPP.shirt) : neutral[Math.floor(rand() * neutral.length)]
+    const shirt = rand() < (MODE.indoor || f.ultra || f.team === 1 ? 0.6 : 0.2) ? (f.team === 0 ? NORTH : OPP.shirt) : neutral[Math.floor(rand() * neutral.length)]
     bodies.setColorAt(i, color.setHex(shirt))
     heads.setColorAt(i, color.setHex(skins[Math.floor(rand() * skins.length)]))
     const h = f.standing ? 1.45 : 0.62
@@ -315,23 +317,23 @@ function addRealCrowd(root: THREE.Group, fans: Fan[], figures: CrowdFigure[]): U
     ? { uTime: T.uniform(0), uExcite: T.uniform(0), uCheer: T.uniform(-1) }
     : { uTime: { value: 0 }, uExcite: { value: 0 }, uCheer: { value: -1 } }
   const material = realCrowdMaterial(uniforms, T)
-  // Clothes as on the club's match videos: a light crowd (white, light blue, beige) with the
+  // Clothes as on the club's match videos: a light, warm crowd (white, beige, salmon) with the
   // striped club shirt here and there, nearly everyone in it in the supporters' block. In rain and
   // at night more dark jackets and no short sleeves.
   const wet = WEATHER.rain || WEATHER.night
   const whites = [0xf4f4f0, 0xecebe5, 0xe4e1d6, 0xf7f5ee]
-  const lights = [0xd8c9a8, 0xc9ccd1, 0xa9c8e4, 0xe6c9c6, 0xcfd8c4, 0xb8c4d6]
-  const darks = [0x1f2a44, 0x2b2b2e, 0x3a3f47, 0x1b1d22, 0x34443a, 0x4a3b33]
+  const lights = [0xd8c9a8, 0xcdc6ba, 0xe3b9a4, 0xe6c9c6, 0xc9b48c, 0xb8c4d6, 0xc98a72, 0xcdb483]
+  const darks = [0x1f2a44, 0x2b2b2e, 0x3a3f47, 0x1b1d22, 0x3c4636, 0x4a3b33, 0x5e3633]
   const pick = <T>(list: T[]) => list[Math.floor(rand() * list.length)]
   /** Shirt colour and whether it has the club's white stripes. */
   const homeShirt = (f: Fan): [number, boolean] => {
     const u = rand()
     if (f.ultra) return u < 0.72 ? [NORTH, true] : u < 0.86 ? [NORTH, false] : [pick(whites), false]
     if (f.kid && u < 0.35) return [NORTH, true]
-    const dark = wet ? 0.45 : 0.18
-    if (u < 0.17) return [NORTH, true]
-    if (u < 0.3) return [NORTH, false]
-    if (u < 1 - dark - 0.2) return [pick(whites), false]
+    const dark = wet ? 0.45 : 0.22
+    if (u < 0.15) return [NORTH, true]
+    if (u < 0.19) return [NORTH, false]
+    if (u < 1 - dark - 0.27) return [pick(whites), false]
     if (u < 1 - dark) return [pick(lights), false]
     return [pick(darks), false]
   }
@@ -341,6 +343,11 @@ function addRealCrowd(root: THREE.Group, fans: Fan[], figures: CrowdFigure[]): U
   }
   const pants = [0x7d9cc4, 0x6a8ab5, 0x4f6f9c, 0x3b5578, 0x23272e, 0x1d1d20, 0xc8b78f, 0xb8bcc2, 0x2f4a6e]
   const hairs = [0x16110d, 0x2b1d14, 0x47301f, 0x6b4a2e, 0xa98455, 0x8f8a84, 0x6a3418, 0xc9c3b8]
+  // Skin: SKIN_TONES by how often each is seen in the stand (mostly light ones, every one there).
+  const skinTone = () => {
+    const u = rand()
+    return SKIN_TONES[u < 0.36 ? 0 : u < 0.6 ? 4 : u < 0.8 ? 1 : u < 0.91 ? 2 : 3]
+  }
   // Which figures take each kind of place: adults or children, sitting or standing.
   const groups = new Map<CrowdFigure, Fan[]>()
   for (const f of fans) {
@@ -374,10 +381,11 @@ function addRealCrowd(root: THREE.Group, fans: Fan[], figures: CrowdFigure[]): U
       set(a.shirt, i, shirt)
       // Children in the club shirt wear the white kit shorts (and socks) with it.
       set(a.pants, i, f.kid && striped ? 0xf2f2f0 : pick(pants))
-      set(a.skin, i, SKIN_TONES[Math.floor(rand() * SKIN_TONES.length)])
+      const skin = skinTone()
+      set(a.skin, i, skin)
       // Now and then a bald head (hair the colour of the skin).
       const bald = figure.kind === 'male' && !figure.kid && rand() < 0.12
-      set(a.hair, i, bald ? SKIN_TONES[Math.floor(rand() * SKIN_TONES.length)] : hairs[Math.floor(rand() * (figure.kid ? 6 : hairs.length))])
+      set(a.hair, i, bald ? skin : hairs[Math.floor(rand() * (figure.kid ? 6 : hairs.length))])
       // Club shirts have short sleeves; others now and then, never in the rain.
       const short = striped || (!wet && rand() < 0.4)
       a.misc.setXYZW(i, f.phase, f.team, short ? 1 : 0, striped ? 1 : 0)
@@ -477,6 +485,17 @@ const SHOE_DARK = new THREE.Color(0x26262a)
 const SHOE_WHITE = new THREE.Color(0xe6e6e2)
 
 /**
+ * The light the spectators throw on each other, as a share of their own colour. The stand is in
+ * the shade, where all other light comes from the sky and the blue pitch: without this every face
+ * and shirt turned blue-grey. In a packed stand the light bounces between warm skin and clothes.
+ */
+function crowdBounce(): THREE.Color {
+  if (glowing()) return new THREE.Color(0, 0, 0)
+  const k = WEATHER.night ? 0.05 : WEATHER.rain || WEATHER.cloudy ? 0.1 : 0.24
+  return new THREE.Color().setRGB(k, k * 0.74, k * 0.5)
+}
+
+/**
  * The spectators' material: each part (aPart.x: skin, shirt, forearm, trousers, shoes, hair) in
  * the spectator's own colour, darkened in the folds (aPart.y). Cheering fans lift their arms
  * (aCheer) and jump.
@@ -505,7 +524,10 @@ function realCrowdMaterial(uniforms: CrowdUniforms, T: any): THREE.Material { //
     const fw = T.fwidth(k)
     const tri = T.abs(T.fract(k).sub(0.5)).mul(2)
     const band = T.mix(T.smoothstep(T.float(0.5).sub(fw), T.float(0.5).add(fw), tri), 0.5, T.clamp(fw.mul(2).sub(0.5), 0, 1))
-    m.colorNode = T.mix(base, T.vec3(0.95, 0.95, 0.94).mul(ao), striped.mul(band))
+    const colour = T.mix(base, T.vec3(0.95, 0.95, 0.94).mul(ao), striped.mul(band)).toVar()
+    m.colorNode = colour
+    const warm = crowdBounce()
+    m.emissiveNode = colour.mul(T.vec3(warm.r, warm.g, warm.b))
     const cheering = T.abs(misc.y.sub(uniforms.uCheer)).lessThan(0.5)
     const wave = T.max(0, T.sin(T.float(uniforms.uTime).mul(T.select(cheering, 9, 1.6)).add(phase)))
     const lift = T.select(cheering, T.float(uniforms.uExcite).mul(T.float(0.8).add(wave.mul(0.2))), 0)
@@ -515,7 +537,7 @@ function realCrowdMaterial(uniforms: CrowdUniforms, T: any): THREE.Material { //
   }
   const m = std(0xffffff, 0.88)
   m.onBeforeCompile = (shader) => {
-    Object.assign(shader.uniforms, uniforms, { uShoeDark: { value: SHOE_DARK }, uShoeWhite: { value: SHOE_WHITE } })
+    Object.assign(shader.uniforms, uniforms, { uShoeDark: { value: SHOE_DARK }, uShoeWhite: { value: SHOE_WHITE }, uBounce: { value: crowdBounce() } })
     shader.vertexShader = shader.vertexShader
       .replace(
         '#include <common>',
@@ -543,7 +565,8 @@ function realCrowdMaterial(uniforms: CrowdUniforms, T: any): THREE.Material { //
         }`,
       )
     shader.fragmentShader = shader.fragmentShader
-      .replace('#include <common>', '#include <common>\nvarying vec3 vCrowd; varying vec3 vStripe;')
+      .replace('#include <common>', '#include <common>\nvarying vec3 vCrowd; varying vec3 vStripe; uniform vec3 uBounce;')
+      .replace('#include <emissivemap_fragment>', '#include <emissivemap_fragment>\ntotalEmissiveRadiance += diffuseColor.rgb * uBounce;')
       .replace(
         '#include <color_fragment>',
         `#include <color_fragment>
@@ -555,6 +578,6 @@ function realCrowdMaterial(uniforms: CrowdUniforms, T: any): THREE.Material { //
         }`,
       )
   }
-  m.customProgramCacheKey = () => 'crowd-real-v2'
+  m.customProgramCacheKey = () => 'crowd-real-v3'
   return m
 }
