@@ -8,7 +8,7 @@ Browser
         └── hockey.jbouquet.be  →  localhost:8766
 ```
 
-The deployer writes two things:
+The deployer writes three things:
 
 - the built site in `/home/pi/hockey/site`
 - `serve.py` and the systemd unit `/etc/systemd/system/hockey.service`
@@ -27,10 +27,10 @@ It leaves nginx, cloudflared, and any other service on the Pi as it found them. 
 - **Visits** to `/` are counted per day. Unique visitors are counted with a salted hash that changes every day. For each unique visitor, the rough device type, browser, operating system and the hour (on the Pi's clock) are counted from the User-Agent and kept for 90 days. Bots are counted separately. No IP addresses are stored.
 - **`/admin`** shows these statistics for the last 7, 30 or 90 days or since the start (`?periode=7|30|90|alles`): headline numbers compared with the period before, visitors and games per day (per week for periods longer than 90 days), the busiest hours and weekdays, what is played, devices, the training leaderboards, and a table with every number per day. Hover over or tap a column for its numbers. The page refreshes itself every minute. Its password comes from the `HOCKEY_ADMIN_PASSWORD` environment variable. There is no default: without it, `/admin` is switched off. After 5 wrong tries in 10 minutes, that address is blocked for a while. A login stays valid for 12 hours.
 
-The statistics are in `/home/pi/hockey/data/stats.json`, and the training leaderboard is in `scores.json` next to it. They survive an update:
+The statistics are in `/home/pi/hockey/data/stats.json`, the training leaderboard is in `scores.json` next to it, and the admin switches (Fluo edition) are in `flags.json`. They survive an update:
 
 - The deployer replaces only `site/` and `serve.py`. It never touches `data/`.
-- Before each restart, the deployer copies both files to `data/backups/` with the date and time in the name, and keeps the newest 20 of each. It also makes sure `data/` belongs to the user the service runs as, so the server can write there. Afterwards the log names the files it kept and their size.
+- Before each restart, the deployer copies the statistics and the leaderboard to `data/backups/` with the date and time in the name, and keeps the newest 20 of each. It also makes sure `data/` belongs to the user the service runs as, so the server can write there. Afterwards the log names the files it kept and their size.
 - Changes are written a few seconds after they happen. When the service stops (a deploy, a restart, the Pi shutting down), `serve.py` writes what is still waiting first.
 - Each save goes through a temporary file, so a power cut cannot leave half a file behind. If a file still cannot be read at start-up, it is kept as `stats.json.broken-<date-time>` and a new one is started, so the old numbers are never overwritten.
 
@@ -96,7 +96,9 @@ The window remembers the last settings in `deploy/deploy_config.json`, including
 
 ## What gets uploaded
 
-The contents of `dist/` (the production build) and `deploy/serve.py`. Source, `node_modules`, and `launcher.py` stay on this PC.
+The contents of `dist/` (the production build) and `deploy/serve.py`. Source, `node_modules`, and `launcher.py` stay on this PC. Files in `site/` that are no longer in the build are removed.
+
+The build also makes a compressed copy of each 3D model (`.glb.gz`), which `serve.py` sends to browsers that accept it, and `version.json` with the build number: a browser in the lobby that still runs an older build is told to reload.
 
 ## Checks the script runs
 

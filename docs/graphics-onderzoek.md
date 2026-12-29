@@ -1,13 +1,14 @@
 # Graphics: wat kan er nog beter?
 
-Onderzoek van december 2026. Doel: het spel mooier maken zonder dat het nodeloos zwaarder wordt. Elke verbetering moet dus passen in het bestaande kwaliteitssysteem (niveaus 0–5 en ultra, `src/render/quality.ts`), zodat een tablet of oude laptop ze gewoon overslaat.
+Onderzoek van december 2026. Doel: het spel mooier maken zonder dat het nodeloos zwaarder wordt. Elke verbetering moet dus passen in het bestaande kwaliteitssysteem (niveaus −1, ultra, tot en met 7, `src/render/quality.ts`), zodat een tablet of oude laptop ze gewoon overslaat.
 
 ## Hoe het nu gemaakt is
 
-- **Spelers:** één geriggd basismodel van Quaternius ("Universal Base Characters", CC0), man en vrouw, als glTF in `public/models/ubc/` (samen ±3 MB). Het tenue is geen kledingstuk: de shader schildert het per lichaamszone op de huid en "blaast" die een beetje op (`src/render/body.ts`). De bewegingen zijn procedureel (IK voor stick en voeten, `rig.ts`).
-- **Stadion en club:** volledig in code opgebouwd uit dozen, cilinders en canvas-texturen (`club.ts`, `stands.ts`, `world.ts`). Alles wat stilstaat, wordt bij het laden samengevoegd tot een paar grote meshes (`mergeStatic`), dus het kost weinig draw calls.
-- **Licht:** een hemellicht (blauw van onder, zoals licht dat terugkaatst van het blauwe veld), een zon met schaduwen, een kamer-omgeving voor reflecties en mist in de verte. Er is geen ambient occlusion (de schaduw in hoeken en onder dingen) en geen nabewerking zoals FXAA of bloom.
-- **Publiek:** kleine blokjes met kleur (instanced), bomen low-poly.
+Bijgewerkt op 29 december 2026: veel van de voorstellen hieronder zijn intussen uitgevoerd. Bij elk punt staat hoe het ervoor staat.
+
+- **Spelers:** 3D-mensen gemaakt met MakeHuman (CC0) in Blender (`tools/blender/make_player.py`), als glTF in `public/models/mh/`: volwassenen en kinderen, keepers en scheidsrechters, elk met een lichtere versie (LOD) voor ver weg. Het tenue is een eigen mesh; strepen, naam, nummer en sponsors komen uit `src/render/kit.ts`. De bewegingen zijn procedureel (`rig.ts`). De oude modellen van Quaternius krijg je nog met `?ubc`.
+- **Stadion en club:** in code opgebouwd (`club.ts`, `stands.ts`, `world.ts`) en bij het laden samengevoegd tot een paar grote meshes (`mergeStatic`). Clubhuis, sporthallen en padel hebben gebakken schaduw; publiek, mensen langs de lijn, bomen en auto's zijn in Blender gemaakt; muren, paden en gras hebben fototexturen van Poly Haven.
+- **Licht:** een echte buitenlucht als omgeving, een zon met schaduwen, eenmalig getekende stadionschaduwen op veld en gras, en buiten de kleuren zoals op tv-beelden (`look.ts`).
 
 ## Al opgelost op deze branch
 
@@ -15,20 +16,29 @@ Onderzoek van december 2026. Doel: het spel mooier maken zonder dat het nodeloos
 
 ## Wat het meeste oplevert voor zo weinig mogelijk rekenwerk
 
-Gerangschikt van beste ruil (mooi tegenover zwaar) naar minst goede.
+Gerangschikt van beste ruil (mooi tegenover zwaar) naar minst goede. De beschrijvingen zijn die van het oorspronkelijke onderzoek.
 
 1. **Gebakken schaduw en licht voor het stadion (ambient occlusion, lightmaps).** Dit is de grootste winst. Nu ziet alles er een beetje "plat" uit: muren, tribunes en daken hebben geen zachte schaduw in hoeken, onder overkappingen of aan de voet van een muur. Die schaduw kun je één keer vooraf berekenen ("bakken") en als textuur of vertexkleur meegeven. In het spel kost dat bijna niets, omdat het een vaste kleur is en er niets per beeld berekend wordt. Daarvoor heb je Blender nodig: het stadion opbouwen of importeren, bakken, en als glTF exporteren. Een lichtere variant: de AO in vertexkleuren bakken met een script, zonder texturen.
+   - **Stand:** gedaan voor clubhuis, sporthallen en padel (`baked.ts`, `npm run bake:env`); ook de spelers hebben ingebakken schaduw.
 2. **Een zachte contactschaduw onder elke speler.** Een donkere, zachte vlek onder de voeten. Spelers staan dan echt op het veld, ook op tablets en gsm's waar de echte schaduwen uitstaan. Het kost één vlakje per speler.
+   - **Stand:** gedaan.
 3. **Echte kleding voor de spelers.** Van dichtbij (vieringen, herhalingen, "mijn speler") zie je het meest dat het tenue geschilderd is: de strepen zijn vlekkerig en het rugnummer is wazig. Beter: een apart shirt, broek en kousen als mesh op hetzelfde skelet, met een echte textuur voor de strepen, het nummer en de naam (scherp, gemaakt met een canvas zoals nu). Daarvoor heb je Blender nodig om de kleding te modelleren en de gewichten van het skelet over te zetten. Het kost een paar extra draw calls per speler; op lage niveaus kan het geschilderde tenue blijven.
+   - **Stand:** gedaan, met de MakeHuman-spelers.
 4. **Detail in de kunstgrasmat.** Een fijne vezel-textuur en een lichte glans (een nat veld blinkt), met lijnen die niet perfect wit zijn. Dat is goedkoop: één kleine herhalende textuur.
+   - **Stand:** gedaan: vezels en glans (`turf.ts`), versleten witte lijnen.
 5. **Een publiek van poppetjes in plaats van blokjes.** Eenvoudige low-poly figuurtjes, instanced zoals nu, die bij een goal opspringen via de vertex-shader. Weinig extra kost.
+   - **Stand:** gedaan (`crowd.glb`); ze springen op bij een goal.
 6. **Nabewerking alleen waar ze telt.**
    - FXAA of SMAA, enkel wanneer de gewone anti-aliasing (MSAA) uitstaat.
    - Bloom alleen 's avonds en in de fluo-editie (lichtmasten, blacklight).
    - GTAO (echte ambient occlusion op het scherm) alleen in ultra.
+   - **Stand:** bloom (WebGPU, avond en fluo) en onscherpe achtergrond in herhalingen op ultra (`post.ts`). GTAO is geprobeerd en weggelaten: te duur. FXAA/SMAA niet gedaan.
 7. **Kleinere bestanden en minder detail in de verte.** glTF met meshopt-compressie en KTX2-texturen laden sneller en gebruiken minder geheugen op de grafische kaart. Een eenvoudiger spelermodel (LOD) voor spelers ver van de camera.
+   - **Stand:** LOD voor verre spelers gedaan; modellen gaan gzip-verkleind over het net en hun texturen zijn WebP. Meshopt en KTX2 niet.
 
 ## Blender: ja, voor spelers en gebouwen
+
+**Stand:** gekozen en in gebruik, zonder scherm, met de scripts in `tools/blender/`.
 
 Het spel laadt al glTF-modellen (de spelers), dus modellen uit Blender passen er zonder ombouw in. Blender is gratis.
 
@@ -55,12 +65,8 @@ Gevraagd: zou [Forma](https://github.com/Maathony/forma-rust-blender-) helpen? H
 
 **Besluit:** voor dit spel is het geen goede vervanging van Blender. Het kan later eventueel handig zijn voor losse objecten, maar het lost de echte zwakke punten niet op.
 
-## Voorstel van volgorde
+## Wat nog open staat
 
-1. Contactschaduw onder de spelers (punt 2): klein, meteen zichtbaar, ook op gsm.
-2. Kunstgrasdetail (punt 4) en publiek (punt 5): klein tot middelgroot werk, geen Blender nodig.
-3. Blender op de computer zetten; dan AO en licht bakken voor het clubhuis en de tribunes (punt 1), te beginnen met één gebouw om het resultaat en de kost te meten.
-4. Kleding voor de spelers (punt 3), met het geschilderde tenue als terugval op lage niveaus.
-5. Nabewerking per niveau (punt 6) en compressie/LOD (punt 7).
+Van de voorstellen blijven over: FXAA of SMAA waar MSAA uitstaat, en meshopt- en KTX2-compressie.
 
-Elke stap wordt gemeten met de bestaande kwaliteitstest (`node scripts/test.mjs`, `tools/headless.mjs --measure`) op een gewone computer, een tablet en een gsm.
+Meten gebeurt met `tools/headless.mjs --measure` en `tools/realbench.mjs`; `node scripts/test.mjs` controleert de regels van de automatische kwaliteit, niet het beeld.
