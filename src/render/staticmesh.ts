@@ -60,7 +60,8 @@ export class StaticMeshes {
         e.mesh.static = false
         e.hot = HOT_FRAMES
         // Changing again and again (animated): left to three for good.
-        if (++e.changes >= VOLATILE_CHANGES && !sceneChanged) {
+        // (Trees and cars change when the view moves on, and are still again after that.)
+        if (!e.mesh.userData.allInstances && ++e.changes >= VOLATILE_CHANGES && !sceneChanged) {
           this.volatile.add(e.mesh)
           dropped = true
         }
@@ -344,6 +345,8 @@ function eligible(mesh: THREE.Mesh): boolean {
   const mat = mesh.material as unknown as Record<string, unknown> & THREE.Material
   if ((mat as unknown as THREE.ShaderMaterial).isShaderMaterial) return false
   if (mat.onBeforeRender !== THREE.Material.prototype.onBeforeRender) return false
+  // The matte scenery (scenerycost.ts): its only node takes the scene's environment, watched above.
+  if (mat.userData.matte) return true
   // Node code of its own: uniforms that change without the material noticing.
   for (const key in mat) if (key.endsWith('Node') && mat[key] != null) return false
   return true

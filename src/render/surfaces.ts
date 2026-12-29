@@ -129,9 +129,9 @@ export function surface(name: SurfaceName, o: SurfaceOptions): THREE.MeshStandar
     void load(`${name}_n.webp`, false)
       .then((tex) => {
         each(mat, (m) => {
-          // Only the physically based versions: the cheap (Lambert) ones stay without.
+          // Only the full and the matte versions (scenerycost.ts): the cheapest ones stay without.
           const c = m as THREE.MeshStandardMaterial
-          if (!c.isMeshStandardMaterial) return
+          if (!c.isMeshStandardMaterial && !c.userData.matte) return
           c.normalMap = tex
           c.normalScale.setScalar(o.normalScale ?? 1)
           c.needsUpdate = true

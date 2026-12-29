@@ -93,6 +93,8 @@ export interface PostConfig {
   grade: boolean
   bloom: BloomLook | null
   dof: boolean
+  /** The scene's resolution as a share of the screen's; under 1 it is enlarged and sharpened (WebGPU). */
+  scale: number
 }
 
 /** Which passes a quality level, venue and camera allow (before the address's overrides). */
@@ -101,6 +103,7 @@ export function postConfig(level: number, venue: Venue, closeCamera: boolean, we
     grade: true,
     bloom: webgpu && level <= BLOOM_LEVEL ? LOOK.bloom[venue] : null,
     dof: webgpu && closeCamera && level <= DOF_LEVEL,
+    scale: 1,
   }
 }
 
@@ -174,6 +177,8 @@ function freeOutputTarget(renderer: THREE.WebGLRenderer): void {
 export class Post {
   /** The quality level (render/quality.ts): the costly passes switch off first. */
   level = 0
+  /** Draw the scene at this share of the screen's resolution (WebGPU; see `PostConfig.scale`). */
+  scale = 1
   /** Distance to keep sharp in a close camera (replay, celebration), or null during play. */
   focus: number | null = null
   /**
@@ -191,7 +196,7 @@ export class Post {
   private chainLoading = false
   private readonly grade: boolean
   /** The configuration of the last picture (shown under F, and for the checks). */
-  config: PostConfig = { grade: true, bloom: null, dof: false }
+  config: PostConfig = { grade: true, bloom: null, dof: false, scale: 1 }
 
   /** `ready`: resolves when the renderer can draw (WebGPU starts up in the background). */
   constructor(
@@ -219,7 +224,7 @@ export class Post {
   /** One line for the F overlay: which passes are on. */
   get summary(): string {
     const c = this.config
-    const on = [c.grade && 'grade', c.bloom && 'bloom', c.dof && 'dof'].filter(Boolean)
+    const on = [c.grade && 'grade', c.bloom && 'bloom', c.dof && 'dof', c.scale < 1 && `${Math.round(c.scale * 100)}% resolutie`].filter(Boolean)
     return on.length ? on.join('+') : 'geen'
   }
 
@@ -227,12 +232,13 @@ export class Post {
     const webgpu = GFX.webgpu
     const c = postConfig(this.level, currentVenue(), this.focus !== null, webgpu)
     c.grade = this.grade
+    if (webgpu) c.scale = this.scale
     if (FORCE.bloom !== null) c.bloom = webgpu && FORCE.bloom ? (LOOK.bloom[currentVenue()] ?? LOOK.bloom.night) : null
     if (FORCE.dof !== null) c.dof = webgpu && this.focus !== null && FORCE.dof
     this.config = c
     // WebGL always draws straight to the screen (the grade is in the materials). WebGPU always
     // has its final pass (tone mapping); the chain only replaces it.
-    const needsChain = webgpu && (c.grade || !!c.bloom || c.dof)
+    const needsChain = webgpu && (c.grade || !!c.bloom || c.dof || c.scale < 1)
     this.gpu.begin()
     const warm = this.chain && this.idle && c.grade && this.level <= Math.min(BLOOM_LEVEL, DOF_LEVEL) ? this.toWarm.pop() : undefined
     // One frame behind the menu with the extra passes: their programs are ready when needed.

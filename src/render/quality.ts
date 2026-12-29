@@ -1,3 +1,5 @@
+import { GFX } from './gfx'
+
 /**
  * Automatic graphics quality for older computers and tablets.
  *
@@ -17,19 +19,22 @@
  *      render/post.ts)
  *   1  no bloom; players and umpires far from the camera (about 30 m and more) as the low-poly
  *      version of the realistic model (same kit, colours and moves, a quarter of the triangles)
- *   2  no real-time shadows (the soft blob shadows under players and ball stay)
- *   3  every player and umpire as the low-poly model; the older, simpler crowd, trees and cars;
+ *   2  resolution 80%, enlarged and sharpened (render/post-gpu.ts)
+ *   3  no real-time shadows (each player's own soft shadow and the stadium's painted ones stay)
+ *   4  resolution 67%, still with the realistic crowd, trees and full lighting
+ *   5  every player and umpire as the low-poly model; the older, simpler crowd, trees and cars;
  *      face details only close to the camera
- *   4  a little lower resolution (80%)
- *   5  resolution 65%, still with the full lighting
  *   6  simpler lighting on the stadium, no crowd; resolution 65%
  *   7  drawing at 30 frames per second (the game itself keeps its speed); resolution 50%
  *
- * The costly drawing goes first and the resolution last: the picture stays sharp as long as
- * possible, also in the wide views where the players are small anyway. On a built-in graphics chip
- * a big window costs mostly pixels, though: measured on an Intel UHD at 3440x1440, 80% -> 65%
- * resolution alone accounts for about what the flat lighting gained (32 -> ~47 frames a second),
- * so the picture gets softer before it gets flat and empty (level 5 before 6).
+ * That is the ladder on WebGPU (nearly every computer). There a lower resolution is enlarged with a
+ * sharpening filter and is hardly seen in the match view, while the simple crowd of boxes is seen
+ * at once: the resolution goes first and the crowd late. On a built-in Intel UHD at 1920x1080
+ * (Firefox, 2026-12-29) the levels take 23.5, 19.8, 17.3, 15.5, 13.8 and 11.5 ms a picture.
+ *
+ * WebGL (tablets, phones, old browsers) has no such filter: the browser stretches a smaller picture,
+ * which blurs. There the shadows go at 2, the simpler players, crowd, trees and cars come at 3, and
+ * the resolution goes to 80% at 4 and 65% at 5; 6 and 7 are the same.
  *
  * Each window ignores its slowest 5% of frames, so a few hitches (a goal celebration, switching
  * tabs) don't count as the device being slow.
@@ -60,11 +65,13 @@ export const MAX_QUALITY_LEVEL = 7
 /** From this level, players far from the camera are drawn as the low-poly realistic model. */
 export const FAR_LOD_LEVEL = 1
 /** From this level, no real-time shadows. */
-export const NO_SHADOW_LEVEL = 2
+export const NO_SHADOW_LEVEL = GFX.webgpu ? 3 : 2
 /** From this level, the crowd, trees and cars are the older, simpler ones. */
-export const LITE_LEVEL = 3
+export const LITE_LEVEL = GFX.webgpu ? 5 : 3
 /** From this level, every player and umpire is the low-poly realistic model. */
-export const LOD_LEVEL = 3
+export const LOD_LEVEL = LITE_LEVEL
+/** The drawn resolution at each level, as a share of the screen's (0 to MAX_QUALITY_LEVEL). */
+export const PIXEL_SCALE = GFX.webgpu ? [1, 1, 0.8, 0.8, 0.67, 0.67, 0.65, 0.5] : [1, 1, 1, 1, 0.8, 0.65, 0.65, 0.5]
 /**
  * From FAR_LOD_LEVEL on, players and umpires further from the camera than this (m) are drawn as the
  * low-poly model, and as the full one again closer than LOD_NEAR (the gap keeps them from switching
@@ -101,13 +108,14 @@ const CEILING_KEY = 'fieldhockey.qualityCeiling'
  * a match ended on (lower after one heavy moment, e.g. with other programs filling the card): the
  * check measures that one first and, when it still fits, nothing switches while the page loads.
  */
-const CHECKED_KEY = 'fieldhockey.qualityChecked2'
+const CHECKED_KEY = 'fieldhockey.qualityChecked3'
 /**
- * Where it was kept until 28 December 2026. In Firefox the start check could not time the card then
- * (main.ts cardDone) and chose the lowest levels: what a device remembers from that time is dropped
- * once, and it starts as on a first visit.
+ * Where it was kept before the levels were put in another order (29 December 2026; and until the 28th,
+ * when Firefox's start check could not time the card and chose the lowest levels): what a device
+ * remembers from then means something else now. It is dropped once, and the device starts as on a
+ * first visit.
  */
-const OLD_CHECKED_KEY = 'fieldhockey.qualityChecked'
+const OLD_CHECKED_KEYS = ['fieldhockey.qualityChecked', 'fieldhockey.qualityChecked2']
 /** Levels that turned out too slow on this device, with when: { level: time in ms since 1970 }. */
 const FAILS_KEY = 'fieldhockey.qualityFails'
 /** How long a failed level is remembered across visits. */
@@ -285,7 +293,7 @@ export class AutoQuality {
     env: QualityEnv = { storage: localStorage, search: location.search, now: performance.now() },
   ) {
     this.storage = env.storage
-    if (this.storage.getItem(OLD_CHECKED_KEY) !== null) for (const key of [OLD_CHECKED_KEY, STORAGE_KEY, CEILING_KEY, FAILS_KEY]) this.storage.removeItem(key)
+    if (OLD_CHECKED_KEYS.some((key) => this.storage.getItem(key) !== null)) for (const key of [...OLD_CHECKED_KEYS, STORAGE_KEY, CEILING_KEY, FAILS_KEY]) this.storage.removeItem(key)
     this.ceiling = Number(this.storage.getItem(CEILING_KEY)) || 0
     this.best = allowUltra ? ULTRA_LEVEL : 0
     // ?kwaliteit=0 (to 5) fixes the level for testing: no automatic changes then.

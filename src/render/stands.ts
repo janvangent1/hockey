@@ -1,5 +1,6 @@
 import * as THREE from 'three'
 import { GFX } from './gfx'
+import { coarseIndex } from './scenerycost'
 import { WEATHER } from '../sim/weather'
 import { PITCH } from '../sim/pitch'
 import { css } from '../sim/teams'
@@ -353,9 +354,11 @@ function addRealCrowd(root: THREE.Group, fans: Fan[], figures: CrowdFigure[]): U
   }
   const color = new THREE.Color()
   const dummy = new THREE.Object3D()
+  const levels: { mesh: THREE.InstancedMesh; lod: FigureLevels }[] = []
   for (const [figure, list] of groups) {
     const n = list.length
     const geo = figure.geometry.clone()
+    const lod = withDistance(geo, geo.attributes.aPart)
     // Everything per spectator in one buffer (WebGPU allows only 8 vertex buffers per mesh):
     // shirt, trousers, skin, hair (rgb each), then phase, team, short sleeves, stripes.
     const buf = new THREE.InstancedInterleavedBuffer(new Float32Array(n * 16), 16, 1)
@@ -395,10 +398,13 @@ function addRealCrowd(root: THREE.Group, fans: Fan[], figures: CrowdFigure[]): U
     mesh.computeBoundingSphere()
     mesh.userData.crowd = true
     root.add(mesh)
+    levels.push({ mesh, lod })
   }
+  const show = farFigures(levels)
   let excite = 0
   return {
-    update(dt, match) {
+    update(dt, match, camera) {
+      show(camera)
       uniforms.uTime.value += dt
       if (match.phase === 'goal') {
         uniforms.uCheer.value = match.goalTeam
@@ -409,6 +415,57 @@ function addRealCrowd(root: THREE.Group, fans: Fan[], figures: CrowdFigure[]): U
       }
       uniforms.uExcite.value = excite
     },
+  }
+}
+
+/** Where a figure's versions stand in its index, the full one first: [start, count] each. */
+type FigureLevels = [start: number, count: number][]
+
+/**
+ * The simpler versions of a figure: drawn where a metre is fewer than `pixels` high on the screen,
+ * with the vertices within `cell` metres made one (about two pixels then).
+ */
+const FAR_FIGURES = [
+  { pixels: 24, cell: 0.085 },
+  { pixels: 17, cell: 0.14 },
+]
+
+/** Put simpler versions of the figure behind its own triangles (see `farFigures`). */
+function withDistance(geo: THREE.BufferGeometry, part: THREE.BufferAttribute | THREE.InterleavedBufferAttribute): FigureLevels {
+  const index = geo.index ? Array.from(geo.index.array as ArrayLike<number>) : [...Array(geo.attributes.position.count).keys()]
+  const levels: FigureLevels = [[0, index.length]]
+  const all = [...index]
+  for (const { cell } of FAR_FIGURES) {
+    const simple = coarseIndex(geo, part, cell)
+    levels.push([all.length, simple.length])
+    all.push(...simple)
+  }
+  geo.setIndex(all)
+  geo.setDrawRange(0, index.length)
+  return levels
+}
+
+/**
+ * In the zoomed-out view a spectator is some 20 pixels high and was still drawn with 770
+ * triangles, together a third of everything in the picture. From that far a simpler version
+ * is drawn; close by (a replay, a goal, the camera behind the player) the full one.
+ */
+function farFigures(levels: { mesh: THREE.InstancedMesh; lod: FigureLevels }[]): (camera: THREE.Camera) => void {
+  const centre = new THREE.Vector3()
+  return (camera) => {
+    const cam = camera as THREE.PerspectiveCamera
+    // Pixels per metre at 1 m, from the height of the screen (a sharper screen shows more).
+    const rows = typeof innerHeight === 'number' ? innerHeight * Math.min(devicePixelRatio || 1, 2) : 1080
+    const scale = rows / (2 * Math.tan(((cam.fov ?? 46) * Math.PI) / 360))
+    for (const { mesh, lod } of levels) {
+      const s = mesh.boundingSphere
+      if (!s) continue
+      centre.copy(s.center).applyMatrix4(mesh.matrixWorld)
+      const pixels = scale / Math.max(1, centre.distanceTo(cam.position) - s.radius)
+      let k = 0
+      while (k < FAR_FIGURES.length && pixels < FAR_FIGURES[k].pixels) k++
+      mesh.geometry.setDrawRange(...lod[k])
+    }
   }
 }
 

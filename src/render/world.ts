@@ -25,6 +25,7 @@ import { Floodlit, floodPools } from './floodlit'
 import { SHADOW_LAYER } from './shadowproxy'
 import { wetPlayers } from './wetness'
 import { StaticMeshes } from './staticmesh'
+import { drawOrder, InstanceCuller, MatteScenery, shadowReceivers } from './scenerycost'
 
 /** How much of the venue's hemisphere light stays while the environment lights the scene. */
 const HEMI_WITH_ENV = 0.1
@@ -240,6 +241,8 @@ export function buildWorld(scene: THREE.Scene, opponent: OpponentTeam): World {
   // A low sun: the blue sky opposite it lights the shaded sides.
   else if (!MODE.indoor && WEATHER.dusk) fill.position.set(55, 35, 50)
   else fill.position.set(40, 30, -30)
+  // A light of strength 0 is still worked out for every pixel.
+  fill.visible = v.fill > 0
   root.add(fill)
 
   // Outdoors the land ends at the quay of the Watersportbaan, east of the pitch; the water starts there.
@@ -352,15 +355,31 @@ export function buildWorld(scene: THREE.Scene, opponent: OpponentTeam): World {
   // A closed-in corner loses the sky light and part of the sun's (baked.ts): less at night.
   const shadeStrength = 0.9 * v.hemiIntensity + 0.25 * v.sunIntensity
   const baked: Record<string, boolean> = {}
+  let disposed = false
+  // The same picture with less work (scenerycost.ts); again for the baked buildings as they arrive.
+  const matte = new MatteScenery(scene, [runoff.material as THREE.Material])
+  const lighten = (o: THREE.Object3D) => {
+    o.updateMatrixWorld(true)
+    drawOrder(o)
+    shadowReceivers(o)
+    matte.apply(o)
+  }
   root.traverse((o) => {
     const id = o.userData.bake
-    if (typeof id === 'string') void applyBake(o as THREE.Group, id, shadeStrength).then((ok) => (baked[id] = ok))
+    if (typeof id !== 'string') return
+    o.userData.bakePending = true
+    void applyBake(o as THREE.Group, id, shadeStrength).then((ok) => {
+      baked[id] = ok
+      o.userData.bakePending = false
+      if (!disposed) lighten(o)
+    })
   })
+  lighten(root)
+  const culler = new InstanceCuller(root)
   if (import.meta.env.DEV) Object.assign(window, { bakeExport: () => exportBakeGroups(root), baked, worldRoot: root, lights: { sun, hemi, fill } })
 
   let simple = false
   let shaded = false
-  let disposed = false
   // Still scenery skips WebGPU three.js's per-object change check (its own, cheaper one instead).
   const statics = GFX.webgpu ? new StaticMeshes(root, scene) : null
   if (import.meta.env.DEV) Object.assign(window, { statics })
@@ -368,7 +387,7 @@ export function buildWorld(scene: THREE.Scene, opponent: OpponentTeam): World {
   const wet = !MODE.indoor && WEATHER.rain
   let wetCheck = 0
   let sunAt: SunAt | null = null
-  return {
+  const world: World = {
     root,
     courts: { tennis: [...COURT_SPOTS.tennis], padel: [...COURT_SPOTS.padel] },
     setDetail(level) {
@@ -399,7 +418,7 @@ export function buildWorld(scene: THREE.Scene, opponent: OpponentTeam): World {
         if (!m.isMesh || o.userData.crowd) return
         const swap = (mat: THREE.Material): THREE.Material => {
           const std = mat as THREE.MeshStandardMaterial
-          if (!std.isMeshStandardMaterial) return mat
+          if (!std.isMeshStandardMaterial && !std.userData.matte) return mat
           const lam = new THREE.MeshLambertMaterial({
             color: std.color,
             map: std.map,
@@ -437,6 +456,8 @@ export function buildWorld(scene: THREE.Scene, opponent: OpponentTeam): World {
       fitShadow(camera)
       // Hide whatever stands between a camera behind the goal and the pitch.
       for (const g of ends) g.visible = camera.position.x * g.userData.occluder < PITCH.halfL + 3
+      matte.follow()
+      culler.update(camera)
       // Last: whatever the parts above changed this frame is drawn with the normal checks.
       statics?.update()
     },
@@ -480,6 +501,8 @@ export function buildWorld(scene: THREE.Scene, opponent: OpponentTeam): World {
       })
     },
   }
+  if (import.meta.env.DEV) Object.assign(window, { world })
+  return world
 }
 
 /** The sun's shadow map size (texels a side); ?schaduwkaart=1024 to compare (measuring). */

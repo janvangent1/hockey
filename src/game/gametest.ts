@@ -807,6 +807,6 @@ function qualityChecks(failures: string[]): void {
     // check finds it fitting and nothing switches while the page loads.
     store.set('fieldhockey.quality', '2')
     const next = new AutoQuality({ apply: () => {}, notify: () => {}, ultraCost: () => 1.2 }, true, { storage, search: '', now: 0 })
-    check('quality: the next visit opens at the level the start check chose, not the one a match ended on', store.get('fieldhockey.qualityChecked2') === '0' && next.level === 0, failures)
+    check('quality: the next visit opens at the level the start check chose, not the one a match ended on', store.get('fieldhockey.qualityChecked3') === '0' && next.level === 0, failures)
   }
 }

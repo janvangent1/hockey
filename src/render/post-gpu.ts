@@ -44,6 +44,7 @@ export function makeGpuChain(renderer: THREE.WebGLRenderer, scene: THREE.Scene, 
   const pipelines = new Map<string, any>()
   const build = (c: PostConfig): any => {
     let color: any = scenePass.getTextureNode('output')
+    if (c.scale < 1) color = sharpUpscale(T, color)
     if (c.dof) {
       // Only the background goes soft: things in front of the focus count as in focus (a TV
       // camera's foreground is rarely blurred, and the near blur softened the pitch lines).
@@ -62,13 +63,15 @@ export function makeGpuChain(renderer: THREE.WebGLRenderer, scene: THREE.Scene, 
 
   return {
     render(c: PostConfig, distance: number) {
-      const key = [c.grade, !!c.bloom, c.dof, r.toneMapping, r.outputColorSpace].join()
+      const key = [c.grade, !!c.bloom, c.dof, c.scale < 1, r.toneMapping, r.outputColorSpace].join()
       let pipeline = pipelines.get(key)
       if (!pipeline) {
         pipeline = new gpu.RenderPipeline(r, build(c))
         pipeline.outputColorTransform = false
         pipelines.set(key, pipeline)
       }
+      // The scene at part of the screen's resolution; the final pass draws every pixel of it.
+      if (scenePass.getResolutionScale() !== c.scale) scenePass.setResolutionScale(c.scale)
       if (c.bloom && bloomNode) {
         bloomNode.strength.value = c.bloom.strength
         bloomNode.radius.value = c.bloom.radius
@@ -89,6 +92,53 @@ export function makeGpuChain(renderer: THREE.WebGLRenderer, scene: THREE.Scene, 
   }
 }
 
+
+/**
+ * How much the outer reads of the enlarging count (1 = plain Catmull-Rom). A little more brings
+ * back the crispness that drawing at 80% takes away: lines, numbers and faces.
+ */
+const SHARPEN = 1.6
+
+/**
+ * Enlarge a picture drawn at a lower resolution with a Catmull-Rom filter in five reads (its
+ * corners left out), sharpened, and kept near the range of the reads so that no halos appear. The
+ * browser's own stretching of a smaller canvas, used before, blurs. About 1.5 ms on a built-in Intel
+ * chip at 1920x1080 (AMD's FSR 1 took 8), against 4 to 5 ms gained by drawing at 80%.
+ */
+function sharpUpscale(T: any, tex: any): any {
+  return T.Fn(() => {
+    const size = T.vec2(T.textureSize(tex, 0))
+    const at = T.uv().mul(size)
+    const c = at.sub(0.5).floor().add(0.5).toVar()
+    const f = at.sub(c).toVar()
+    const w0 = f.mul(f.mul(f.mul(-0.5).add(1)).sub(0.5)).toVar()
+    const w1 = f.mul(f).mul(f.mul(1.5).sub(2.5)).add(1)
+    const w2 = f.mul(f.mul(f.mul(-1.5).add(2)).add(0.5))
+    const w3 = f.mul(f).mul(f.mul(0.5).sub(0.5)).toVar()
+    // The two middle texels of each row in one read, between them.
+    const mid = w1.add(w2).toVar()
+    const pm = c.add(w2.div(mid)).div(size).toVar()
+    const p0 = c.sub(1).div(size).toVar()
+    const p3 = c.add(2).div(size).toVar()
+    // Very bright spots (the sun in a helmet, lamps) would throw rings: capped.
+    const read = (x: any, y: any) => T.min(tex.sample(T.vec2(x, y)).level(0).rgb, T.vec3(4))
+    const m = read(pm.x, pm.y).toVar()
+    const l = read(p0.x, pm.y).toVar()
+    const r = read(p3.x, pm.y).toVar()
+    const u = read(pm.x, p0.y).toVar()
+    const d = read(pm.x, p3.y).toVar()
+    const wm = mid.x.mul(mid.y)
+    const wl = w0.x.mul(mid.y).mul(SHARPEN)
+    const wr = w3.x.mul(mid.y).mul(SHARPEN)
+    const wu = mid.x.mul(w0.y).mul(SHARPEN)
+    const wd = mid.x.mul(w3.y).mul(SHARPEN)
+    const sum = m.mul(wm).add(l.mul(wl)).add(r.mul(wr)).add(u.mul(wu)).add(d.mul(wd))
+    const v = sum.div(wm.add(wl).add(wr).add(wu).add(wd))
+    const lo = T.min(m, T.min(T.min(l, r), T.min(u, d)))
+    const hi = T.max(m, T.max(T.max(l, r), T.max(u, d)))
+    return T.vec4(T.clamp(v, lo.mul(0.9), hi.mul(1.1)), 1)
+  })()
+}
 
 /**
  * The depth of field blurs at half the picture's resolution on a 1080p screen (540 rows) and at

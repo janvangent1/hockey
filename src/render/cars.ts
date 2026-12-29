@@ -171,8 +171,8 @@ export class CarLot {
       const mine = this.moving.filter((m) => m.spot.shape === s)
       if (!mine.length) continue
       for (const mesh of this.meshes(shapes[s].near, mine.map((m) => m.spot))) {
-        // Moved every frame: always drawn (8 cars, three draw calls a shape), never merged.
-        mesh.frustumCulled = false
+        // Moved every frame, never merged; `sync` keeps the sphere round them, for the culling.
+        mesh.computeBoundingSphere()
         mesh.userData.dynamic = true
         mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage)
         mine[0].parent.add(mesh)
@@ -189,6 +189,7 @@ export class CarLot {
         d.mesh.setMatrixAt(c.index, c.obj.matrix)
       }
       d.mesh.instanceMatrix.needsUpdate = true
+      d.mesh.computeBoundingSphere()
     }
   }
 

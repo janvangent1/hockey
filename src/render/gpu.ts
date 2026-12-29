@@ -83,13 +83,17 @@ export function drawingGpuName(renderer: { getContext(): WebGLRenderingContext |
  * 1920x1080 → 3, 2560x1440 → 4, 3440x1440 → 5; a built-in chip mostly pays for pixels.
  *  - software drawing: the flat lighting (it is very slow)
  *  - built-in chip (Intel, AMD's in the processor; also Windows tablets): by window size, 2 to 4
+ *    (5 on WebGPU, whose levels are in another order)
  *  - phones and tablets: Apple's (iPhone, iPad) without shadows (2), others also with the simpler
  *    crowd and players (3); a tablet with a real graphics card at full detail
  *  - computers with Apple's own chip (Macs since 2020) and real graphics cards: full detail (0)
  */
 export function firstQualityLevel(kind: GpuKind, renderer: string, touch: boolean, pixels: number): number {
   if (kind === 'software') return LAMBERT_LEVEL
-  if (kind === 'integrated') return pixels <= 1_200_000 ? NO_SHADOW_LEVEL : pixels <= 2_300_000 ? LITE_LEVEL : LITE_LEVEL + 1
+  if (kind === 'integrated') {
+    const [small, hd, large] = GFX.webgpu ? [2, 4, 5] : [2, 3, 4]
+    return pixels <= 1_200_000 ? small : pixels <= 2_300_000 ? hd : large
+  }
   if (touch && kind !== 'dedicated') return /apple/i.test(renderer) ? NO_SHADOW_LEVEL : LITE_LEVEL
   return 0
 }

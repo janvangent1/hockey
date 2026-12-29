@@ -243,7 +243,13 @@ async function drawShade(renderer: THREE.WebGLRenderer, root: THREE.Object3D, su
   const cache = new Map<THREE.Material, THREE.Material | null>()
   const made = new Map<string, THREE.Material>()
   const stage = new THREE.Scene()
-  root.traverseVisible((o) => {
+  const visit = (o: THREE.Object3D): void => {
+    // Trees and cars out of the picture just now (scenerycost.ts) throw their shadow all the same.
+    if (!o.visible && !o.userData.allInstances) return
+    take(o)
+    for (const c of o.children) visit(c)
+  }
+  const take = (o: THREE.Object3D): void => {
     const mesh = o as THREE.Mesh
     // Skip: sprites, lines and points; what moves (people with bones); what already throws a real
     // shadow (the goals); and the sky (a dome round everything).
@@ -259,8 +265,9 @@ async function drawShade(renderer: THREE.WebGLRenderer, root: THREE.Object3D, su
     const many = mesh as THREE.InstancedMesh
     let copy: THREE.Mesh
     if (many.isInstancedMesh) {
-      const m = new THREE.InstancedMesh(geometry, material, many.count)
-      m.instanceMatrix = many.instanceMatrix
+      const all = many.userData.allInstances as Float32Array | undefined
+      const m = new THREE.InstancedMesh(geometry, material, all ? all.length / 16 : many.count)
+      m.instanceMatrix = all ? new THREE.InstancedBufferAttribute(all, 16) : many.instanceMatrix
       if (many.boundingSphere) m.boundingSphere = many.boundingSphere
       copy = m
     } else copy = new THREE.Mesh(geometry, material)
@@ -268,7 +275,8 @@ async function drawShade(renderer: THREE.WebGLRenderer, root: THREE.Object3D, su
     copy.matrix.copy(mesh.matrixWorld)
     copy.frustumCulled = mesh.frustumCulled
     stage.add(copy)
-  })
+  }
+  visit(root)
 
   const before = renderer.getRenderTarget()
   const clear = new THREE.Color()

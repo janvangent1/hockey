@@ -10,7 +10,7 @@ import { Hud, keyLetter, type MenuTab } from './render/hud'
 import { Actors } from './render/actors'
 import { OWN_SHADOW } from './render/shadowproxy'
 import { buildWorld, type World } from './render/world'
-import { AutoQuality, LAMBERT_LEVEL, LITE_LEVEL, MAX_QUALITY_LEVEL, NO_SHADOW_LEVEL, ultraCost, ultraPixelRatio } from './render/quality'
+import { AutoQuality, LAMBERT_LEVEL, LITE_LEVEL, MAX_QUALITY_LEVEL, NO_SHADOW_LEVEL, PIXEL_SCALE, ultraCost, ultraPixelRatio } from './render/quality'
 import { loadProps, setPropsLevel } from './render/props'
 import { Post } from './render/post'
 import { loadBodyTemplate, REALISTIC, type BodyTemplate } from './render/body'
@@ -268,11 +268,13 @@ setKeyLight(scene)
  */
 let shadeDue = true
 let shading = 0
+/** Settles when the stadium's shadows being drawn now are done (or given up). */
+let shadeDone: Promise<unknown> = Promise.resolve()
 function shadeGround(): void {
   const w = world
   shadeDue = false
   shading++
-  void rendererReady
+  shadeDone = rendererReady
     .then(() => (w === world ? w.shadeGround(renderer) : false))
     .then(() => {
       if (sceneryIn && w === world) loading.part('scenery', 'shadows', 1)
@@ -320,7 +322,12 @@ function warmUp(): void {
   warmUntil = performance.now() + 6000
   // (Through the renderer's own output target, which render/post.ts frees again once no
   // preparation is running: canFreeOutput below.)
-  const job = r.compileAsync(scene, camera.camera, null, counter())
+  // Not while the old stadium's shadows are still being drawn: those prepare programs for a picture
+  // of their own, and what they freed when the stadium changed (the hall chosen within a second or
+  // two of loading, on a slow or busy computer) was still in use here: some thirty programs
+  // failed, and the old stadium stayed on the screen.
+  const prepare = () => r.compileAsync!(scene, camera.camera, null, counter())
+  const job = shading > 0 ? shadeDone.then(prepare) : prepare()
   compiling.add(job)
   job
     .catch(() => {})
@@ -1195,7 +1202,6 @@ function swallowButtons(actions: InputActions): InputActions {
 
 /** Automatic quality for slow computers and tablets: see render/quality.ts. */
 const basePixelRatio = renderer.getPixelRatio()
-const PIXEL_SCALE = [1, 1, 1, 1, 0.8, 0.65, 0.65, 0.5]
 /** Ultra (strong graphics cards): a sharper picture within limits, see render/quality.ts. */
 const ultraRatio = () => ultraPixelRatio(basePixelRatio, window.devicePixelRatio, window.innerWidth, window.innerHeight)
 let appliedLevel = -1
@@ -1285,7 +1291,11 @@ const quality = new AutoQuality(
         // (1.3 to 1.8 s of standstill at 3440x1440, e.g. at each step of the start check).
         if (qualityApplied) warmUp()
       }
-      renderer.setPixelRatio(level < 0 ? ultraRatio() : basePixelRatio * PIXEL_SCALE[level])
+      // WebGPU keeps the canvas at the screen's size and enlarges the scene itself, sharper than the
+      // browser stretches a smaller canvas (post-gpu.ts); WebGL makes the canvas smaller.
+      const scale = level < 0 ? 1 : PIXEL_SCALE[level]
+      post.scale = GFX.webgpu ? scale : 1
+      renderer.setPixelRatio(level < 0 ? ultraRatio() : GFX.webgpu ? basePixelRatio : basePixelRatio * scale)
       resize()
       actors.detailRange = level >= LITE_LEVEL ? 7 : 15
       actors.setLevel(level)
