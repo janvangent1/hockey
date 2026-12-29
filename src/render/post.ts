@@ -1,3 +1,4 @@
+import { TV_LOOK } from './look'
 import * as THREE from 'three'
 import { initEnvironment } from './envlight'
 import { GFX } from './gfx'
@@ -61,6 +62,9 @@ export const LOOK = {
     /** Colour: all colours times `saturation`, dull ones up to `vibrance` more. */
     saturation: 1.0,
     vibrance: 0.1,
+    /** Red, green and blue times this, last (daylight on camera is a little warm). */
+    tint: [1, 1, 1] as [number, number, number],
+    ...(TV_LOOK ? { lift: 0.025, saturation: 0.8, vibrance: 0.06, tint: [1.07, 1.05, 0.97] as [number, number, number] } : {}),
   },
   /** Bloom per venue; null: none. */
   bloom: {
@@ -125,7 +129,7 @@ vec3 broadcastGrade( vec3 c ) {
   float l = dot( c, vec3( 0.2126, 0.7152, 0.0722 ) );
   float s = max( c.r, max( c.g, c.b ) ) - min( c.r, min( c.g, c.b ) );
   c = mix( vec3( l ), c, ${f(g.saturation)} + ${f(g.vibrance)} * ( 1.0 - clamp( s, 0.0, 1.0 ) ) );
-  return clamp( c, 0.0, 1.0 );
+  return clamp( c * vec3( ${g.tint.map(f).join(', ')} ), 0.0, 1.0 );
 }
 `
 }

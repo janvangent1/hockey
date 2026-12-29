@@ -35,7 +35,7 @@ export function makeGpuChain(renderer: THREE.WebGLRenderer, scene: THREE.Scene, 
     const l = T.dot(c, T.vec3(0.2126, 0.7152, 0.0722))
     const s = T.clamp(T.max(c.r, T.max(c.g, c.b)).sub(T.min(c.r, T.min(c.g, c.b))), 0, 1)
     c = T.mix(T.vec3(l), c, T.float(1).sub(s).mul(g.vibrance).add(g.saturation))
-    return T.clamp(c, 0, 1)
+    return T.clamp(c.mul(T.vec3(...g.tint)), 0, 1)
   })
 
   const drawing = new gpu.Vector2()

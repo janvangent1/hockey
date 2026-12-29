@@ -1,3 +1,4 @@
+import { TV_LOOK } from './look'
 import * as THREE from 'three'
 import { MODE, PITCH } from '../sim/pitch'
 import { type Venue, mulberry32, canvas2d, noisePattern } from './world-common'
@@ -296,7 +297,7 @@ export function turfSheenMap(): THREE.CanvasTexture {
   const img = g.createImageData(n, n)
   for (let y = 0; y < n; y++) {
     for (let x = 0; x < n; x++) {
-      const r = Math.round((0.7 + 0.3 * value(x, y)) * 255)
+      const r = Math.round((TV_LOOK ? 0.82 + 0.06 * value(x, y) : 0.7 + 0.3 * value(x, y)) * 255)
       const i = (y * n + x) * 4
       img.data[i] = img.data[i + 1] = img.data[i + 2] = r
       img.data[i + 3] = 255
