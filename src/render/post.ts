@@ -73,7 +73,7 @@ export const LOOK = {
     rain: null,
     night: { strength: 0.35, radius: 0.45, threshold: 1.6 },
     hall: null,
-    fluo: { strength: 0.85, radius: 0.55, threshold: 0.3 },
+    fluo: { strength: 0.4, radius: 0.4, threshold: 0.3 },
   } as Record<Venue, BloomLook | null>,
   /**
    * Depth of field, behind the focus only: how far (m) behind it things go fully soft, and how
