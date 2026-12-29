@@ -47,6 +47,17 @@ const STAND_Z = 4.3
 const ROWS = 4
 const ROW_DEPTH = 0.85
 const ROW_RISE = 0.36
+/**
+ * The team benches along the far side, seven chairs each: Gantoise's on the left and the visitors'
+ * on the right (as in the stand). Their centres along the field (x), the seats' distance outside
+ * the side-line, and the height of a seat. The people on them are in sideline.ts.
+ */
+export const BENCH_XS = [-6, 6]
+export const BENCH_OUT = 2.6
+export const BENCH_SEAT_H = 0.48
+/** Where a bench's chairs are, from its centre. */
+export const BENCH_SEATS = [-3, -2, -1, 0, 1, 2, 3].map((i) => i * 0.62)
+
 /** Half the stand's length, and half the stairs in its middle: the membrane curves in beyond it. */
 const STAND_HALF = 15.5
 const AISLE_HALF = 0.6
@@ -140,14 +151,23 @@ export function buildHall(root: THREE.Group, fans: Fan[]): void {
 
   // Team benches (blue chairs) along the far side, the spectators' stand behind them.
   const chair = std(0x2f6fd6, 0.6)
-  for (let i = 0; i < 14; i++) {
-    const x = -10 + i * 1.5 + (i >= 7 ? 3 : 0)
-    const seat = new THREE.Mesh(new THREE.BoxGeometry(0.5, 0.45, 0.45), chair)
-    seat.position.set(x, 0.23, -(PITCH.halfW + 2.6))
-    root.add(seat)
-    const back = new THREE.Mesh(new THREE.BoxGeometry(0.5, 0.5, 0.06), chair)
-    back.position.set(x, 0.65, -(PITCH.halfW + 2.85))
-    root.add(back)
+  const legs = std(0x3a3f47, 0.5, 0.5)
+  const z = -(PITCH.halfW + BENCH_OUT)
+  const part = (m: THREE.Material, w: number, height: number, d: number, x: number, y: number, dz: number) => {
+    const b = new THREE.Mesh(new THREE.BoxGeometry(w, height, d), m)
+    b.position.set(x, y, z + dz)
+    root.add(b)
+  }
+  for (const bx of BENCH_XS) {
+    for (const sx of BENCH_SEATS) {
+      const x = bx + sx
+      part(chair, 0.46, 0.05, 0.42, x, BENCH_SEAT_H - 0.035, 0)
+      part(chair, 0.46, 0.4, 0.04, x, BENCH_SEAT_H + 0.27, -0.23)
+      for (const lx of [-0.2, 0.2]) {
+        part(legs, 0.03, BENCH_SEAT_H - 0.06, 0.03, x + lx, (BENCH_SEAT_H - 0.06) / 2, 0.17)
+        part(legs, 0.03, BENCH_SEAT_H + 0.2, 0.03, x + lx, (BENCH_SEAT_H + 0.2) / 2, -0.19)
+      }
+    }
   }
   addStand(root, fans, rand, glow)
   // Entrance door (airlock) at one end.

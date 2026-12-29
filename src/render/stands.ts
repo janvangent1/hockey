@@ -9,6 +9,7 @@ import { realProps, type CrowdFigure } from './props'
 import { SKIN_TONES } from '../sim/looks'
 import { PIXEL_SCALE } from './quality'
 import { glowing } from './glow'
+import { FACE_FRAGMENT, FACE_VARYINGS, FACE_VERTEX, withFace } from './crowdface'
 
 /* The advertising boards round the pitch and the crowd in the stands. */
 
@@ -499,19 +500,11 @@ const SHOE_WHITE = new THREE.Color(0xe6e6e2)
  * the shade, where all other light comes from the sky and the blue pitch: without this every face
  * and shirt turned blue-grey. In a packed stand the light bounces between warm skin and clothes.
  */
-function crowdBounce(): THREE.Color {
+export function crowdBounce(): THREE.Color {
   if (glowing()) return new THREE.Color(0, 0, 0)
   const k = WEATHER.night ? 0.05 : WEATHER.rain || WEATHER.cloudy ? 0.1 : 0.24
   return new THREE.Color().setRGB(k, k * 0.74, k * 0.5)
 }
-
-/**
- * A spectator's face, in metres from the nose tip (props.ts markFace): the eyes, the eyebrows and
- * the mouth as soft ovals [side, up, half width, half height]. Far off, where they are smaller than a pixel, they fade.
- */
-const FACE = { eye: [0.031, 0.035, 0.0125, 0.0062], brow: [0.032, 0.0525, 0.0165, 0.0038], mouth: [0, -0.034, 0.023, 0.0042] }
-const FACE_EYE = [0.035, 0.025, 0.02]
-const glsl = (v: number[]) => v.map((x) => x.toFixed(5)).join()
 
 /**
  * The spectators' material: each part (aPart.x: skin, shirt, forearm, trousers, shoes, hair) in
@@ -547,18 +540,7 @@ function realCrowdMaterial(uniforms: CrowdUniforms, T: any): THREE.Material { //
     const fw = T.fwidth(k)
     const tri = T.abs(T.fract(k).sub(0.5)).mul(2)
     const band = T.mix(T.smoothstep(T.float(0.5).sub(fw), T.float(0.5).add(fw), tri), 0.5, T.clamp(fw.mul(2).sub(0.5), 0, 1))
-    let colour = T.mix(base, T.vec3(0.95, 0.95, 0.94).mul(ao), striped.mul(band))
-    // The face (only on the skin: a varying again, the part itself would blend).
-    const face = T.varying(T.vec3(part.z, part.w, T.select(code.lessThan(1), 1, 0)))
-    const pixel = T.max(T.fwidth(face.y), 0.0005)
-    const oval = ([x, y, w, h]: number[]) => {
-      const d = T.length(T.vec2(T.abs(face.x).sub(x).div(pixel.add(w)), face.y.sub(y).div(pixel.add(h))))
-      // Widened by a pixel for a soft edge, and as much fainter.
-      return T.smoothstep(1, 0.55, d).mul(T.div(h, pixel.mul(0.7).add(h))).mul(face.z)
-    }
-    colour = T.mix(colour, base.mul(T.vec3(0.62, 0.34, 0.32)), oval(FACE.mouth))
-    colour = T.mix(colour, T.varying(T.attribute('aHair', 'vec3')).mul(0.8), oval(FACE.brow).mul(0.85))
-    colour = T.mix(colour, T.vec3(...FACE_EYE), oval(FACE.eye)).toVar()
+    const colour = withFace(T, T.mix(base, T.vec3(0.95, 0.95, 0.94).mul(ao), striped.mul(band)), base, part, code).toVar()
     m.colorNode = colour
     const warm = crowdBounce()
     m.emissiveNode = colour.mul(T.vec3(warm.r, warm.g, warm.b))
@@ -581,7 +563,7 @@ function realCrowdMaterial(uniforms: CrowdUniforms, T: any): THREE.Material { //
         attribute vec4 aPart; attribute vec3 aCheer; attribute vec4 aMisc;
         attribute vec3 aShirt; attribute vec3 aPants; attribute vec3 aSkin; attribute vec3 aHair;
         uniform float uTime; uniform float uExcite; uniform float uCheer; uniform vec3 uShoeDark; uniform vec3 uShoeWhite;
-        varying vec3 vCrowd; varying vec3 vStripe; varying vec3 vFace; varying vec3 vBrow; varying vec4 vLegs;`,
+        varying vec3 vCrowd; varying vec3 vStripe; varying vec4 vLegs; ${FACE_VARYINGS}`,
       )
       .replace(
         '#include <begin_vertex>',
@@ -595,8 +577,7 @@ function realCrowdMaterial(uniforms: CrowdUniforms, T: any): THREE.Material { //
           bool legs = code >= 3.0 && code < 4.0;
           vLegs = vec4(aPants * aPart.y, legs ? 1.0 : 0.0);
           vStripe = vec3((code >= 1.0 && code < 2.0) || legs ? aMisc.w : 0.0, aPart.y, position.x * ${STRIPES.toFixed(1)});
-          vFace = vec3(aPart.zw, code < 1.0 ? 1.0 : 0.0);
-          vBrow = aHair * 0.8;
+          ${FACE_VERTEX}
           bool cheering = abs(aMisc.y - uCheer) < 0.5;
           float wave = max(0.0, sin(uTime * (cheering ? 9.0 : 1.6) + aPhase));
           float lift = cheering ? uExcite * (0.8 + 0.2 * wave) : 0.0;
@@ -606,11 +587,9 @@ function realCrowdMaterial(uniforms: CrowdUniforms, T: any): THREE.Material { //
       )
     shader.fragmentShader = shader.fragmentShader
       .replace('#include <common>', `#include <common>
-        varying vec3 vCrowd; varying vec3 vStripe; varying vec3 vFace; varying vec3 vBrow; varying vec4 vLegs; uniform vec3 uBounce;
-        float faceOval(vec4 o, float pixel) {
-          float d = length(vec2((abs(vFace.x) - o.x) / (o.z + pixel), (vFace.y - o.y) / (o.w + pixel)));
-          return (1.0 - smoothstep(0.55, 1.0, d)) * o.w / (o.w + 0.7 * pixel) * vFace.z;
-        }`)
+        varying vec3 vCrowd; varying vec3 vStripe; varying vec4 vLegs; uniform vec3 uBounce;
+        ${FACE_VARYINGS}
+        ${FACE_FRAGMENT}`)
       .replace('#include <emissivemap_fragment>', '#include <emissivemap_fragment>\ntotalEmissiveRadiance += diffuseColor.rgb * uBounce;')
       .replace(
         '#include <color_fragment>',
@@ -622,13 +601,10 @@ function realCrowdMaterial(uniforms: CrowdUniforms, T: any): THREE.Material { //
           // A sharp waist (see the WebGPU version).
           float edge = max(fwidth(vLegs.a), 0.02);
           vec3 c = mix(mix(vCrowd, vec3(0.95, 0.95, 0.94) * vStripe.y, vStripe.x * band), vLegs.rgb, smoothstep(0.5 - edge, 0.5 + edge, vLegs.a));
-          float pixel = max(fwidth(vFace.y), 0.0005);
-          c = mix(c, vCrowd * vec3(0.62, 0.34, 0.32), faceOval(vec4(${glsl(FACE.mouth)}), pixel));
-          c = mix(c, vBrow, faceOval(vec4(${glsl(FACE.brow)}), pixel) * 0.85);
-          diffuseColor.rgb *= mix(c, vec3(${glsl(FACE_EYE)}), faceOval(vec4(${glsl(FACE.eye)}), pixel));
+          diffuseColor.rgb *= withFace(c, vCrowd);
         }`,
       )
   }
-  m.customProgramCacheKey = () => 'crowd-real-v4'
+  m.customProgramCacheKey = () => 'crowd-real-v5'
   return m
 }

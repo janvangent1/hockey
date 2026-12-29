@@ -316,8 +316,8 @@ export function buildWorld(scene: THREE.Scene, opponent: OpponentTeam): World {
     if ((o as THREE.Mesh).isMesh && !o.userData.keepShadow) o.castShadow = false
   })
   parts.push(addCrowd(root, fans.filter((f) => !f.end)))
-  // The substitutes, staff, officials and ball kids (sideline.ts), with the realistic scenery outdoors.
-  const sideline = MODE.indoor ? null : addSideline(root)
+  // The substitutes, staff, officials and ball kids (sideline.ts), with the realistic scenery.
+  const sideline = addSideline(root)
   if (sideline) parts.push(sideline)
   if (!MODE.indoor && WEATHER.rain) {
     // Left alone by the merging below (lines, and ripples marked dynamic): moved on the graphics card.

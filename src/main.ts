@@ -966,7 +966,7 @@ function selectCategory(id: CategoryId): void {
   hud.selectTactic(settings.tactic)
   refreshSheets()
   // The substitutes on the bench are of the category (girls or boys, children or adults).
-  if (!MODE.indoor) rebuildWorld(match.opponent)
+  rebuildWorld(match.opponent)
 }
 
 function selectTactic(t: Tactic): void {
@@ -1017,7 +1017,7 @@ function cycle(dir: number): void {
 function useSettings(game: GameMode, difficulty: DifficultyId | null, opponent: OpponentId, cat: CategoryId, weather: WeatherId): void {
   // Online everyone plays the whole team.
   match.myRole = null
-  const rebuild = MODE.indoor !== (game === 'indoor') || match.opponent.id !== opponent || WEATHER.id !== weather
+  const rebuild = MODE.indoor !== (game === 'indoor') || match.opponent.id !== opponent || WEATHER.id !== weather || category().id !== cat
   setGameMode(game)
   hud.selectMode(game, GLOW.chosen && GLOW.available)
   setCategory(cat)

@@ -82,7 +82,9 @@ export async function loadProps(onProgress?: (fraction: number) => void): Promis
     // side_<male|female|kid|kidgirl>[_long]_<pose>
     const m = /^side_(male|female|kid|kidgirl)(?:_long)?_(sit|stand|fold|hips|table|kneel)/.exec(mesh.name)
     if (!mesh.isMesh || !m) return
-    sideline.push({ geometry: crowdGeometry(mesh.geometry), body: m[1] as SideFigure['body'], pose: m[2] as SideFigure['pose'] })
+    const geometry = crowdGeometry(mesh.geometry)
+    if (geometry.index) markFace(geometry)
+    sideline.push({ geometry, body: m[1] as SideFigure['body'], pose: m[2] as SideFigure['pose'] })
   })
   loaded = { crowd: figures, sideline, trees, cars }
 }
@@ -156,7 +158,7 @@ function cutShoes(g: THREE.BufferGeometry): THREE.BufferGeometry {
 
 /**
  * Where each vertex is seen from the nose tip (aPart.z to the side, .w up, in metres on a man's
- * head): there the shader draws the eyes, eyebrows and mouth (stands.ts). The back of the head is
+ * head): there the shader draws the eyes, eyebrows and mouth (crowdface.ts). The back of the head is
  * moved aside, so no face shows there.
  */
 function markFace(g: THREE.BufferGeometry): void {
