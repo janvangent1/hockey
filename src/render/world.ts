@@ -26,7 +26,7 @@ import { Floodlit, floodPools } from './floodlit'
 import { SHADOW_LAYER } from './shadowproxy'
 import { wetPlayers } from './wetness'
 import { StaticMeshes } from './staticmesh'
-import { drawOrder, InstanceCuller, MatteScenery, shadowReceivers } from './scenerycost'
+import { drawOrder, InstanceCuller, MatteScenery, shadowReceivers, shareInstancePrograms } from './scenerycost'
 
 /** How much of the venue's hemisphere light stays while the environment lights the scene. */
 const HEMI_WITH_ENV = 0.1
@@ -376,6 +376,7 @@ export function buildWorld(scene: THREE.Scene, opponent: OpponentTeam): World {
     })
   })
   lighten(root)
+  shareInstancePrograms(root)
   const culler = new InstanceCuller(root)
   if (import.meta.env.DEV) Object.assign(window, { bakeExport: () => exportBakeGroups(root), baked, worldRoot: root, lights: { sun, hemi, fill } })
 

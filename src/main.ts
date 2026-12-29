@@ -314,7 +314,7 @@ const compiling = new Set<Promise<unknown>>()
 function warmUp(): void {
   // A second later: new bodies come in a few per frame (actors.ts), and the drone camera of the
   // menu then shows each player as the model it will have.
-  drawAllAt = performance.now() + 1000
+  drawAllAt = performance.now() + (loadingDone ? 1000 : 200)
   restStarted = false
   const r = renderer as unknown as { compileAsync?: Compile }
   if (!r.compileAsync) return
@@ -326,12 +326,39 @@ function warmUp(): void {
   // of their own, and what they freed when the stadium changed (the hall chosen within a second or
   // two of loading, on a slow or busy computer) was still in use here: some thirty programs
   // failed, and the old stadium stayed on the screen.
-  const prepare = () => r.compileAsync!(scene, camera.camera, null, counter())
+  // While loading (WebGPU), everything at once, once the bodies are in: nothing is drawn meanwhile,
+  // and the picture with everything (drawEverything) can follow straight away.
+  const all = GFX.webgpu && !loadingDone && sceneryIn && REALISTIC
+  if (all) restStarted = true
+  const round = all ? ++restRound : 0
+  if (all) {
+    restDone = false
+    restUntil = performance.now() + 12000
+    warmUntil = performance.now() + 12000
+    // The shadows on the pitch first, while the bodies come in (never beside a preparation: the
+    // picture stayed black).
+    if (shadeDue && compiling.size === 0) shadeGround()
+  }
+  const prepare = async () => {
+    if (!all) return r.compileAsync!(scene, camera.camera, null, counter())
+    const until = performance.now() + 2000
+    // (A few frames in a row: the bodies follow the models, the low-poly ones the level.)
+    for (let calm = 0; calm < 4 && performance.now() < until && round === restRound; calm = actors.busy ? 0 : calm + 1) await new Promise((done) => requestAnimationFrame(done))
+    // Another preparation was asked for meanwhile (the low-poly models): it does all of this.
+    if (round !== restRound) return
+    const undo = revealAll(false)
+    try {
+      return r.compileAsync!(scene, camera.camera, null, counter())
+    } finally {
+      undo()
+    }
+  }
   const job = shading > 0 ? shadeDone.then(prepare) : prepare()
   compiling.add(job)
   job
     .catch(() => {})
     .finally(() => {
+      if (all && round === restRound) restDone = true
       warming = Math.max(0, warming - 1)
       compiling.delete(job)
     })
@@ -363,7 +390,13 @@ function preparedFraction(): number {
   return of > 0 ? made / of : 0
 }
 /** Still compiling: skip drawing this frame (the last picture stays). */
-const holdPicture = (): boolean => warming > 0 && performance.now() < warmUntil
+const holdPicture = (): boolean => performance.now() < waitScenery || (warming > 0 && performance.now() < warmUntil)
+/**
+ * Until then (ms) nothing is drawn or prepared: the realistic scenery is on its way, and the simpler
+ * stadium it replaces took a third of all programs (WebGPU). The page shows the picture it opened with
+ * (index.html). 0: not waiting (any more).
+ */
+let waitScenery = 0
 
 /*
  * compileAsync only prepares what the camera sees right now, for the screen: not what is hidden
@@ -441,7 +474,7 @@ function prepareRest(): void {
 }
 /** Time for the picture with everything (prepared first, see `prepareRest`)? */
 function everythingDue(now: number): boolean {
-  if (now < drawAllAt || inPlay() || match.introAt >= 0) return false
+  if (now < drawAllAt || (!loadingDone && actors.busy) || inPlay() || match.introAt >= 0) return false
   if (!restStarted) prepareRest()
   return restDone || now >= restUntil
 }
@@ -572,18 +605,23 @@ function finishLoading(): void {
 // The rigged player model loads in the background; until then the simple players are shown.
 // Add ?simpel to the address to keep the simple players (for slow computers or comparing).
 if (!new URLSearchParams(location.search).has('simpel')) {
+  // The scenery at the same time as the players (render/props.ts), not after them.
+  const scenery = REALISTIC ? loadProps((f) => loading.part('scenery', 'files', f)) : null
+  scenery?.catch(() => {})
+  if (scenery && GFX.webgpu) waitScenery = performance.now() + 15_000
   loadBodyTemplate((f) => loading.part('players', 'files', f))
     .then((t) => {
       bodyTemplate = t
       actors.useBodies(t, match)
-      warmUp()
+      if (!waitScenery) warmUp()
       sceneryNext()
       loadFemale()
       loadYoung()
       // Then the realistic crowd and scenery (render/props.ts): the stadium is built again with them.
-      if (REALISTIC) {
-        loadProps((f) => loading.part('scenery', 'files', f))
+      if (scenery) {
+        scenery
           .then(() => {
+            waitScenery = 0
             sceneryIn = true
             countFrom = preparations.length
             // The simpler stadium on screen (WebGL draws it while WebGPU still prepares) gives way
@@ -593,16 +631,26 @@ if (!new URLSearchParams(location.search).has('simpel')) {
               uncoverWhenDrawn = true
             })
           })
-          .catch((err) => console.error('Realistic scenery could not be loaded, keeping the simple one.', err))
+          .catch((err) => {
+            console.error('Realistic scenery could not be loaded, keeping the simple one.', err)
+            if (waitScenery) {
+              waitScenery = 0
+              warmUp()
+            }
+          })
           .finally(() => (loaded = true))
       } else loaded = true
     })
     .catch((err) => {
       console.error('Player model could not be loaded, keeping simple players.', err)
+      actors.simple = true
+      waitScenery = 0
+      warmUp()
       sceneryNext()
       loaded = true
     })
 } else {
+  actors.simple = true
   sceneryNext()
   loaded = true
 }
@@ -2010,7 +2058,7 @@ function drawFrame(now: number): void {
   } else camera.update(match, dt, actors.umpireFocus())
   post.focus = closeCamera ? camera.focusDistance() : null
   post.idle = g.menuMode !== null
-  actors.setCamera(camera.camera.position)
+  actors.setCamera(camera.camera.position, (1.8 * window.innerHeight * window.devicePixelRatio) / (2 * Math.tan((camera.camera.fov * Math.PI) / 360)))
   // The bodies are posed now that this frame's camera is known: only those it may show.
   const tp = performance.now()
   actors.pose(camera.camera)

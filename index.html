@@ -27,6 +27,20 @@
         document.getElementById('app').style.background = '#071018 url(/opening/' + weather + '.webp) center / cover'
       })()
     </script>
+    <!-- The models the game waits for (main.ts), fetched while its code still loads and starts. -->
+    <script>
+      ;(function () {
+        if (/[?&](ubc|simpel)\b/.test(location.search)) return
+        ;['mh/male', 'mh/keeper_male', 'mh/umpire_male', 'env/crowd', 'env/trees', 'env/cars', 'env/sideline', 'mh/male_lod', 'mh/keeper_male_lod', 'mh/umpire_male_lod'].forEach(function (name) {
+          var link = document.createElement('link')
+          link.rel = 'preload'
+          link.as = 'fetch'
+          link.crossOrigin = 'anonymous'
+          link.href = '/models/' + name + '.glb'
+          document.head.appendChild(link)
+        })
+      })()
+    </script>
     <script type="module" src="/src/boot.ts"></script>
   </body>
 </html>

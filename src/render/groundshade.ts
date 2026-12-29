@@ -1,5 +1,6 @@
 import * as THREE from 'three'
 import { GFX } from './gfx'
+import { instanceRoom } from './scenerycost'
 
 /*
  * The stadium's shadows on the pitch: the floodlight masts, the ball-stop fences, the boards, the
@@ -41,12 +42,17 @@ const SOFT = 1
 /** An orthographic camera from above whose picture is the ground with every shadow thrown on it. */
 class SunProjection extends THREE.Camera {
   constructor(
-    private readonly halfX: number,
-    private readonly halfZ: number,
+    private area: Area,
     private readonly toSun: THREE.Vector3,
   ) {
     super()
     this.coordinateSystem = GFX.webgpu ? THREE.WebGPUCoordinateSystem : THREE.WebGLCoordinateSystem
+    this.updateProjectionMatrix()
+  }
+
+  /** Look at another area (the same camera, so that what three prepared for it is used again). */
+  show(area: Area): void {
+    this.area = area
     this.updateProjectionMatrix()
   }
 
@@ -55,14 +61,15 @@ class SunProjection extends THREE.Camera {
     const kx = this.toSun.x / this.toSun.y
     const kz = this.toSun.z / this.toSun.y
     const span = TOP - GROUND_CLEAR
+    const { halfX, halfZ } = this.area
     // Depth: the top at the near end, the ground at the far end, lower than that outside.
     const webgpu = this.coordinateSystem === THREE.WebGPUCoordinateSystem
     const dz = webgpu ? -1 / span : -2 / span
     const z0 = webgpu ? 1 + GROUND_CLEAR / span : 1 + (2 * GROUND_CLEAR) / span
     // prettier-ignore
     this.projectionMatrix.set(
-      1 / this.halfX, -kx / this.halfX, 0, 0,
-      0, -kz / this.halfZ, 1 / this.halfZ, 0,
+      1 / halfX, -kx / halfX, 0, 0,
+      0, -kz / halfZ, 1 / halfZ, 0,
       0, dz, 0, z0,
       0, 0, 0, 1,
     )
@@ -156,18 +163,16 @@ export type SunAt = (x: number, y: number, z: number) => number
  * when `stale()` says the stadium was taken down meanwhile (nothing changed then).
  */
 export async function shadeGround(renderer: THREE.WebGLRenderer, root: THREE.Object3D, sun: THREE.DirectionalLight, target: GroundShadeTarget, key: string, stale: () => boolean): Promise<SunAt | null> {
-  const draw = async (name: string, area: Area): Promise<Drawn | null> => {
-    let d = drawn.get(name) ?? null
-    if (!d) {
-      d = await drawShade(renderer, root, sun, area, stale)
+  const names = [key, `${key}|lawn`]
+  if (!names.every((name) => drawn.has(name))) {
+    const made = await drawShades(renderer, root, sun, [{ halfX: target.runoff.length / 2, halfZ: target.runoff.width / 2 }, LAWN], stale)
+    names.forEach((name, i) => {
+      const d = made[i]
       if (d) drawn.set(name, d)
-    }
-    return d
+    })
   }
-  const shade = await draw(key, { halfX: target.runoff.length / 2, halfZ: target.runoff.width / 2 })
-  if (!shade) return null
-  const lawn = await draw(`${key}|lawn`, LAWN)
-  if (stale()) return null
+  const [shade, lawn] = names.map((name) => drawn.get(name) ?? null)
+  if (!shade || stale()) return null
   paint(shade.canvas, target)
   if (lawn) root.add(lawnShade(lawn))
   return sunAt(lawn ? [shade, lawn] : [shade], sun)
@@ -228,14 +233,19 @@ function sunAt(pictures: Drawn[], sun: THREE.DirectionalLight): SunAt {
   }
 }
 
-/** The shadow picture of an area, with the shade on the texture's scale, +z at the top. */
-async function drawShade(renderer: THREE.WebGLRenderer, root: THREE.Object3D, sun: THREE.DirectionalLight, area: Area, stale: () => boolean): Promise<Drawn | null> {
+/**
+ * The shadow pictures of some areas, the last one the largest (its programs serve them all), with
+ * the shade on the texture's scale, +z at the top.
+ */
+async function drawShades(renderer: THREE.WebGLRenderer, root: THREE.Object3D, sun: THREE.DirectionalLight, areas: Area[], stale: () => boolean): Promise<Array<Drawn | null>> {
   const toSun = sun.position.clone().sub(sun.target.position).normalize()
-  if (toSun.y < 0.1) return null
-  const { halfX, halfZ } = area
-  const height = Math.round((WIDTH * halfZ) / halfX)
-  const rt = GFX.webgpu ? new THREE.RenderTarget(WIDTH, height, { depthBuffer: false }) : new THREE.WebGLRenderTarget(WIDTH, height, { depthBuffer: false })
-  const camera = new SunProjection(halfX, halfZ, toSun)
+  if (toSun.y < 0.1) return []
+  const targets = areas.map(({ halfX, halfZ }) => {
+    const height = Math.round((WIDTH * halfZ) / halfX)
+    return GFX.webgpu ? new THREE.RenderTarget(WIDTH, height, { depthBuffer: false }) : new THREE.WebGLRenderTarget(WIDTH, height, { depthBuffer: false })
+  })
+  const last = areas.length - 1
+  const camera = new SunProjection(areas[last], toSun)
 
   // Only the stadium's still parts, each as a stand-in of its own in a scene of its own (the same
   // geometry where it stands, in its black material): the stadium itself is left as it is, so its
@@ -266,8 +276,14 @@ async function drawShade(renderer: THREE.WebGLRenderer, root: THREE.Object3D, su
     let copy: THREE.Mesh
     if (many.isInstancedMesh) {
       const all = many.userData.allInstances as Float32Array | undefined
-      const m = new THREE.InstancedMesh(geometry, material, all ? all.length / 16 : many.count)
-      m.instanceMatrix = all ? new THREE.InstancedBufferAttribute(all, 16) : many.instanceMatrix
+      const count = all ? all.length / 16 : many.count
+      const m = new THREE.InstancedMesh(geometry, material, count)
+      if (all) {
+        // (A round size: see shareInstancePrograms.)
+        const array = new Float32Array(instanceRoom(count) * 16)
+        array.set(all)
+        m.instanceMatrix = new THREE.InstancedBufferAttribute(array, 16)
+      } else m.instanceMatrix = many.instanceMatrix
       if (many.boundingSphere) m.boundingSphere = many.boundingSphere
       copy = m
     } else copy = new THREE.Mesh(geometry, material)
@@ -289,17 +305,20 @@ async function drawShade(renderer: THREE.WebGLRenderer, root: THREE.Object3D, su
     // for a second or more). The target is taken when the preparation starts.
     const prepare = (renderer as unknown as { compileAsync?: (s: THREE.Object3D, c: THREE.Camera) => Promise<unknown> }).compileAsync
     if (prepare) {
-      renderer.setRenderTarget(rt as THREE.WebGLRenderTarget)
+      renderer.setRenderTarget(targets[last] as THREE.WebGLRenderTarget)
       const job = prepare.call(renderer, stage, camera)
       renderer.setRenderTarget(before)
       await job
     }
     if (stale()) ok = false
     else {
-      renderer.setRenderTarget(rt as THREE.WebGLRenderTarget)
       renderer.setClearColor(0xffffff, 1)
       renderer.autoClear = true
-      renderer.render(stage, camera)
+      targets.forEach((rt, i) => {
+        camera.show(areas[i])
+        renderer.setRenderTarget(rt as THREE.WebGLRenderTarget)
+        renderer.render(stage, camera)
+      })
     }
   } catch (err) {
     console.warn('The stadium shadows on the pitch could not be drawn.', err)
@@ -313,10 +332,15 @@ async function drawShade(renderer: THREE.WebGLRenderer, root: THREE.Object3D, su
     for (const m of made.values()) m.dispose()
   }
   if (!ok) {
-    rt.dispose()
-    return null
+    for (const rt of targets) rt.dispose()
+    return []
   }
+  return Promise.all(targets.map((rt, i) => readShade(renderer, rt, areas[i], stale)))
+}
 
+/** A shadow picture read back from the card, softened, on the texture's scale. */
+async function readShade(renderer: THREE.WebGLRenderer, rt: THREE.RenderTarget, area: Area, stale: () => boolean): Promise<Drawn | null> {
+  const { height } = rt
   let pixels: ArrayLike<number>
   try {
     // (The two renderers differ here: WebGL fills a buffer it is given, WebGPU returns one.)

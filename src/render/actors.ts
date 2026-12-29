@@ -232,6 +232,7 @@ export class Actors {
   }
 
   private readonly camPos = new THREE.Vector3(0, 50, 40)
+  private tall = Infinity
   private readonly cones: THREE.Mesh[] = []
   private conesKey = ''
 
@@ -306,8 +307,11 @@ export class Actors {
   get busy(): boolean {
     let loading = false
     for (const t of this.lodLoading) loading ||= !this.lod.has(t) && !this.lodFailed.has(t)
-    return !this.template || loading || this.newBodies > 0 || this.newProxies > 0
+    return (!this.template && !this.simple) || loading || this.newBodies > 0 || this.newProxies > 0
   }
+
+  /** No player model is coming (?simpel, or it could not be loaded): the simple players stay. */
+  simple = false
 
   /** A model loaded later (the low-poly one): main.ts prepares its programs behind the menu. */
   onModelLoaded: (() => void) | null = null
@@ -334,7 +338,7 @@ export class Actors {
   private modelFor(real: BodyTemplate | null, now: BodyTemplate | null, d2: number): BodyTemplate | null {
     if (!real?.real) return real
     const lod = this.lod.get(real)
-    const want = bodyDetail(this.level, d2, now !== null && now === lod)
+    const want = bodyDetail(this.level, d2, now !== null && now === lod, this.tall)
     if (want === 'full') return real
     if (!lod) this.loadLod(real)
     return lod ?? real
@@ -369,9 +373,12 @@ export class Actors {
     proxy?.update(d2)
   }
 
-  /** Tell the actors where the camera is, so far-away details can be skipped. */
-  setCamera(pos: THREE.Vector3): void {
+  /**
+   * Tell the actors where the camera is, so far-away details can be skipped. `tall`: see `bodyDetail`.
+   */
+  setCamera(pos: THREE.Vector3, tall: number): void {
     this.camPos.copy(pos)
+    this.tall = tall
   }
 
   /** Where the camera should look while an umpire signals, or null. */

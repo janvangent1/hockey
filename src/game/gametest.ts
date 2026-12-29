@@ -759,8 +759,10 @@ function qualityChecks(failures: string[]): void {
   // Which model the players are drawn with: the realistic one, or its low-poly version far away
   // from level 1 and everywhere from level 3; the older UBC model never (it is slower to draw).
   const d = (m: number) => m * m
-  check('quality: at level 0 every player is the full model', bodyDetail(0, d(90), true) === 'full', failures)
-  check('quality: at level -1 (ultra) every player is the full model', bodyDetail(-1, d(90), false) === 'full', failures)
+  // A 1080p screen: a player 1 m away would stand 2290 pixels tall.
+  check('quality: at level 0 and ultra a player 25 pixels tall is the low-poly model', bodyDetail(0, d(90), false, 2290) === 'lod' && bodyDetail(-1, d(90), false, 2290) === 'lod', failures)
+  check('quality: at level 0 and ultra a player 57 pixels tall is the full model', bodyDetail(0, d(40), true, 2290) === 'full' && bodyDetail(-1, d(40), true, 2290) === 'full', failures)
+  check('quality: at level 0 a player keeps its model between 44 and 50 pixels', bodyDetail(0, d(49), true, 2290) === 'lod' && bodyDetail(0, d(49), false, 2290) === 'full', failures)
   check('quality: at level 1 a player 40 m away is the low-poly model', bodyDetail(1, d(40), false) === 'lod', failures)
   check('quality: at level 1 a player 20 m away is the full model', bodyDetail(1, d(20), true) === 'full', failures)
   check('quality: at level 2 a low-poly player stays low-poly between 27 and 32 m', bodyDetail(2, d(LOD_NEAR + 2), true) === 'lod' && bodyDetail(2, d(LOD_NEAR + 2), false) === 'full', failures)

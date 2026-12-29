@@ -92,8 +92,27 @@ function zipModels(): Plugin {
   }
 }
 
+/**
+ * The game's code is asked for in three steps (boot.ts, then WebGPU three.js, then the game): the page
+ * names the last two as well, so they come in together.
+ */
+function preloadCode(): Plugin {
+  return {
+    name: 'preload-code',
+    apply: 'build',
+    transformIndexHtml: {
+      order: 'post',
+      handler(_html, ctx) {
+        return Object.keys(ctx.bundle ?? {})
+          .filter((f) => /assets\/(main|three\.\w+)-[^/]*\.js$/.test(f))
+          .map((f) => ({ tag: 'link', injectTo: 'head' as const, attrs: { rel: 'modulepreload', crossorigin: true, href: `/${f}` } }))
+      },
+    },
+  }
+}
+
 export default defineConfig({
-  plugins: [browserLog(), buildNumber(), zipModels()],
+  plugins: [browserLog(), buildNumber(), zipModels(), preloadCode()],
   define: { __BUILD__: JSON.stringify(BUILD) },
   server: {
     port: 5173,

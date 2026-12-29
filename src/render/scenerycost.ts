@@ -171,6 +171,35 @@ export class MatteScenery {
   }
 }
 
+/**
+ * How many instances a buffer has room for: 128, 1024 (the most three.js reads as a uniform buffer),
+ * or the number itself above that.
+ */
+export function instanceRoom(count: number): number {
+  return count <= 128 ? 128 : count <= 1024 ? 1024 : count
+}
+
+/**
+ * WebGPU three.js writes the size of a mesh's instance buffer into its program: every block of the
+ * crowd, every kind of tree and car had a program of its own, 15 of them for the crowd alone, and
+ * making programs is most of the loading time. With the buffers rounded up to a few sizes they
+ * share one. The number drawn (`count`) stays the same.
+ */
+export function shareInstancePrograms(root: THREE.Object3D): void {
+  if (!GFX.webgpu) return
+  root.traverse((o) => {
+    const mesh = o as THREE.InstancedMesh
+    if (!mesh.isInstancedMesh) return
+    const own = mesh.instanceMatrix
+    const room = instanceRoom(own.count)
+    if (room === own.count) return
+    const array = new Float32Array(room * 16)
+    array.set(own.array as Float32Array)
+    mesh.instanceMatrix = new THREE.InstancedBufferAttribute(array, 16)
+    mesh.instanceMatrix.setUsage(own.usage)
+  })
+}
+
 /** Slack round each tree and car (m): the picture may be drawn from a camera a frame further on. */
 const CULL_SLACK = 1.5
 
@@ -215,7 +244,7 @@ export class InstanceCuller {
         this.sphere.copy(geometry.boundingSphere as THREE.Sphere).applyMatrix4(m.premultiply(mesh.matrixWorld))
         spheres.set([this.sphere.center.x, this.sphere.center.y, this.sphere.center.z, this.sphere.radius + CULL_SLACK], i * 4)
       }
-      const matrices = Float32Array.from(mesh.instanceMatrix.array as Float32Array)
+      const matrices = (mesh.instanceMatrix.array as Float32Array).slice(0, total * 16)
       // The whole set, for the shadows on the ground (groundshade.ts) whatever is drawn just then.
       mesh.userData.allInstances = matrices
       mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage)

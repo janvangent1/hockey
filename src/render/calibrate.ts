@@ -41,11 +41,12 @@ export const CALIBRATE = {
  * How many times the next better level costs, roughly (an Intel HD 620 at 1280x720 and 1920x1080,
  * match view, 2026-12-27): to 6 from 7 (more pixels), to 5 from 6 (the full lighting and the
  * crowd), to 4 and to 3 (more pixels), to 2 (the realistic crowd, trees and full bodies close by),
- * to 1 (shadows), to 0 (full bodies far away). Ultra has its own (`ultraCost`, quality.ts). Only
+ * to 1 (shadows), to 0 (full bodies far away; on
+ * WebGPU only where they stand taller than FAR_PIXELS, quality.ts). Ultra has its own (`ultraCost`, quality.ts). Only
  * used to skip a better level that clearly can't fit; the measurement decides. WebGPU's levels are in
  * another order (quality.ts): measured on an Intel UHD at 1920x1080, 2026-12-29.
  */
-export const STEP_UP_COST: Record<number, number> = GFX.webgpu ? { 6: 1.2, 5: 1.35, 4: 1.2, 3: 1.13, 2: 1.12, 1: 1.15, 0: 1.19 } : { 6: 1.2, 5: 1.35, 4: 1.3, 3: 1.35, 2: 1.25, 1: 1.15, 0: 1.15 }
+export const STEP_UP_COST: Record<number, number> = GFX.webgpu ? { 6: 1.2, 5: 1.35, 4: 1.2, 3: 1.13, 2: 1.12, 1: 1.15, 0: 1.05 } : { 6: 1.2, 5: 1.35, 4: 1.3, 3: 1.35, 2: 1.25, 1: 1.15, 0: 1.15 }
 
 export interface Bounds {
   /** Best level this device may use (ultra on computers that can measure the card, else 0). */
