@@ -1,0 +1,284 @@
+<!doctype html>
+<html lang="nl">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Belastingsmeter · Gantoise Hockey</title>
+<style>
+  :root {
+    color-scheme: light;
+    --page: #f5f5f4; --surface: #ffffff; --text: #191919; --muted: #666666; --grid: #e6e6e4; --line: #d5d5d2;
+    --s1: #257de0; --s2: #f47230; --s3: #00b894; --accent: #1b64be; --on-accent: #ffffff;
+    --heat0: #eef4fb; --heat1: #cce3fd; --heat2: #84b9f3; --heat3: #338ced; --heat4: #1757ac; --heat5: #0e3d7e;
+    --good: #0aac23; --warn: #fbb315; --bad: #dc3c3d;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      color-scheme: dark;
+      --page: #101010; --surface: #191919; --text: #efefef; --muted: #9c9c9c; --grid: #2a2a2a; --line: #3a3a3a;
+      --s1: #338ced; --s2: #e76624; --s3: #00a888; --accent: #338ced; --on-accent: #ffffff;
+      --heat0: #1f2329; --heat1: #0e3d7e; --heat2: #1757ac; --heat3: #338ced; --heat4: #84b9f3; --heat5: #cce3fd;
+    }
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--page); color: var(--text); font: 14px/1.45 "Segoe UI", system-ui, sans-serif; }
+  main { max-width: 1240px; margin: 0 auto; padding: 20px 20px 60px; }
+  h1 { font-size: 20px; font-weight: 600; margin: 0; }
+  h2 { font-size: 15px; font-weight: 600; margin: 0 0 2px; }
+  .sub { color: var(--muted); font-size: 13px; margin: 0; }
+  header { display: flex; justify-content: space-between; align-items: baseline; gap: 16px; flex-wrap: wrap; margin-bottom: 16px; }
+  section { background: var(--surface); border-radius: 8px; padding: 14px 16px; margin-bottom: 14px; }
+  form { display: flex; flex-wrap: wrap; gap: 12px 14px; align-items: end; }
+  label { display: grid; gap: 4px; font-size: 12px; color: var(--muted); }
+  label.check { display: flex; align-items: center; gap: 6px; font-size: 13px; color: var(--text); height: 34px; }
+  select, input[type=text], input[type=number] { font: inherit; color: var(--text); background: var(--surface); border: 1px solid var(--line); border-radius: 6px; height: 34px; padding: 0 8px; }
+  input[type=text] { width: 265px; } input[type=number] { width: 74px; }
+  button { font: inherit; font-weight: 600; height: 34px; padding: 0 16px; border-radius: 6px; border: 1px solid var(--accent); background: var(--accent); color: var(--on-accent); cursor: pointer; }
+  button.quiet { background: transparent; color: var(--text); border-color: var(--line); }
+  button:disabled { opacity: .45; cursor: default; }
+  :focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+  #status { margin-top: 12px; min-height: 21px; }
+  .tiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 14px; margin-bottom: 14px; }
+  .tile { background: var(--surface); border-radius: 8px; padding: 12px 14px; }
+  .tile b { display: block; font-size: 26px; font-weight: 600; line-height: 1.2; }
+  .tile span { color: var(--muted); font-size: 12.5px; }
+  .legend { display: flex; flex-wrap: wrap; gap: 4px 16px; font-size: 13px; margin: 6px 0 2px; }
+  .legend i { display: inline-block; width: 14px; height: 3px; border-radius: 2px; vertical-align: middle; margin-right: 6px; }
+  .plot { position: relative; } canvas { display: block; width: 100%; }
+  #tip { position: fixed; pointer-events: none; background: var(--surface); border: 1px solid var(--line); border-radius: 6px; padding: 8px 10px; font-size: 12.5px; box-shadow: 0 4px 14px rgb(0 0 0 / .14); z-index: 5; white-space: nowrap; }
+  .scroll { overflow-x: auto; } table { border-collapse: collapse; width: 100%; font-variant-numeric: tabular-nums; margin-top: 8px; }
+  th { font-weight: 400; color: var(--muted); font-size: 12.5px; text-align: right; } td { text-align: right; }
+  th, td { padding: 5px 10px; border-bottom: 1px solid var(--grid); white-space: nowrap; } th:first-child, td:first-child { text-align: left; padding-left: 0; }
+  #history th:nth-child(2), #history td:nth-child(2) { text-align: left; }
+  .verdict { margin: 10px 0 0; display: grid; gap: 4px; } .verdict div::before { content: attr(data-icon); display: inline-block; width: 20px; font-weight: 700; }
+  .good::before { color: var(--good); } .warn::before { color: var(--warn); } .bad::before { color: var(--bad); }
+</style>
+<main>
+  <header><h1>Belastingsmeter</h1><p class="sub" id="machine">Verbinden…</p></header>
+
+  <section>
+    <form id="form">
+      <label>Spel<input type="text" name="url" list="urls" value="https://devhockey.jbouquet.be/" required></label>
+      <datalist id="urls"><option value="https://devhockey.jbouquet.be/"><option value="http://localhost:5173/"><option value="http://localhost:4173/"></datalist>
+      <label>Toestel<select name="device"><option value="pc">Deze pc</option><option value="phone">Nagebootste gsm (processor 4x trager)</option></select></label>
+      <label>Grafische kaart<select name="card"><option value="default">Windows kiest</option><option value="saving">Zuinige (ingebouwde) kaart</option></select></label>
+      <label>Resolutie<select name="size"><option>1366x768</option><option selected>1920x1080</option><option>2560x1440</option><option>3440x1440</option></select></label>
+      <label>Kwaliteit<select name="level"><option value="auto">Automatisch</option><option value="ultra">Ultra</option><option>0</option><option>1</option><option>2</option><option>3</option><option>4</option><option>5</option><option>6</option><option>7</option></select></label>
+      <label>Seconden spelen<input type="number" name="seconds" value="20" min="5" max="300"></label>
+      <label class="check"><input type="checkbox" name="goal"> Doelpunt en herhaling</label>
+      <label class="check"><input type="checkbox" name="levels" checked> Alle niveaus meten</label>
+      <label class="check"><input type="checkbox" name="visible"> Spel tonen</label>
+      <button id="go">Start de test</button>
+      <button id="stop" type="button" class="quiet" disabled>Stop</button>
+    </form>
+    <div id="status" role="status">Geen test bezig. Hieronder zie je live hoe zwaar deze pc nu werkt, ook als je zelf speelt.</div>
+  </section>
+
+  <div class="tiles" id="tiles"></div>
+
+  <section><h2>Grafische kaarten</h2><p class="sub">Hoe druk elke kaart is, in %. Rond 100 % is de kaart de rem.</p><div class="legend" id="lg-gpu"></div><div class="plot"><canvas id="c-gpu" height="170"></canvas></div></section>
+  <section><h2>Processor</h2><p class="sub">In %. De hoofddraad is het deel van het spel dat maar op één kern tegelijk kan.</p><div class="legend" id="lg-cpu"></div><div class="plot"><canvas id="c-cpu" height="170"></canvas></div></section>
+  <section><h2>Elke processorkern</h2><p class="sub">Eén rij per kern (logische processor). Hoe sterker de kleur, hoe drukker.</p><div class="legend" id="lg-heat"></div><div class="plot"><canvas id="c-heat" height="200"></canvas></div></section>
+  <section><h2>Beelden per seconde</h2><p class="sub">Alleen tijdens een test.</p><div class="plot"><canvas id="c-fps" height="150"></canvas></div></section>
+
+  <section id="result" hidden><h2>Resultaat</h2><p class="sub" id="r-what"></p><div class="verdict" id="r-verdict"></div><div class="scroll"><table id="r-phases"></table></div><div class="scroll"><table id="r-levels"></table></div></section>
+  <section><h2>Eerdere tests</h2><p class="sub">Tijdens het spelen, nieuwste eerst.</p><div class="scroll"><table id="history"></table></div></section>
+</main>
+<div id="tip" hidden></div>
+<script>
+const $ = (s) => document.querySelector(s)
+const el = (tag, text, cls) => { const e = document.createElement(tag); if (text != null) e.textContent = text; if (cls) e.className = cls; return e }
+const css = (v) => getComputedStyle(document.documentElement).getPropertyValue(v).trim()
+const PHASE = { vooraf: 'Vooraf', laden: 'Laden', menu: 'Menu', opstelling: 'Opstelling', spel: 'Spel', doelpunt: 'Doelpunt', niveaus: 'Niveaus meten' }
+const NOW = { vooraf: 'Kijken hoe druk de pc al is, zonder het spel…', laden: 'Het spel laadt en doet zijn starttest…', menu: 'Startmenu…', opstelling: 'De ploegen komen op…', spel: 'De wedstrijd loopt…', doelpunt: 'Doelpunt en herhaling…', niveaus: 'Elk kwaliteitsniveau meten…' }
+let machine = null, load = [], page = [], phases = [], levels = {}, check = null, options = null, started = 0, busy = false, hover = null
+
+const short = (n) => n.replace(/\((R|TM)\)/g, '').replace(/ Graphics|NVIDIA |AMD |CPU.*| @.*/g, '').trim()
+const cards = () => (machine ? Object.keys(machine.cards).sort((a, b) => machine.cards[b] - machine.cards[a]) : [])
+const levelName = (l) => (String(l) === '-1' || l === 'ultra' ? 'ultra' : String(l))
+const ms = (v) => v.toFixed(1).replace('.', ',') + ' ms'
+
+// ---------------------------------------------------------------- charts
+
+/** The stretch of time shown: the test, or the last two minutes. */
+function span() {
+  const last = Math.max(load.at(-1)?.t ?? 0, page.at(-1)?.t ?? 0)
+  if (started && (busy || last - started < 1000 * 60 * 10 && phases.length)) return [started, Math.max(started + 60000, busy ? last : endT || last)]
+  return [Date.now() - 120000, Date.now()]
+}
+let endT = 0
+const L = 40, R = 12
+const H = { '#c-gpu': 170, '#c-cpu': 170, '#c-heat': 200, '#c-fps': 150 }
+function canvas(id) {
+  const c = $(id), w = c.clientWidth, h = H[id], k = devicePixelRatio
+  c.style.height = h + 'px'; c.width = Math.round(w * k); c.height = Math.round(h * k)
+  const g = c.getContext('2d'); g.setTransform(k, 0, 0, k, 0, 0); g.font = '12px "Segoe UI", system-ui, sans-serif'
+  return { g, w, h }
+}
+function frameOf(id, max, ticks, unit) {
+  const { g, w, h } = canvas(id), [a, b] = span(), top = 20, bottom = h - 20
+  const x = (t) => L + ((t - a) / (b - a)) * (w - L - R), y = (v) => bottom - (Math.min(v, max) / max) * (bottom - top)
+  g.lineWidth = 1; g.textBaseline = 'middle'
+  for (const v of ticks) { g.strokeStyle = css('--grid'); g.beginPath(); g.moveTo(L, Math.round(y(v)) + .5); g.lineTo(w - R, Math.round(y(v)) + .5); g.stroke(); g.fillStyle = css('--muted'); g.textAlign = 'right'; g.fillText(v + unit, L - 6, y(v)) }
+  times(g, x, a, b, h); bands(g, x, w, top, bottom)
+  return { g, x, y, w, h, a, b, top, bottom }
+}
+function times(g, x, a, b, h) {
+  g.fillStyle = css('--muted'); g.textAlign = 'center'; g.textBaseline = 'alphabetic'
+  const step = b - a > 240000 ? 60 : b - a > 90000 ? 20 : 10
+  for (let s = 0; s * 1000 <= b - a; s += step) g.fillText(phases.length && started === a ? s + ' s' : s * 1000 === b - a ? 'nu' : '', Math.min(x(a + s * 1000), x(b) - 8), h - 4)
+}
+function bands(g, x, w, top, bottom) {
+  if (!phases.length || span()[0] !== started) return
+  let free = 0
+  g.textAlign = 'left'; g.textBaseline = 'alphabetic'
+  for (const p of phases) {
+    const at = x(p.t); if (at < L || at > w - R) continue
+    g.strokeStyle = css('--line'); g.beginPath(); g.moveTo(Math.round(at) + .5, top - 14); g.lineTo(Math.round(at) + .5, bottom); g.stroke()
+    const t = PHASE[p.name]; if (at + 4 > free) { g.fillStyle = css('--muted'); g.fillText(t, at + 4, top - 6); free = at + 10 + g.measureText(t).width }
+  }
+}
+function line(f, data, value, color) {
+  const { g, x, y } = f; g.strokeStyle = css(color); g.lineWidth = 2; g.lineJoin = g.lineCap = 'round'; g.beginPath()
+  let before = 0, end = null
+  for (const d of data) { if (d.t < f.a || d.t > f.b) continue; const v = value(d); if (v == null) continue; if (d.t - before > 8000) g.moveTo(x(d.t), y(v)); else g.lineTo(x(d.t), y(v)); before = d.t; end = [x(d.t), y(v)] }
+  g.stroke()
+  if (end) { g.beginPath(); g.arc(...end, 6, 0, 7); g.fillStyle = css('--surface'); g.fill(); g.beginPath(); g.arc(...end, 4, 0, 7); g.fillStyle = css(color); g.fill() }
+}
+function crosshair(f) {
+  if (hover == null || hover < f.a || hover > f.b) return
+  f.g.strokeStyle = css('--muted'); f.g.lineWidth = 1; f.g.beginPath(); f.g.moveTo(Math.round(f.x(hover)) + .5, f.top); f.g.lineTo(Math.round(f.x(hover)) + .5, f.bottom); f.g.stroke()
+}
+const HEAT = ['--heat0', '--heat1', '--heat2', '--heat3', '--heat4', '--heat5']
+const heat = (v) => css(HEAT[v < 10 ? 0 : v < 25 ? 1 : v < 45 ? 2 : v < 65 ? 3 : v < 85 ? 4 : 5])
+function draw() {
+  let f = frameOf('#c-gpu', 100, [0, 50, 100], '%')
+  cards().slice(0, 3).forEach((n, i) => line(f, load, (d) => d.gpus[n], ['--s1', '--s2', '--s3'][i])); crosshair(f)
+  f = frameOf('#c-cpu', 100, [0, 50, 100], '%')
+  line(f, load, (d) => d.cpu, '--s1'); line(f, load, (d) => Math.max(...d.cores), '--s2'); line(f, page, (d) => d.main, '--s3'); crosshair(f)
+  const n = machine?.logical ?? 12
+  H['#c-heat'] = 40 + n * 15
+  f = frameOf('#c-heat', 100, [], '')
+  const row = (f.bottom - f.top) / n
+  load.forEach((d, i) => {
+    if (d.t < f.a || d.t > f.b) return
+    const from = Math.max(f.a, load[i - 1] && d.t - load[i - 1].t < 8000 ? load[i - 1].t : d.t - 1500)
+    d.cores.forEach((v, k) => { f.g.fillStyle = heat(v); f.g.fillRect(f.x(from), f.top + k * row, Math.max(1, f.x(d.t) - f.x(from) - 1), row - 2) })
+  })
+  f.g.fillStyle = css('--muted'); f.g.textAlign = 'right'; f.g.textBaseline = 'middle'
+  for (let k = 0; k < n; k++) f.g.fillText(k + 1, L - 6, f.top + (k + .5) * row)
+  crosshair(f)
+  const top = Math.max(70, ...page.filter((d) => d.t >= f.a).map((d) => d.fps))
+  f = frameOf('#c-fps', top > 70 ? Math.ceil(top / 30) * 30 : 70, top > 70 ? [0, 60, 120] : [0, 30], '')
+  f.g.strokeStyle = css('--muted'); f.g.lineWidth = 1.5; f.g.setLineDash([6, 4]); f.g.beginPath(); f.g.moveTo(L, f.y(60)); f.g.lineTo(f.w - R, f.y(60)); f.g.stroke(); f.g.setLineDash([])
+  f.g.fillStyle = css('--muted'); f.g.textAlign = 'right'; f.g.textBaseline = 'alphabetic'; f.g.fillText('vloeiend: 60', f.w - R, f.y(60) - 5)
+  line(f, page, (d) => d.fps, '--s1'); crosshair(f)
+}
+function legend(id, items) { $(id).replaceChildren(...items.map(([name, color, wide]) => { const s = el('span'); const i = el('i'); i.style.background = `var(${color})`; if (wide) i.style.height = '10px'; s.append(i, name); return s })) }
+function legends() {
+  legend('#lg-gpu', cards().slice(0, 3).map((n, i) => [short(n), ['--s1', '--s2', '--s3'][i]]))
+  legend('#lg-cpu', [['Hele processor', '--s1'], ['Drukste kern', '--s2'], ['Hoofddraad van het spel', '--s3']])
+  legend('#lg-heat', [['tot 10 %', HEAT[0], 1], ['tot 25 %', HEAT[1], 1], ['tot 45 %', HEAT[2], 1], ['tot 65 %', HEAT[3], 1], ['tot 85 %', HEAT[4], 1], ['meer', HEAT[5], 1]])
+}
+const near = (a, t) => a.reduce((b, d) => (!b || Math.abs(d.t - t) < Math.abs(b.t - t) ? d : b), null)
+for (const id of Object.keys(H)) {
+  const c = $(id)
+  c.addEventListener('pointermove', (e) => {
+    const r = c.getBoundingClientRect(), [a, b] = span()
+    hover = a + ((e.clientX - r.left - L) / (r.width - L - R)) * (b - a)
+    const d = near(load, hover), p = near(page, hover), tip = $('#tip'), rows = []
+    if (d && Math.abs(d.t - hover) < 4000) { for (const n of cards()) rows.push(`${short(n)}: ${d.gpus[n]} %`); rows.push(`Processor: ${d.cpu} %, drukste kern ${Math.max(...d.cores)} %`) }
+    if (p && Math.abs(p.t - hover) < 3000) rows.push(`Hoofddraad: ${p.main} %`, `${p.fps} beelden per seconde, traagste ${p.worst} ms`, `Kwaliteit ${p.level ?? '?'}`)
+    tip.hidden = !rows.length; tip.replaceChildren(...rows.map((t) => el('div', t)))
+    tip.style.left = Math.min(e.clientX + 14, innerWidth - tip.offsetWidth - 8) + 'px'; tip.style.top = e.clientY + 14 + 'px'
+    draw()
+  })
+  c.addEventListener('pointerleave', () => { hover = null; $('#tip').hidden = true; draw() })
+}
+addEventListener('resize', draw)
+matchMedia('(prefers-color-scheme: dark)').addEventListener('change', draw)
+
+// ---------------------------------------------------------------- numbers
+
+function tiles() {
+  const d = load.at(-1), p = busy ? page.at(-1) : null, t = []
+  if (d) {
+    for (const n of cards()) t.push([d.gpus[n] + ' %', short(n) + (d.vram[n] ? ` · ${(d.vram[n] / 1024).toFixed(1).replace('.', ',')} GB in gebruik` : '')])
+    t.push([d.cpu + ' %', 'Hele processor'], [Math.max(...d.cores) + ' %', 'Drukste kern'])
+  }
+  if (p) t.push([p.main + ' %', 'Hoofddraad van het spel'], [p.fps, `Beelden per seconde · kwaliteit ${p.level ?? '?'}`])
+  $('#tiles').replaceChildren(...t.map(([v, l]) => { const e = el('div', null, 'tile'); e.append(el('b', v), el('span', l)); return e }))
+}
+const what = (o) => `${new URL(o.url).host} · ${o.phone ? 'nagebootste gsm' : o.size.replace('x', ' x ')} · kwaliteit ${o.level === 'auto' ? 'automatisch' : o.level}${o.card === 'saving' ? ' · zuinige kaart' : ''}`
+function table(t, head, rows) {
+  const h = el('tr'); head.forEach((x) => h.append(el('th', x)))
+  t.replaceChildren(h, ...rows.map((r) => { const tr = el('tr'); r.forEach((x) => tr.append(el('td', x ?? '–'))); return tr }))
+}
+/** What held the game back while playing. */
+function verdict(s) {
+  const out = [], before = s.find((p) => p.name === 'vooraf'), play = s.find((p) => p.name === 'spel')
+  if (before) {
+    const g = Math.max(0, ...Object.values(before.gpus))
+    if (g > 15 || before.cpu > 30) out.push(['warn', '!', `Er liepen al andere programma's: de drukste kaart stond op ${g} % en de processor op ${before.cpu} %. Sluit ze en meet opnieuw voor een eerlijk resultaat.`])
+  }
+  if (!play || play.fps == null) return out
+  const [card, g] = Object.entries(play.gpus).sort((a, b) => b[1] - a[1])[0] ?? ['?', 0]
+  out.push(play.fps >= 57 ? ['good', '✓', `Vloeiend: gemiddeld ${play.fps} beelden per seconde tijdens het spelen, op kwaliteit ${play.level}.`] : play.fps >= 45 ? ['warn', '!', `Bijna vloeiend: gemiddeld ${play.fps} beelden per seconde tijdens het spelen, op kwaliteit ${play.level}.`] : ['bad', '✕', `Schokkerig: gemiddeld ${play.fps} beelden per seconde tijdens het spelen, op kwaliteit ${play.level}.`])
+  if (g >= 90) out.push(['warn', '!', `De grafische kaart (${short(card)}) zit vol: ${g} %. Een lagere kwaliteit of resolutie helpt.`])
+  else if (play.main >= 85) out.push(['warn', '!', `De hoofddraad van het spel zit vol: ${play.main} %. De grafische kaart wacht (${g} %).`])
+  else if (play.fps >= 57) out.push(['good', '✓', `Er is nog ruimte: ${short(card)} op ${g} %, de hoofddraad op ${play.main} %.`])
+  else out.push(['warn', '!', `Kaart (${g} %) en hoofddraad (${play.main} %) zitten niet vol: de rem zit ergens anders, bijvoorbeeld in de browser of de instellingen voor energiebeheer.`])
+  return out
+}
+function result(o, s, lv, c, error) {
+  $('#result').hidden = false
+  $('#r-what').textContent = what(o) + (c ? ` · starttest koos kwaliteit ${levelName(c.level)}` : '')
+  const v = error ? [['bad', '✕', error === 'gestopt' || error === 'de browser is gesloten' ? 'De test is gestopt.' : error]] : []
+  $('#r-verdict').replaceChildren(...[...v, ...verdict(s ?? [])].map(([cls, icon, text]) => { const d = el('div', text, cls); d.dataset.icon = icon; return d }))
+  const pct = (x) => (x == null ? '–' : x + ' %'), names = cards()
+  table($('#r-phases'), ['Gemiddeld per onderdeel', 'Duur', ...names.map(short), 'Processor', 'Drukste kern', 'Hoofddraad', 'Beelden/s', 'Traagste beeld'], (s ?? []).map((p) => [PHASE[p.name], p.seconds.toFixed(1).replace('.', ',') + ' s', ...names.map((n) => pct(p.gpus[n])), pct(p.cpu), pct(p.top), pct(p.main), p.fps, p.worst == null ? '–' : p.worst + ' ms']))
+  const l = Object.entries(lv ?? {}).sort((a, b) => a[0] - b[0])
+  if (l.length) table($('#r-levels'), ['Kwaliteit', ...l.map(([k]) => levelName(k))], [['Tijd per beeld', ...l.map(([, x]) => ms(x))], ['Past in 60 beelden/s', ...l.map(([, x]) => (x <= 16.7 ? '✓ ja' : '✕ nee'))]])
+  else $('#r-levels').replaceChildren()
+}
+async function history() {
+  const h = await (await fetch('/history')).json()
+  const rows = h.filter((r) => r.options).map((r) => {
+    const p = r.summary?.find((x) => x.name === 'spel'), top = p && Object.entries(p.gpus).sort((a, b) => b[1] - a[1])[0]
+    return [new Date(r.started).toLocaleString('nl-BE', { dateStyle: 'short', timeStyle: 'short' }), what(r.options), p?.level ?? '–', p?.fps ?? '–', top ? `${short(top[0])} ${top[1]} %` : '–', p?.main != null ? p.main + ' %' : '–', p?.cpu != null ? p.cpu + ' %' : '–']
+  })
+  if (rows.length) table($('#history'), ['Wanneer', 'Test', 'Kwaliteit', 'Beelden/s', 'Drukste kaart', 'Hoofddraad', 'Processor'], rows)
+  else $('#history').replaceChildren(el('caption', 'Nog geen tests.'))
+}
+
+// ---------------------------------------------------------------- orders and news
+
+function state() { $('#go').disabled = busy; $('#stop').disabled = !busy }
+const say = (t) => ($('#status').textContent = t)
+$('#form').addEventListener('submit', async (e) => {
+  e.preventDefault()
+  const f = new FormData(e.target), r = await fetch('/start', { method: 'POST', body: JSON.stringify({ ...Object.fromEntries(f), goal: f.has('goal'), levels: f.has('levels'), visible: f.has('visible') }) })
+  if (!r.ok) say((await r.json()).error ?? 'Starten lukte niet.')
+})
+$('#stop').addEventListener('click', () => fetch('/stop', { method: 'POST' }))
+$('[name=device]').addEventListener('change', (e) => ($('[name=size]').disabled = e.target.value === 'phone'))
+function setMachine(m) { machine = m; if (!m) return; $('#machine').textContent = `${short(m.cpu)} · ${m.logical} logische kernen · ${cards().map(short).join(' + ')}`; legends() }
+let due = 0
+const refresh = () => { due ||= requestAnimationFrame(() => { due = 0; tiles(); draw() }) }
+const src = new EventSource('/events')
+const on = (type, fn) => src.addEventListener(type, (e) => { fn(JSON.parse(e.data)); refresh() })
+on('hello', ({ machine: m, recent, run }) => {
+  setMachine(m); load = recent; page = []; phases = []
+  if (run) { ({ phases, page, levels, check, options, started, busy } = run); endT = run.ended ?? 0; const seen = new Set(run.load.map((d) => d.t)); load = [...run.load, ...recent.filter((d) => !seen.has(d.t))].sort((a, b) => a.t - b.t); if (busy) say(NOW[phases.at(-1)?.name] ?? '') ; else result(options, run.summary, levels, check, run.error) }
+  state(); history()
+})
+on('machine', setMachine)
+on('load', (d) => { load.push(d); if (load.length > 600) load.shift() })
+on('page', (d) => page.push(d))
+on('start', (d) => { options = d.options; started = d.started; busy = true; page = []; phases = []; levels = {}; check = null; endT = 0; $('#result').hidden = true; state() })
+on('phase', (p) => { phases.push(p); say(NOW[p.name]) })
+on('check', (c) => { check = c })
+on('level', ({ level, ms: v }) => { levels[level] = v; say(`Kwaliteit ${levelName(level)}: ${ms(v)} per beeld…`) })
+on('end', (d) => { busy = false; endT = Date.now(); state(); say(d.error ? 'De test is niet afgelopen.' : 'Klaar. Het resultaat staat onder de grafieken.'); result(options, d.summary, levels, check, d.error); history() })
+src.onerror = () => say('Geen verbinding met de belastingsmeter. Start start.bat opnieuw.')
+</script>
+</html>

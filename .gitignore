@@ -9,3 +9,7 @@ deploy/deploy_config.json
 
 # Blender download cache (tools/blender/*.py)
 tools/blender/.cache/
+
+# Results of the load monitor (tools/loadmon)
+tools/loadmon/results/
+tools/loadmon/setting-to-restore.json
