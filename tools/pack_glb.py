@@ -54,7 +54,7 @@ def pack(path: str) -> None:
     for key in ("extensionsUsed", "extensionsRequired"):
         doc[key] = sorted({*doc.get(key, []), "EXT_texture_webp"})
     packed = bytearray()
-    for v, r in zip(views, raw):
+    for v, r in zip(doc["bufferViews"], raw):
         packed += bytes(-len(packed) % 4)
         v["byteOffset"], v["byteLength"] = len(packed), len(r)
         packed += r

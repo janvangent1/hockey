@@ -71,7 +71,7 @@ const SKIN_GLOW: [number, number, number] = [0.06, 0.036, 0.028]
 
 /** Which hair mesh shows each style, per body; knots are added on top for buns. */
 const HAIR_MESH: Record<'male' | 'female', Record<HairStyle, string>> = {
-  male: { buzzed: 'hair_buzzed', parted: 'hair_parted', long: 'hair_parted', curly: 'hair_curly', ponytail: 'hair_long', bun: 'hair_parted', buns: 'hair_parted' },
+  male: { buzzed: 'hair_buzzed', parted: 'hair_parted', long: 'hair_neck', curly: 'hair_curly', ponytail: 'hair_long', bun: 'hair_parted', buns: 'hair_parted' },
   female: { ponytail: 'hair_ponytail', long: 'hair_long', bun: 'hair_bun', buns: 'hair_bun', buzzed: 'hair_bun', parted: 'hair_ponytail', curly: 'hair_ponytail' },
 }
 const KNOTS: Partial<Record<HairStyle, string>> = { bun: 'hair_bun_knot', buns: 'hair_buns_knots' }
@@ -1258,6 +1258,33 @@ function eyeMaterial(src: THREE.MeshStandardMaterial, iris: number): THREE.Mater
   return m
 }
 
+/** Where the eyes are in the model at rest: their height and how far apart the outsides are (m). */
+function eyesOf(mesh: THREE.Mesh): { y: number; size: number } | null {
+  const eyes = mesh.parent?.children.find((o) => /low-poly/.test(o.name) && (o as THREE.Mesh).isMesh) as THREE.Mesh | undefined
+  if (!eyes) return null
+  if (!eyes.geometry.boundingBox) eyes.geometry.computeBoundingBox()
+  const b = eyes.geometry.boundingBox!
+  return { y: (b.min.y + b.max.y) / 2, size: b.max.x - b.min.x }
+}
+
+/**
+ * Make the head longer (mostly between the eyes and the chin) or broader, for the women's model:
+ * by height alone, so skin, hair and lashes stay together. Nothing below the neck moves.
+ */
+function stretchFace(p: Float32Array, eyes: { y: number; size: number }, long: number, wide: number): void {
+  // The adult's eyes are 8.8 cm across; the chin is about 11 cm below them, the collar 16.
+  const s = eyes.size / 0.088
+  const chin = -0.11 * s
+  const neck = -0.17 * s
+  for (let i = 0; i < p.length; i += 3) {
+    const h = p[i + 1] - eyes.y
+    if (h <= neck) continue
+    const fade = h < chin ? (h - neck) / (chin - neck) : 1
+    p[i] *= 1 + 0.1 * wide * fade
+    p[i + 1] += long * fade * (h > 0 ? 0.06 * h : 0.16 * Math.max(h, chin))
+  }
+}
+
 /** Face shapes worked into a geometry, per template geometry and weights (players alike share one). */
 const shapedFaces = new WeakMap<THREE.BufferGeometry, Map<string, THREE.BufferGeometry>>()
 
@@ -1286,9 +1313,14 @@ function shapeFace(mesh: THREE.Mesh, face: Face | undefined): void {
     const w = Math.max(-1.5, Math.min(1.5, face?.[axis] ?? 0))
     if (i !== undefined && w !== 0) use.push([i, w])
   }
+  // The women's model has no morphs for the length and width of the face: worked out here.
+  const amount = (axis: 'long' | 'wide') => (Object.keys(names).includes(`face_${axis}`) ? 0 : Math.max(-1.5, Math.min(1.5, face?.[axis] ?? 0)))
+  const eyes = amount('long') || amount('wide') ? eyesOf(mesh) : null
+  const long = eyes ? amount('long') : 0
+  const wide = eyes ? amount('wide') : 0
   let cache = shapedFaces.get(g)
   if (!cache) shapedFaces.set(g, (cache = new Map()))
-  const key = use.map(([i, w]) => `${i}:${w}`).join(',')
+  const key = use.map(([i, w]) => `${i}:${w}`).join(',') + `;${long};${wide}`
   let shaped = cache.get(key)
   if (!shaped) {
     shaped = new THREE.BufferGeometry()
@@ -1296,7 +1328,7 @@ function shapeFace(mesh: THREE.Mesh, face: Face | undefined): void {
     shaped.setIndex(g.index)
     for (const gr of g.groups) shaped.addGroup(gr.start, gr.count, gr.materialIndex)
     shaped.userData = g.userData
-    if (use.length) {
+    if (use.length || long || wide) {
       const base = g.attributes.position
       const out = new Float32Array(base.count * 3)
       for (let v = 0; v < base.count; v++) {
@@ -1313,6 +1345,7 @@ function shapeFace(mesh: THREE.Mesh, face: Face | undefined): void {
           out[v * 3 + 2] += w * (d.getZ(v) - (g.morphTargetsRelative ? 0 : base.getZ(v)))
         }
       }
+      if (eyes) stretchFace(out, eyes, long, wide)
       shaped.setAttribute('position', new THREE.BufferAttribute(out, 3))
       // (The targets carry no normals: the shapes are small, the base's normals stay, as before.)
     }

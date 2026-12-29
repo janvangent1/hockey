@@ -18,8 +18,8 @@ export type BrowShape = 'thin' | 'full'
  * face; at most 1.5 either way): jaw narrow..square, chin short..long and prominent, cheeks flat..high and full, full lean..
  * round face, nose small..big, bridge snub..hooked, nostrils narrow..wide, lips thin..full, mouth
  * narrow..wide, eyes small..big and open, brows low and straight..high and arched, smile mouth
- * corners down..a broad closed-lipped smile; men only (the male model has them): long short..long
- * face, wide narrow..broad face.
+ * corners down..a broad closed-lipped smile, long short..long face, wide narrow..broad face (the
+ * women's long and wide are worked out in render/realbody.ts).
  */
 export const FACE_AXES = ['jaw', 'chin', 'cheeks', 'full', 'nose', 'bridge', 'nostrils', 'lips', 'mouth', 'eyes', 'brows', 'smile', 'long', 'wide'] as const
 export type FaceAxis = (typeof FACE_AXES)[number]
@@ -78,15 +78,16 @@ export function defaultLook(p: Pick<Player, 'number' | 'team' | 'skin'>, female:
 
 /**
  * A face of its own for a player without one: four of the axes a little off the base face (few,
- * because each face shape in use costs a little on the graphics card).
+ * because each face shape in use costs a little on the graphics card). From the average of the
+ * photos of the two first teams: more open eyes and higher brows than the model's own stern face.
  */
 function defaultFace(seed: number): Face {
-  const face: Face = {}
+  const face: Face = { eyes: 0.2, brows: 0.3 }
   let s = (seed * 2654435761) >>> 0
   const next = () => (s = (s * 1664525 + 1013904223) >>> 0) / 2 ** 32
   for (let k = 0; k < 4; k++) {
     const axis = FACE_AXES[Math.floor(next() * FACE_AXES.length)]
-    face[axis] = Math.round((next() * 2 - 1) * 0.6 * 10) / 10
+    face[axis] = Math.round(((next() * 2 - 1) * 0.5 + (face[axis] ?? 0)) * 10) / 10
   }
   return face
 }
