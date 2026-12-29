@@ -228,7 +228,7 @@ export function buildWorld(scene: THREE.Scene, opponent: OpponentTeam): World {
   sun.shadow.camera.far = 200
   sun.shadow.bias = -0.0004
   sun.shadow.normalBias = 0.03
-  sun.shadow.radius = TV_LOOK ? 1.2 : 3
+  sun.shadow.radius = TV_LOOK && !MODE.indoor ? 1.2 : 3
   // The players' shadow stand-ins (shadowproxy.ts) are on a layer only this camera draws.
   sun.shadow.camera.layers.enable(SHADOW_LAYER)
   // Under a grey sky the shadows are faint; under the floodlights each mast's shadow is one of several.

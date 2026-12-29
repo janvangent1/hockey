@@ -2,7 +2,8 @@
 import type * as THREE from 'three'
 import { bloom } from 'three/examples/jsm/tsl/display/BloomNode.js'
 import { GFX } from './gfx'
-import { LOOK, type PostChain, type PostConfig } from './post'
+import { MODE } from '../sim/pitch'
+import { gradeFor, LOOK, type PostChain, type PostConfig } from './post'
 
 /*
  * The WebGPU picture chain (see post.ts): one scene pass (with the renderer's MSAA), then (when
@@ -29,13 +30,18 @@ export function makeGpuChain(renderer: THREE.WebGLRenderer, scene: THREE.Scene, 
   let farBlur: ((color: any) => any) | null = null
 
   const g = LOOK.grade
+  // Outdoors and the hall differ: set for each picture, so one program serves both.
+  const lift = T.uniform(g.lift)
+  const saturation = T.uniform(g.saturation)
+  const vibrance = T.uniform(g.vibrance)
+  const tint = T.uniform(new gpu.Vector3(...g.tint))
   const grade = T.Fn(([c0]: [any]) => {
-    let c = c0.mul(g.gain - g.lift).add(g.lift)
+    let c = c0.mul(T.float(g.gain).sub(lift)).add(lift)
     c = c.sub(g.pivot).mul(g.contrast).add(g.pivot)
     const l = T.dot(c, T.vec3(0.2126, 0.7152, 0.0722))
     const s = T.clamp(T.max(c.r, T.max(c.g, c.b)).sub(T.min(c.r, T.min(c.g, c.b))), 0, 1)
-    c = T.mix(T.vec3(l), c, T.float(1).sub(s).mul(g.vibrance).add(g.saturation))
-    return T.clamp(c.mul(T.vec3(...g.tint)), 0, 1)
+    c = T.mix(T.vec3(l), c, T.float(1).sub(s).mul(vibrance).add(saturation))
+    return T.clamp(c.mul(tint), 0, 1)
   })
 
   const drawing = new gpu.Vector2()
@@ -77,6 +83,11 @@ export function makeGpuChain(renderer: THREE.WebGLRenderer, scene: THREE.Scene, 
         bloomNode.radius.value = c.bloom.radius
         bloomNode.threshold.value = c.bloom.threshold
       }
+      const now = gradeFor(MODE.indoor)
+      lift.value = now.lift
+      saturation.value = now.saturation
+      vibrance.value = now.vibrance
+      tint.value.set(...now.tint)
       focus.value = distance
       range.value = LOOK.dof.range
       // The blur is counted in pixels: the same share of the picture on any screen.

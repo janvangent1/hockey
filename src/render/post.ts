@@ -64,8 +64,9 @@ export const LOOK = {
     vibrance: 0.1,
     /** Red, green and blue times this, last (daylight on camera is a little warm). */
     tint: [1, 1, 1] as [number, number, number],
-    ...(TV_LOOK ? { lift: 0.025, saturation: 0.8, vibrance: 0.06, tint: [1.07, 1.05, 0.97] as [number, number, number] } : {}),
   },
+  /** What the look of real footage changes in the grade, outdoors (look.ts). */
+  outdoor: (TV_LOOK ? { lift: 0.025, saturation: 0.8, vibrance: 0.06, tint: [1.07, 1.05, 0.97] } : {}) as Partial<Grade>,
   /** Bloom per venue; null: none. */
   bloom: {
     day: null,
@@ -84,6 +85,20 @@ export const LOOK = {
 
 /** Bloom for compiling ahead in daylight: only the lamps are this bright, so nothing shows. */
 const WARM_BLOOM: BloomLook = { strength: 0.35, radius: 0.45, threshold: 1.6 }
+
+/** The parts of the grade that differ between outdoors and the hall. */
+export type Grade = { lift: number; saturation: number; vibrance: number; tint: [number, number, number] }
+
+/** The grade for outdoors or for the hall. */
+export function gradeFor(indoor: boolean): typeof LOOK.grade {
+  return indoor ? LOOK.grade : { ...LOOK.grade, ...LOOK.outdoor }
+}
+
+/**
+ * WebGL grades in every material, whose programs outlive a change of venue: they tell the hall by
+ * its exposure, the one number all of them get, a hair (invisibly) above the outdoor one.
+ */
+const HALL_EXPOSURE = 1.0005
 
 /** The venue now on screen (decides on bloom). */
 export function currentVenue(): Venue {
@@ -119,26 +134,30 @@ function forced(name: string): boolean | null {
 const FORCE = { grade: forced('grade'), bloom: forced('bloom'), dof: forced('dof') }
 
 /** The grade in GLSL, the same as `grade` in post-gpu.ts. Display values (0..1) in and out. */
-export function gradeGlsl(): string {
-  const g = LOOK.grade
+export function gradeGlsl(exposure: number): string {
   const f = (n: number) => n.toFixed(5)
+  const g = LOOK.grade
+  const [hall, out] = [gradeFor(true), gradeFor(false)]
+  const pick = (get: (g: typeof LOOK.grade) => string) => `( hall ? ${get(hall)} : ${get(out)} )`
   return /* glsl */ `
 vec3 broadcastGrade( vec3 c ) {
-  c = c * ${f(g.gain - g.lift)} + ${f(g.lift)};
+  bool hall = toneMappingExposure > ${(exposure * (1 + (HALL_EXPOSURE - 1) / 2)).toFixed(6)};
+  float lift = ${pick((g) => f(g.lift))};
+  c = c * ( ${f(g.gain)} - lift ) + lift;
   c = ( c - ${f(g.pivot)} ) * ${f(g.contrast)} + ${f(g.pivot)};
   float l = dot( c, vec3( 0.2126, 0.7152, 0.0722 ) );
   float s = max( c.r, max( c.g, c.b ) ) - min( c.r, min( c.g, c.b ) );
-  c = mix( vec3( l ), c, ${f(g.saturation)} + ${f(g.vibrance)} * ( 1.0 - clamp( s, 0.0, 1.0 ) ) );
-  return clamp( c * vec3( ${g.tint.map(f).join(', ')} ), 0.0, 1.0 );
+  c = mix( vec3( l ), c, ${pick((g) => f(g.saturation))} + ${pick((g) => f(g.vibrance))} * ( 1.0 - clamp( s, 0.0, 1.0 ) ) );
+  return clamp( c * ${pick((g) => `vec3( ${g.tint.map(f).join(', ')} )`)}, 0.0, 1.0 );
 }
 `
 }
 
 /** WebGL: every material grades its own pixels as its last step, when it draws to the screen with tone mapping. */
-function gradeWebglMaterials(): void {
+function gradeWebglMaterials(exposure: number): void {
   const chunk = THREE.ShaderChunk as unknown as Record<string, string>
   if (chunk.colorspace_fragment.includes('broadcastGrade')) return
-  chunk.colorspace_pars_fragment += `\n#ifdef TONE_MAPPING\n${gradeGlsl()}\n#endif\n`
+  chunk.colorspace_pars_fragment += `\n#ifdef TONE_MAPPING\n${gradeGlsl(exposure)}\n#endif\n`
   chunk.colorspace_fragment += `\n#ifdef TONE_MAPPING\ngl_FragColor.rgb = broadcastGrade( gl_FragColor.rgb );\n#endif\n`
 }
 
@@ -199,6 +218,8 @@ export class Post {
   private chain: PostChain | null = null
   private chainLoading = false
   private readonly grade: boolean
+  /** The exposure as set by the game (see HALL_EXPOSURE). */
+  private readonly exposure: number
   /** The configuration of the last picture (shown under F, and for the checks). */
   config: PostConfig = { grade: true, bloom: null, dof: false, scale: 1 }
 
@@ -212,7 +233,8 @@ export class Post {
     // Only computers measure the card: it decides on ultra, which tablets and phones never get.
     this.gpu = new GpuTimer(renderer, !isTouchDevice())
     this.grade = FORCE.grade ?? true
-    if (!GFX.webgpu && this.grade) gradeWebglMaterials()
+    this.exposure = renderer.toneMappingExposure
+    if (!GFX.webgpu && this.grade) gradeWebglMaterials(this.exposure)
     // Which environment and how strong: chosen by the world for its venue and weather (buildWorld).
     void ready.then(() => {
       initEnvironment(renderer)
@@ -237,6 +259,7 @@ export class Post {
     const c = postConfig(this.level, currentVenue(), this.focus !== null, webgpu)
     c.grade = this.grade
     if (webgpu) c.scale = this.scale
+    else this.renderer.toneMappingExposure = this.exposure * (MODE.indoor ? HALL_EXPOSURE : 1)
     if (FORCE.bloom !== null) c.bloom = webgpu && FORCE.bloom ? (LOOK.bloom[currentVenue()] ?? LOOK.bloom.night) : null
     if (FORCE.dof !== null) c.dof = webgpu && this.focus !== null && FORCE.dof
     this.config = c
