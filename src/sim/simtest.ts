@@ -13,6 +13,7 @@ import { PositionCoach, positionZone } from './position-coach'
 import { skillsOf, specialityOf } from './skills'
 import { levelOf } from './difficulty'
 import { detectOs, firstQualityLevel, gpuAdvice, gpuKind } from '../render/gpu'
+import { BoneSlots } from '../render/bonebuffer'
 import { chosenLevel, fitMs, nextLevel, STEP_UP_COST, unlikely } from '../render/calibrate'
 import { BASIS_EAST, emptyActions, type InputActions, type Player } from './types'
 
@@ -661,6 +662,14 @@ function runChecks(): string[] {
     check('gpu: a real card and a Mac with its own chip start at full detail', first('ANGLE (NVIDIA, NVIDIA Quadro T2000 Direct3D11)', false, 3440, 1440) === 0 && first('Apple M2', false, 1800, 1125) === 0, failures)
     check('gpu: an iPad or iPhone starts without shadows, other phones and tablets simpler still', first('Apple GPU', true, 1024, 1366) === 2 && first('qualcomm adreno-7xx', true, 412, 915) === 3 && first('', true, 800, 1280) === 3, failures)
     check('gpu: drawing without a card starts at the flat lighting', first('ANGLE (Google, Vulkan 1.3.0 (SwiftShader Device))', false, 1280, 720) === 6, failures)
+  }
+  {
+    // The bone buffer (render/bonebuffer.ts): each skeleton keeps its stretch, and the longest unused one is given away.
+    const slots = new BoneSlots(2)
+    const [a, b, c] = [{}, {}, {}]
+    const first = [slots.take(a, 1), slots.take(b, 1), slots.take(a, 2)]
+    const taken = slots.take(c, 3)
+    check('bone buffer: a stretch per skeleton, the longest unused one given away', first.join() === '0,1,0' && taken === 1 && slots.take(a, 3) === 0 && slots.take(b, 4) !== undefined && slots.take(b, 4) === slots.take(b, 5), failures)
   }
   {
     // The start check (render/calibrate.ts): which level it measures next and which it picks.

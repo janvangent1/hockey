@@ -1,3 +1,4 @@
+import { bonesInOneBuffer } from './bonebuffer'
 /**
  * Which drawing technique the game uses: WebGPU where the browser offers it (computers with a
  * recent Chrome, Edge, Safari or Firefox), otherwise WebGL as before.
@@ -10,6 +11,7 @@
  *
  * Tablets and phones stay on WebGL unless asked: WebGPU there is newer and not always faster.
  */
+
 type Gpu = typeof import('three/webgpu')
 type Tsl = typeof import('three/tsl')
 
@@ -46,6 +48,7 @@ export async function prepareGfx(): Promise<void> {
     GFX.gpu = g
     GFX.tsl = t
     bonesInTexture(g)
+    bonesInOneBuffer(g, t)
     shareShadowPrograms(g, t)
     GFX.webgpu = true
     const i = adapter.info ?? {}
@@ -63,13 +66,9 @@ export function fallBackToWebgl(err: unknown): void {
 }
 
 /**
- * Skinned meshes read their bone matrices from the skeleton's texture rather than from a uniform
- * buffer of their own. WebGPU three.js otherwise gives every skinned mesh its own copy of the
- * bones and fills and uploads that copy in every pass: a realistic player has about 7 meshes on
- * one shared skeleton (render/body.ts), so 24 players cost some 180 uploads of 3.4 kB a frame
- * (main picture and shadow). The skeleton's texture is filled and uploaded once a frame and read
- * by all its meshes in both passes. The same matrices, so the same picture (WebGL already does
- * it this way).
+ * For a skinned mesh the shared bone buffer (bonebuffer.ts) doesn't take: the bone matrices from the
+ * skeleton's texture, uploaded once a frame, rather than three.js's uniform buffer per mesh, filled and
+ * uploaded again in every pass. The same matrices, so the same picture (as WebGL does it).
  */
 function bonesInTexture(g: Gpu): void {
   const proto = g.NodeBuilder.prototype as unknown as { getUniformBufferLimit(this: { object?: { isSkinnedMesh?: boolean } }): number }
