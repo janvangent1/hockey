@@ -13,7 +13,7 @@ import { PositionCoach, positionZone } from './position-coach'
 import { skillsOf, specialityOf } from './skills'
 import { levelOf } from './difficulty'
 import { detectOs, firstQualityLevel, gpuAdvice, gpuKind } from '../render/gpu'
-import { chosenLevel, fitMs, nextLevel, STEP_UP_COST } from '../render/calibrate'
+import { chosenLevel, fitMs, nextLevel, STEP_UP_COST, unlikely } from '../render/calibrate'
 import { BASIS_EAST, emptyActions, type InputActions, type Player } from './types'
 
 function check(name: string, ok: boolean, failures: string[], detail = ''): void {
@@ -685,9 +685,13 @@ function runChecks(): string[] {
     const failedLately = run(2, { 2: 5 }, bounds(-1, (l) => l !== 1))
     check('start check: a level too slow in a match lately is not tried', failedLately.level === 2, failures, JSON.stringify(failedLately))
     const flat = run(0, { 0: 22.3, 1: 23, 2: 22, 3: 23.3, 4: 22.3, 5: 22 })
-    check('start check: lower levels that are no faster do not lead to the bottom', flat.level === 0 && flat.tried === '0,1,2', failures, JSON.stringify(flat))
-    const chip = run(0, { 0: 37, 1: 32, 2: 28, 3: 21.5, 4: 15.3 })
-    check('start check: a built-in chip still steps down', chip.level === 5 && chip.tried === '0,1,2,3,4', failures, JSON.stringify(chip))
+    check('start check: lower levels that are no faster do not lead to the bottom', flat.level === 0 && flat.tried === '0,3', failures, JSON.stringify(flat))
+    const chip = run(0, { 0: 37, 1: 32, 2: 28, 3: 21.5, 4: 15.3, 5: 11.3 })
+    check('start check: a built-in chip still steps down', chip.level === 5 && chip.tried === '0,5', failures, JSON.stringify(chip))
+    const nearly = run(0, { 0: 24, 1: 20, 2: 13, 3: 9, 4: 7 })
+    check('start check: levels passed over on the way down are still tried when there is room', nearly.level === 2, failures, JSON.stringify(nearly))
+    const before = new Map([[0, 25]])
+    check('start check: a lower level slower than a better one is measured again', unlikely(before, 1, 80, bounds()) && unlikely(before, 4, 23, bounds()) && !unlikely(before, 1, 22, bounds()) && !unlikely(before, 4, 14, bounds()) && !unlikely(new Map(), 0, 80, bounds()), failures)
     const none = run(6, { 6: 30, 7: 30 })
     check('start check: nothing fits: the lowest level', none.level === 7, failures, JSON.stringify(none))
     check('start check: the lowest level may take two frames', fitMs(7) > 2 * fitMs(6) - 0.01 && fitMs(0) > 13 && fitMs(0) < 15, failures)

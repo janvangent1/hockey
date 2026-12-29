@@ -14,7 +14,8 @@ import { MAX_QUALITY_LEVEL } from './quality'
  *
  * Starting from the level the device would start at anyway (the one remembered from the last visit,
  * or the first guess from render/gpu.ts):
- *  - too slow: one level lower, measured again, until one fits;
+ *  - too slow: a level lower, measured again, until one fits (levels whose expected cost is still
+ *    too high are passed over: each one tried takes seconds of loading on a built-in chip);
  *  - fits with room to spare for the next level's extra work: one level better, measured again,
  *    as long as that one fits too.
  * Usually that is one or two measurements, a few seconds in all. A level fits when its pictures take
@@ -31,7 +32,7 @@ export const CALIBRATE = {
   /** One frame at 60 per second (ms). */
   frameMs: 1000 / 60,
   /** A level fits when its pictures take at most this share of a frame. */
-  fit: 0.85,
+  fit: 0.87,
   /** At most this many levels are measured. */
   maxSteps: 5,
 }
@@ -71,9 +72,12 @@ export function nextLevel(results: Map<number, number>, last: number, b: Bounds)
   if (ms === undefined || results.size >= CALIBRATE.maxSteps) return null
   if (ms > fitMs(last)) {
     if (lowerDoesNotHelp(results) !== null) return null
-    // Too slow: one level lower, unless that one was measured already (and fitted) or there is none.
-    const next = last + 1
-    return next > b.worst || results.has(next) ? null : next
+    // Too slow: a level lower, unless that one was measured already (and fitted) or there is none.
+    let next = last + 1
+    if (next > b.worst || results.has(next)) return null
+    let expected = ms / b.stepUpCost(last)
+    while (next < b.worst && !results.has(next + 1) && expected > fitMs(next)) expected /= b.stepUpCost(next++)
+    return next
   }
   // Fits: one level better, if it may be tried and its expected cost still fits.
   const next = last - 1
@@ -84,18 +88,42 @@ export function nextLevel(results: Map<number, number>, last: number, b: Bounds)
 /** Two levels lower should cost clearly less than this share (0 to 2 is about 0.7 on a built-in chip). */
 const NO_HELP = 0.92
 /**
- * The best level measured when two levels lower took about as long, else null: then it is not the
+ * The best level measured when a level two or more lower took about as long, else null: then it is not the
  * drawing that takes the time (or the browser can't time it, as Firefox before cardDone in main.ts
  * read back a pixel), and going on down would only make the picture poor for nothing. The automatic
  * quality still steps down in the match if play really is slow.
  */
 export function lowerDoesNotHelp(results: Map<number, number>): number | null {
   for (const [level, ms] of results) {
-    const lower = results.get(level + 2)
     // (The lowest level aside: it draws half the pictures.)
-    if (lower !== undefined && ms > fitMs(level) && lower > fitMs(level + 2) && lower > ms * NO_HELP) return level
+    if (ms <= fitMs(level)) continue
+    for (const [low, lower] of results) if (low >= level + 2 && lower > fitMs(low) && lower > ms * NO_HELP) return level
   }
   return null
+}
+
+/**
+ * What `level` should take, from the better level measured closest to it (or null): the ratios
+ * between the levels are known (STEP_UP_COST).
+ */
+export function expectedMs(results: Map<number, number>, level: number, b: Bounds): number | null {
+  const better = Math.max(...[...results.keys()].filter((l) => l < level))
+  if (better === -Infinity) return null
+  let ms = results.get(better)!
+  for (let l = better; l < level; l++) ms /= b.stepUpCost(l)
+  return ms
+}
+
+/**
+ * Is `ms` at `level` too slow, and well over what it should take after the better levels measured?
+ * A built-in chip draws at about half its speed for a while (1 to 15 s) after a lot of new programs
+ * were made, as a change of level does: an Intel UHD at 1920x1080 read 25 ms at level 0, then 23 at
+ * level 4, where it takes 14 once it has calmed down. The check went on down to 7 because of that, or
+ * took it that lower levels don't help and began the match at level 0 with 40 pictures a second.
+ */
+export function unlikely(results: Map<number, number>, level: number, ms: number, b: Bounds): boolean {
+  const expected = expectedMs(results, level, b)
+  return expected !== null && ms > fitMs(level) && ms > expected * 1.15
 }
 
 /** The level to play at: the best measured one that fits; when none fit, one below the lowest measured. */
@@ -121,14 +149,23 @@ export interface CalibrateHooks extends Bounds {
   settled(): boolean
   /** The match view's time per picture at the current level (ms). */
   measure(): Promise<number>
+  /** The last measurement's time was mostly the card's, not the game's own work on the processor. */
+  cardBound(): boolean
   /** Still on the start menu: false ends the check (a match was started). */
   active(): boolean
   /** Resolves on the next frame. */
   nextFrame(): Promise<unknown>
 }
 
-/** Wait this long at most for a level to load and be prepared (ms). */
+/**
+ * Wait this long at most for a level to load and be prepared (ms). A built-in chip in Firefox takes up
+ * to 15 s after a change of level, and measured before that it read up to four times too much: then the
+ * known ratio to the level measured before decides, and the preparing goes on behind the menu.
+ */
 const SETTLE_MAX_MS = 8000
+/** An unlikely reading is taken again at most this often, after a pause (ms). */
+const RETRIES = 2
+const RETRY_PAUSE_MS = 700
 /** Frames in a row it must stay settled before measuring (new bodies arrive a few per frame). */
 const SETTLE_FRAMES = 10
 
@@ -148,7 +185,27 @@ export async function calibrate(h: CalibrateHooks): Promise<{ level: number; res
       calm = h.settled() ? calm + 1 : 0
     }
     if (!h.active()) break
-    results.set(level, await h.measure())
+    if (calm < SETTLE_FRAMES && h.cardBound()) {
+      const expected = expectedMs(results, level, h)
+      if (expected !== null) {
+        results.set(level, expected)
+        level = nextLevel(results, level, h)
+        continue
+      }
+    }
+    // (A round that took too long to finish is an unlikely one too, once there is something to go by.)
+    const measure = () => h.measure().catch((err) => (results.size ? Infinity : Promise.reject(err)))
+    let ms = await measure()
+    // (The first level right after loading is no different: too slow, and it is taken again too.)
+    const again = (l: number) => (results.size ? unlikely(results, l, ms, h) : ms > fitMs(l))
+    for (let k = 0; k < RETRIES && h.active() && again(level); k++) {
+      const resume = performance.now() + RETRY_PAUSE_MS
+      while (performance.now() < resume && h.active()) await h.nextFrame()
+      if (h.active()) ms = Math.min(ms, await measure())
+    }
+    // Still slow, and it is the card that takes the time: go by the known ratio. (When the processor
+    // takes it, the ratios say nothing.) The automatic quality corrects it in the match if need be.
+    results.set(level, unlikely(results, level, ms, h) && h.cardBound() ? expectedMs(results, level, h)! : ms)
     if (!h.active()) break
     level = nextLevel(results, level, h)
   }

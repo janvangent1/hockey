@@ -1387,6 +1387,7 @@ const checkHooks = (best: number, onMeasured: () => void): Parameters<typeof cal
     onMeasured()
     return ms
   },
+  cardBound: () => measuredScript < 0.5,
   active: () => onStartMenu() && !quality.manual,
   nextFrame: () => new Promise((resolve) => requestAnimationFrame(resolve)),
 })
@@ -1567,6 +1568,8 @@ function nextNodeFrame(): void {
   if (GFX.webgpu) (renderer as unknown as { _nodes?: { nodeFrame?: { update(): void } } })._nodes?.nodeFrame?.update()
 }
 
+/** The share of the last round measured (measurePicture) that was the game's own work on the processor. */
+let measuredScript = 0
 /**
  * The match view's time per picture at the current level (ms): a few rounds, each drawing the match
  * view three times and the menu's own picture once in one frame (so the screen keeps showing the
@@ -1607,7 +1610,13 @@ async function measurePicture(): Promise<number> {
             post.idle = idle
             nextNodeFrame()
             post.render()
-            cardDone().then(() => resolve((performance.now() - t0) / 4), reject)
+            const script = performance.now() - t0
+            const done = () => {
+              const all = performance.now() - t0
+              measuredScript = script / all
+              resolve(all / 4)
+            }
+            cardDone().then(done, reject)
           } catch (err) {
             cam.position.copy(pos)
             cam.quaternion.copy(turn)
