@@ -7,7 +7,8 @@
  *
  * It opens a page (index.html) that shows the load of the whole PC as it is, also without a test:
  * play the game yourself and look. "Start de test" opens the game in an Edge of its own (no window,
- * unless asked) and goes through: loading with the start check, the menu, the line-up, open play,
+ * unless asked) and goes through: loading with the start check, the menu, the line-up, open play
+ * (on the field, or in the hall if asked),
  * a goal with its replay, and the time per picture at every quality level (window.measureLevels).
  *
  * The built-in chip: Windows decides which card a browser draws on. For a test on the energy-saving
@@ -64,11 +65,15 @@ function startSampler() {
     if (run?.busy) run.load.push(d)
     tell('load', d)
   })
-  sampler.on('exit', () => (sampler = null))
+  const mine = sampler
+  mine.on('exit', () => { if (sampler === mine) sampler = null })
 }
 /** Only while someone looks or a test runs: measuring costs a little too. */
 function stopSamplerIfIdle() {
-  if (!pages.size && !run?.busy) sampler?.kill()
+  if (pages.size || run?.busy) return
+  sampler?.kill()
+  // Not only once it has ended: a test started just after would do without.
+  sampler = null
 }
 
 // ------------------------------------------------------------------ Windows' choice of card for Edge
@@ -240,6 +245,12 @@ async function test(o) {
       }
     }
     restoreCard()
+    if (o.hall) {
+      // From the field (where the game opens and its start check runs) into the hall.
+      phase(me, 'naar de zaal')
+      await page.eval(`document.querySelector('[data-mode="indoor"]').click()`)
+      await sleep(6000)
+    }
     phase(me, 'menu')
     await sleep(4000)
     phase(me, 'opstelling')
@@ -314,7 +325,7 @@ function options(o) {
   const size = phone ? '844x390' : String(o.size)
   if (!/^\d{3,4}x\d{3,4}$/.test(size)) throw new Error('geen geldige resolutie')
   if (!/^(auto|ultra|[0-7])$/.test(String(o.level))) throw new Error('geen geldige kwaliteit')
-  return { url: url.toString(), size, phone, level: String(o.level), card: o.card === 'saving' ? 'saving' : 'default', seconds: Math.min(300, Math.max(5, Number(o.seconds) || 20)), goal: !!o.goal, levels: !!o.levels, visible: !!o.visible }
+  return { url: url.toString(), size, phone, level: String(o.level), card: o.card === 'saving' ? 'saving' : 'default', hall: o.venue === 'hall', seconds: Math.min(300, Math.max(5, Number(o.seconds) || 20)), goal: !!o.goal, levels: !!o.levels, visible: !!o.visible }
 }
 /** Earlier tests, newest first. */
 function history() {

@@ -1047,8 +1047,10 @@ export function buildGantoise(root: THREE.Group, fans: Fan[], sky: THREE.Texture
     box(5, 0.08, 1.6, 0, 2.2, 0, new THREE.MeshStandardMaterial({ color: 0xcfe6f2, transparent: true, opacity: 0.45 }), g)
     for (const px of [-2.4, 2.4]) box(0.08, 2.2, 0.08, px, 1.1, 0.7, black, g)
     box(5, 1.4, 0.06, 0, 0.9, -0.75, new THREE.MeshStandardMaterial({ color: 0xcfe6f2, transparent: true, opacity: 0.35 }), g)
-    box(4.6, 0.45, 0.45, 0, 0.45, -0.4, std(0x1f3a66, 0.6), g)
-    g.position.set(dx, 0, far - 1.6)
+    box(4.6, 0.4, 0.45, 0, 0.25, -0.25, std(0x1f3a66, 0.6), g)
+    // Open to the pitch (-z), like the realistic one.
+    g.rotation.y = Math.PI
+    g.position.set(dx, 0, dugoutZ(PITCH.halfW))
     root.add(g)
   }
   // Trees behind the pavilions (the tennis courts and the road keep their space): the wood the

@@ -282,6 +282,89 @@ export function addSideline(root: THREE.Group): Updatable | null {
 }
 
 /**
+ * The teams on their benches, on the field and in the hall, as plain box figures: for the quality
+ * levels where the spectators are boxes too. One instanced mesh of boxes that stands still (one
+ * draw, some 1000 triangles, nothing per frame).
+ */
+export function addBoxBenches(root: THREE.Group): Updatable {
+  const rand = mulberry32(418)
+  const glow = glowing()
+  const child = category().age === 'senior' ? 1 : 0.82
+  const hairs = [0x16110d, 0x2b1d14, 0x47301f, 0x6b4a2e, 0xa98455]
+  /** Which way they face along z: the hall's benches are on the other side of the field. */
+  const ahead = MODE.indoor ? 1 : -1
+  /** Each box: middle and size, colour, the team and the place on the bench (-1: staff, always there). */
+  const boxes: { at: number[]; size: number[]; color: number; team: number; slot: number }[] = []
+  type Clothes = { shirt: number; shorts: number; socks: number }
+  /** Someone on the seat at x, z, or standing there. */
+  const person = (team: number, x: number, z: number, slot: number, sitting: boolean, { shirt, shorts, socks }: Clothes) => {
+    const k = slot < 0 ? 1 : child
+    const skin = SKIN_TONES[Math.floor(rand() * SKIN_TONES.length)]
+    const hip = sitting ? BENCH_SEAT_H : 0.88 * k
+    const add = (y: number, forward: number, w: number, h: number, d: number, color: number) =>
+      boxes.push({ at: [x, y, z + ahead * forward], size: [w * k, h, d], color, team, slot })
+    add(hip + 0.3 * k, -0.06, 0.4, 0.6 * k, 0.24, shirt)
+    add(hip + 0.73 * k, -0.05, 0.19, 0.24 * k, 0.21, skin)
+    add(hip + 0.86 * k, -0.06, 0.21, 0.07 * k, 0.23, hairs[Math.floor(rand() * hairs.length)])
+    if (sitting) {
+      add(hip + 0.07, 0.14, 0.36, 0.14, 0.44, shorts)
+      add(hip / 2, 0.3, 0.32, hip, 0.13, socks)
+    } else {
+      add(hip * 0.8, -0.06, 0.34, hip * 0.4, 0.2, shorts)
+      add(hip * 0.3, -0.06, 0.32, hip * 0.6, 0.17, socks)
+    }
+  }
+  for (const team of [0, 1]) {
+    const home = team === 0
+    const kit = glow ? (home ? FLUO_KITS.home : FLUO_KITS.away) : teamKit(home)
+    const staff = { shirt: staffColour(home), shorts: DARK, socks: DARK }
+    // The same places as the detailed people (addSideline).
+    if (MODE.indoor) {
+      const bx = BENCH_XS[team]
+      const inner = -Math.sign(bx)
+      const z = -(PITCH.halfW + BENCH_OUT)
+      for (let slot = 0; slot < BENCH_SEATS.length - 1; slot++) person(team, bx + inner * BENCH_SEATS[BENCH_SEATS.length - 1 - slot], z, slot, true, kit)
+      person(team, bx + inner * BENCH_SEATS[0], z, -1, true, staff)
+      for (const end of [2.6, -2.6]) person(team, bx + inner * end, z, -1, false, staff)
+    } else {
+      const dx = DUGOUT_XS[team]
+      const inner = -Math.sign(dx)
+      const dz = dugoutZ(PITCH.halfW)
+      const seats = dugoutSeats(DUGOUT_WIDTH)
+      const seatX = (i: number) => dx - seats[i]
+      ;[3, 5, 4, 6].forEach((seat, slot) => person(team, seatX(home ? seat : seats.length - 1 - seat), dz + 0.22, slot, true, kit))
+      person(team, dx - inner * (DUGOUT_WIDTH / 2 + 0.9), dz - 0.4, 4, false, { ...kit, shirt: BIB[team] })
+      person(team, seatX(home ? 8 : 1), dz + 0.22, -1, true, staff)
+      person(team, dx + inner * 0.6, dz - 1.25, -1, false, staff)
+      person(team, dx + inner * (DUGOUT_WIDTH / 2 + 0.5), dz - 0.9, -1, false, staff)
+    }
+  }
+  const mesh = new THREE.InstancedMesh(new THREE.BoxGeometry(1, 1, 1), std(0xffffff, 0.88), boxes.length)
+  const color = new THREE.Color()
+  const matrix = new THREE.Matrix4()
+  boxes.forEach((b, i) => mesh.setColorAt(i, color.setHex(b.color)))
+  /** As many substitutes as each team has waiting. */
+  const seat = (sizes: number[]) => {
+    boxes.forEach((b, i) => {
+      if (b.slot < sizes[b.team]) matrix.makeScale(b.size[0], b.size[1], b.size[2]).setPosition(b.at[0], b.at[1], b.at[2])
+      else matrix.makeScale(0, 0, 0)
+      mesh.setMatrixAt(i, matrix)
+    })
+    mesh.instanceMatrix.needsUpdate = true
+  }
+  let seated = [9, 9]
+  seat(seated)
+  mesh.computeBoundingSphere()
+  root.add(mesh)
+  return {
+    update(_dt, match) {
+      if (match.bench.length === seated[0] && match.benchOpp.length === seated[1]) return
+      seat((seated = [match.bench.length, match.benchOpp.length]))
+    },
+  }
+}
+
+/**
  * The jury table: a white top on trestles with a dark skirt to the pitch ("JURY"), two folding
  * chairs and a laptop. Static: merged with the rest of the stadium.
  */

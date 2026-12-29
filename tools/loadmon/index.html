@@ -59,6 +59,7 @@
     <form id="form">
       <label>Spel<input type="text" name="url" list="urls" value="https://devhockey.jbouquet.be/" required></label>
       <datalist id="urls"><option value="https://devhockey.jbouquet.be/"><option value="http://localhost:5173/"><option value="http://localhost:4173/"></datalist>
+      <label>Waar<select name="venue"><option value="field">Veld</option><option value="hall">Zaal</option></select></label>
       <label>Toestel<select name="device"><option value="pc">Deze pc</option><option value="phone">Nagebootste gsm (processor 4x trager)</option></select></label>
       <label>Grafische kaart<select name="card"><option value="default">Windows kiest</option><option value="saving">Zuinige (ingebouwde) kaart</option></select></label>
       <label>Resolutie<select name="size"><option>1366x768</option><option selected>1920x1080</option><option>2560x1440</option><option>3440x1440</option></select></label>
@@ -208,7 +209,7 @@ function tiles() {
   if (p) t.push([p.main + ' %', 'Hoofddraad van het spel'], [p.fps, `Beelden per seconde · kwaliteit ${p.level ?? '?'}`])
   $('#tiles').replaceChildren(...t.map(([v, l]) => { const e = el('div', null, 'tile'); e.append(el('b', v), el('span', l)); return e }))
 }
-const what = (o) => `${new URL(o.url).host} · ${o.phone ? 'nagebootste gsm' : o.size.replace('x', ' x ')} · kwaliteit ${o.level === 'auto' ? 'automatisch' : o.level}${o.card === 'saving' ? ' · zuinige kaart' : ''}`
+const what = (o) => `${new URL(o.url).host} · ${o.hall ? 'zaal' : 'veld'} · ${o.phone ? 'nagebootste gsm' : o.size.replace('x', ' x ')} · kwaliteit ${o.level === 'auto' ? 'automatisch' : o.level}${o.card === 'saving' ? ' · zuinige kaart' : ''}`
 function table(t, head, rows) {
   const h = el('tr'); head.forEach((x) => h.append(el('th', x)))
   t.replaceChildren(h, ...rows.map((r) => { const tr = el('tr'); r.forEach((x) => tr.append(el('td', x ?? '–'))); return tr }))

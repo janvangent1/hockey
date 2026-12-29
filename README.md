@@ -195,6 +195,7 @@ Voor metingen in een echt venster (Edge of Firefox), per venstergrootte en kwali
 Dubbelklik op `tools/loadmon/start.bat` (of `node tools/loadmon/loadmon.mjs`) voor een pagina die live toont hoe druk elke grafische kaart en elke processorkern is. Dat werkt ook terwijl je zelf speelt. Met "Start de test" speelt de meter het spel automatisch: laden, starttest, menu, opstelling en wedstrijd, en als je wil ook een doelpunt en de tijd per beeld op elke kwaliteitsstand. Daarna staat er wat de rem was: de grafische kaart, de hoofddraad van het spel of iets anders.
 
 - Alleen voor Windows met Edge en Node.js 22 of nieuwer. Het spel moet de testfuncties hebben: devhockey, `npm run dev` of een lokale build.
+- **Veld of zaal:** onder "Waar" kies je waar de testwedstrijd gespeeld wordt.
 - **Zuinige kaart:** de meter zet de Windows-instelling voor Edge even op de ingebouwde kaart en zet ze na het laden terug.
 - **Nagebootste gsm:** een klein scherm, WebGL en een vier keer tragere processor. De grafische kaart blijft die van de pc.
 - De resultaten komen in `tools/loadmon/results/` (niet in git) en staan onderaan de pagina.

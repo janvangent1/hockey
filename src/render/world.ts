@@ -17,7 +17,7 @@ import { COURT_SPOTS, endGroup, mergeStatic, NORTH, OPP, std, VENUES, type Court
 import { pitchTexture, turfNormalMap, turfSheenMap } from './turf'
 import { skyDome, skyEnvironment, skyLook } from './sky'
 import { addBoards, addCrowd } from './stands'
-import { addSideline } from './sideline'
+import { addBoxBenches, addSideline } from './sideline'
 import { buildGantoise, waterX } from './club'
 import { addSideBoards, buildHall } from './hall'
 import { FLUO, fluoMat, glowing } from './glow'
@@ -317,8 +317,8 @@ export function buildWorld(scene: THREE.Scene, opponent: OpponentTeam): World {
   })
   parts.push(addCrowd(root, fans.filter((f) => !f.end)))
   // The substitutes, staff, officials and ball kids (sideline.ts), with the realistic scenery.
-  const sideline = addSideline(root)
-  if (sideline) parts.push(sideline)
+  // At the lighter levels (and until that has loaded) box figures on the benches, like the crowd's.
+  parts.push(addSideline(root) ?? addBoxBenches(root))
   if (!MODE.indoor && WEATHER.rain) {
     // Left alone by the merging below (lines, and ripples marked dynamic): moved on the graphics card.
     const rain = new Rain(WEATHER.night)
