@@ -1,6 +1,7 @@
 import * as THREE from 'three'
 import { GFX } from './gfx'
 import { HAIR_GRAIN_GLSL, hairGrainNode, OWN_MATERIALS, type KitPart, type SkinPart } from './realbody'
+import { coarseIndex } from './scenerycost'
 import { aoNode, INSIDE, litColor, litEmissive, scatterNode } from './playerlight'
 
 /*
@@ -47,9 +48,10 @@ const geometries = new Map<string, THREE.BufferGeometry>()
 
 /**
  * Merge the skinned pieces of a low-poly body (`root`, dressed for one player) into one mesh,
- * leaving out `keep` (the face details, shown only up close) and what can't be merged.
+ * leaving out `keep` (the face details, shown only up close) and what can't be merged. Returns what
+ * sets how tall the figure is drawn (pixels, see TINY), or null when nothing was merged.
  */
-export function mergeLodBody(root: THREE.Object3D, keep: Set<THREE.Object3D>): void {
+export function mergeLodBody(root: THREE.Object3D, keep: Set<THREE.Object3D>): ((pixels: number) => void) | null {
   const pieces: { mesh: THREE.SkinnedMesh; slot: Slot }[] = []
   let first: THREE.SkinnedMesh | null = null
   root.traverse((o) => {
@@ -62,7 +64,7 @@ export function mergeLodBody(root: THREE.Object3D, keep: Set<THREE.Object3D>): v
     pieces.push({ mesh, slot })
   })
   const base = first as THREE.SkinnedMesh | null
-  if (!base || pieces.length < 2) return
+  if (!base || pieces.length < 2) return null
   // One slot per different look (a keeper's pads all share one).
   const slots: Slot[] = []
   const slotIndex = pieces.map(({ slot }) => {
@@ -74,9 +76,18 @@ export function mergeLodBody(root: THREE.Object3D, keep: Set<THREE.Object3D>): v
   let geometry = geometries.get(key)
   if (!geometry) {
     geometry = mergeGeometry(pieces.map((p) => p.mesh.geometry), slotIndex)
+    addTiny(geometry)
     geometries.set(key, geometry)
   }
-  const merged = new THREE.SkinnedMesh(geometry, GFX.webgpu && GFX.gpu && GFX.tsl ? nodeMaterial(slots) : glslMaterial(slots))
+  // Its own view of the shared buffers: how much of the index is drawn differs per player.
+  const own = new THREE.BufferGeometry()
+  own.setIndex(geometry.index)
+  for (const name of Object.keys(geometry.attributes)) own.setAttribute(name, geometry.attributes[name])
+  own.boundingBox = geometry.boundingBox
+  own.boundingSphere = geometry.boundingSphere
+  const ranges = geometry.userData.ranges as Range[]
+  own.setDrawRange(...ranges[0])
+  const merged = new THREE.SkinnedMesh(own, GFX.webgpu && GFX.gpu && GFX.tsl ? nodeMaterial(slots) : glslMaterial(slots))
   OWN_MATERIALS.add(merged.material as THREE.Material)
   merged.name = 'lod_body'
   merged.position.copy(base.position)
@@ -88,6 +99,42 @@ export function mergeLodBody(root: THREE.Object3D, keep: Set<THREE.Object3D>): v
   merged.castShadow = pieces.some((p) => p.mesh.castShadow)
   base.parent?.add(merged)
   for (const { mesh } of pieces) mesh.removeFromParent()
+  return (pixels) => {
+    let k = 0
+    while (k < TINY.length && pixels < TINY[k].pixels) k++
+    own.setDrawRange(...ranges[k])
+  }
+}
+
+/** Where a version of the figure starts in the index, and how long it is. */
+type Range = [start: number, count: number]
+/**
+ * Players this tall in the drawn picture (pixels) lose the triangles smaller than a pixel: the
+ * vertices within `cell` metres (about a pixel then) become one. Most of the 7000 to 8000 triangles
+ * of a low-poly player are smaller than that in the zoomed-out view; about 2100, 1200 or 560 stay.
+ */
+const TINY = [
+  { pixels: 36, cell: 0.05 },
+  { pixels: 24, cell: 0.075 },
+  { pixels: 16, cell: 0.11 },
+]
+
+/** Put the simpler versions of a merged figure behind its own triangles. */
+function addTiny(geo: THREE.BufferGeometry): void {
+  const index = Array.from((geo.index as THREE.BufferAttribute).array)
+  const { position, lodPart } = geo.attributes
+  // Not across the pieces, nor from one leg to the other (they walk).
+  const part = new THREE.BufferAttribute(new Float32Array(position.count), 1)
+  for (let i = 0; i < position.count; i++) part.setX(i, (lodPart.getX(i) * 2 + (position.getX(i) < 0 ? 1 : 0)) / 8)
+  const ranges: Range[] = [[0, index.length]]
+  const all = [...index]
+  for (const { cell } of TINY) {
+    const simple = coarseIndex(geo, part, cell)
+    ranges.push([all.length, simple.length])
+    for (const i of simple) all.push(i)
+  }
+  geo.setIndex(new THREE.BufferAttribute(position.count > 65535 ? new Uint32Array(all) : new Uint16Array(all), 1))
+  geo.userData.ranges = ranges
 }
 
 /** How a piece's material draws, or null if it can't be merged. */

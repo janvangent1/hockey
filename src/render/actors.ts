@@ -8,7 +8,7 @@ import { category } from '../sim/category'
 import type { Player } from '../sim/types'
 import type { OpponentTeam } from '../sim/teams'
 import { loadBodyLod, type BodyKind, type BodyTemplate, type ModelBody } from './body'
-import { bodyDetail, FAR_LOD_LEVEL, NO_SHADOW_LEVEL } from './quality'
+import { bodyDetail, FAR_LOD_LEVEL, NO_SHADOW_LEVEL, PIXEL_SCALE } from './quality'
 import { ShadowProxy } from './shadowproxy'
 import { InstanceBatch } from './batch'
 import { blobTexture, identityOf, Rig, sunShadowTexture } from './rig'
@@ -344,6 +344,11 @@ export class Actors {
     return lod ?? real
   }
 
+  /** How tall a player at this squared distance stands in the picture as drawn (pixels). */
+  private pixels(d2: number): number {
+    return (this.tall * PIXEL_SCALE[Math.max(0, this.level)]) / Math.sqrt(Math.max(1, d2))
+  }
+
   /** Switch to `want` if it differs, within this frame's budget of new bodies. */
   private switchModel(target: { model: BodyTemplate | null; useTemplate(t: BodyTemplate): boolean }, want: BodyTemplate | null): void {
     if (!want || want === target.model || this.newBodies >= NEW_BODIES_PER_FRAME) return
@@ -557,6 +562,7 @@ export class Actors {
       rig.update(p, match, dt, this.ballLocal)
       rig.setMask(match.isMasked(i))
       rig.body?.setDetail(d2 < this.detailRange * this.detailRange)
+      rig.body?.setPixels(this.pixels(d2))
       this.shadowProxy(rig.body, rig.model, p.role === 'GK' ? 'keeper' : 'player', d2)
       rig.root.userData[SUNLIT] = this.sunAt(p.x, CHEST, p.z)
       const stick = this.stickOf.get(rig)
@@ -685,6 +691,7 @@ export class Actors {
       u.update(dt, match)
       const d2 = this.camPos.distanceToSquared(u.root.position)
       u.body.setDetail(d2 < this.detailRange * this.detailRange)
+      u.body.setPixels(this.pixels(d2))
       this.shadowProxy(u.body, u.model, 'umpire', d2)
       u.root.userData[SUNLIT] = this.sunAt(u.root.position.x, CHEST, u.root.position.z)
     }

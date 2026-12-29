@@ -109,7 +109,11 @@ export class MatteScenery {
       // Its baked version is still being fetched, and is made from the materials as they are.
       if (o.userData.bakePending) return
       const mesh = o as THREE.Mesh
-      if (mesh.isMesh && !mesh.userData.crowd && !Array.isArray(mesh.material)) {
+      if (mesh.isMesh && mesh.userData.crowd && !Array.isArray(mesh.material) && mesh.material.userData.cloth) {
+        let m = this.made.get(mesh.material)
+        if (m === undefined) this.made.set(mesh.material, (m = this.matteCloth(mesh.material)))
+        if (m) mesh.material = m
+      } else if (mesh.isMesh && !mesh.userData.crowd && !Array.isArray(mesh.material)) {
         let m = this.made.get(mesh.material)
         if (m === undefined) this.made.set(mesh.material, (m = this.matte(mesh.material)))
         if (m) mesh.material = m
@@ -141,6 +145,19 @@ export class MatteScenery {
     const [front, back] = sources.map((s) => T.varying(s.rgb).mul(strength))
     this.light = { sources, strength, front, back }
     return this.light
+  }
+
+  /** The spectators' own material (stands.ts): its colours and movement, with the plain light. */
+  private matteCloth(material: THREE.Material): THREE.Material {
+    const from = material as any
+    const m = new (GFX.gpu as any).MeshLambertNodeMaterial()
+    const { front } = this.sky()
+    m.colorNode = from.colorNode
+    m.positionNode = from.positionNode
+    m.emissiveNode = from.emissiveNode.add(from.colorNode.mul(front)).add(front.mul(GLOSS))
+    m.name = from.name
+    m.userData = { ...from.userData, matte: true }
+    return m
   }
 
   private matte(material: THREE.Material): THREE.Material | null {

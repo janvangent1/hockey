@@ -539,6 +539,8 @@ function realCrowdMaterial(uniforms: CrowdUniforms, T: any): THREE.Material { //
     const lift = T.select(cheering, T.float(uniforms.uExcite).mul(T.float(0.8).add(wave.mul(0.2))), 0)
     const bob = wave.mul(T.select(cheering, T.float(0.22).mul(uniforms.uExcite), 0.012))
     m.positionNode = T.positionLocal.add(T.attribute('aCheer', 'vec3').mul(lift)).add(T.vec3(0, bob, 0))
+    // Clothes hardly shine: the light can be worked out more simply (scenerycost.ts).
+    m.userData.cloth = true
     return m
   }
   const m = std(0xffffff, 0.88)

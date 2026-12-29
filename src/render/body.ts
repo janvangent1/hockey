@@ -1120,7 +1120,7 @@ export class ModelBody {
     for (const o of dropped) o.removeFromParent()
     shareSkeleton(this.object)
     // The low-poly body: its pieces as one mesh (one draw call; see lodmerge.ts).
-    if (t.lod) mergeLodBody(this.object, new Set(this.detail))
+    if (t.lod) this.tiny = mergeLodBody(this.object, new Set(this.detail))
     // The full body: its plain pieces (glove, socks, a keeper's pads) as one mesh (piecemerge.ts).
     else if (real) mergePlainPieces(this.object, new Set(this.detail))
     // Occlusion, rim light and light through the skin on what doesn't have them yet (playerlight.ts).
@@ -1332,6 +1332,13 @@ export class ModelBody {
       this.mask.visible = on
       this.showBones()
     }
+  }
+
+  /** Fewer triangles for a low-poly body far away (lodmerge.ts). */
+  private tiny: ((pixels: number) => void) | null = null
+  /** How tall the figure stands in the drawn picture (pixels). */
+  setPixels(pixels: number): void {
+    this.tiny?.(pixels)
   }
 
   setDetail(on: boolean): void {
