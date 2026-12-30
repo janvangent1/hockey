@@ -2,6 +2,7 @@ import { muteEdges, type InputSource } from '../input/controls'
 import type { Match } from '../sim/match'
 import type { Basis, InputActions } from '../sim/types'
 import type { RemoteInput } from '../sim/control'
+import { t } from '../i18n/i18n'
 
 /*
  * Two players on the same computer: together in Gantoise against the computer, or against each
@@ -13,12 +14,12 @@ import type { RemoteInput } from '../sim/control'
 export type LocalMode = 'solo' | 'coop' | 'versus'
 
 export const SOURCE_LABEL: Record<InputSource, string> = {
-  keys: 'Toetsenbord (je eigen toetsen)',
-  'keys-left': 'Toetsenbord links',
-  'keys-right': 'Toetsenbord rechts',
-  pad1: 'Controller 1',
-  pad2: 'Controller 2',
-  touch: 'Aanraakscherm',
+  keys: t('Toetsenbord (je eigen toetsen)'),
+  'keys-left': t('Toetsenbord links'),
+  'keys-right': t('Toetsenbord rechts'),
+  pad1: t('Controller 1'),
+  pad2: t('Controller 2'),
+  touch: t('Aanraakscherm'),
 }
 
 export const SOURCE_ORDER: InputSource[] = ['keys-left', 'keys-right', 'keys', 'pad1', 'pad2', 'touch']
@@ -30,12 +31,12 @@ export function sourceChoices(touch: boolean): InputSource[] {
 
 /** How each source is played, for the menu. */
 export const SOURCE_HELP: Record<InputSource, string> = {
-  'keys-left': 'lopen Z Q S D (W A S D), sprinten Shift links, over de grond V of spatie, door de lucht B, tackelen C, andere speler A (Q) of Tab',
-  'keys-right': 'lopen met de pijltjes, sprinten Shift rechts, over de grond K, door de lucht L, tackelen J, andere speler I (of het numeriek klavier: 1, 2, 3, 0 en de punt)',
-  keys: 'je eigen toetsen (zie Toetsen in het menu)',
-  pad1: 'linker stick lopen, RT sprinten, A over de grond, B door de lucht, X tackelen, LB andere speler',
-  pad2: 'linker stick lopen, RT sprinten, A over de grond, B door de lucht, X tackelen, LB andere speler',
-  touch: 'speelt met de stick en de knoppen op het scherm',
+  'keys-left': t('lopen Z Q S D (W A S D), sprinten Shift links, over de grond V of spatie, door de lucht B, tackelen C, andere speler A (Q) of Tab'),
+  'keys-right': t('lopen met de pijltjes, sprinten Shift rechts, over de grond K, door de lucht L, tackelen J, andere speler I (of het numeriek klavier: 1, 2, 3, 0 en de punt)'),
+  keys: t('je eigen toetsen (zie Toetsen in het menu)'),
+  pad1: t('linker stick lopen, RT sprinten, A over de grond, B door de lucht, X tackelen, LB andere speler'),
+  pad2: t('linker stick lopen, RT sprinten, A over de grond, B door de lucht, X tackelen, LB andere speler'),
+  touch: t('speelt met de stick en de knoppen op het scherm'),
 }
 
 /**

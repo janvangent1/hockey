@@ -1,5 +1,7 @@
+import { esc } from './escape'
 import { DRILL_ORDER, DRILLS, type DrillId } from '../sim/drills'
 import { formatScore, RANKED, type ScoreEntry } from '../net/scores'
+import { t as tr } from '../i18n/i18n'
 
 /**
  * The training sheet in the menu: pick one of the five trainings, read what to do, see your best
@@ -19,7 +21,6 @@ export interface TrainingState {
   loading: boolean
 }
 
-const esc = (text: string): string => text.replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c] ?? c)
 
 export class TrainingView {
   constructor(
@@ -48,26 +49,26 @@ export class TrainingView {
   render(s: TrainingState): void {
     const d = DRILLS[s.drill]
     const ranked = RANKED.includes(s.drill)
-    const best = s.best !== null && ranked ? `Jouw beste hier: <b>${esc(formatScore(s.drill, s.best))}</b>` : ranked ? 'Nog geen score op dit toestel.' : 'Shoot-out tegen de gekozen tegenstander.'
+    const best = s.best !== null && ranked ? tr('Jouw beste hier: <b>{score}</b>', { score: esc(formatScore(s.drill, s.best)) }) : ranked ? tr('Nog geen score op dit toestel.') : tr('Shoot-out tegen de gekozen tegenstander.')
     let list = ''
-    if (s.board === 'off') list = '<div class="empty">Ranglijst niet bereikbaar (alleen online).</div>'
-    else if (s.board === null) list = '<div class="empty">Laden…</div>'
-    else if (!s.board.length) list = '<div class="empty">Nog niemand: wees de eerste!</div>'
+    if (s.board === 'off') list = `<div class="empty">${tr('Ranglijst niet bereikbaar (alleen online).')}</div>`
+    else if (s.board === null) list = `<div class="empty">${tr('Laden…')}</div>`
+    else if (!s.board.length) list = `<div class="empty">${tr('Nog niemand: wees de eerste!')}</div>`
     else {
       list = `<ol>${s.board
         .map((e) => `<li class="${s.name && e.name.toLowerCase() === s.name.toLowerCase() ? 'me' : ''}">${esc(e.name)} — ${esc(formatScore(s.drill, e.score))}</li>`)
         .join('')}</ol>`
     }
     const board = ranked
-      ? `<div class="board"><h3><span>Ranglijst · ${esc(s.where)}</span><span>top 10</span></h3>${list}
-          <label class="bname">Jouw naam <input data-bname maxlength="16" value="${esc(s.name)}" placeholder="voor de ranglijst" autocomplete="off"></label></div>`
+      ? `<div class="board"><h3><span>${tr('Ranglijst · {where}', { where: esc(s.where) })}</span><span>top 10</span></h3>${list}
+          <label class="bname">${tr('Jouw naam')} <input data-bname maxlength="16" value="${esc(s.name)}" placeholder="${tr('voor de ranglijst')}" autocomplete="off"></label></div>`
       : ''
     this.el.innerHTML = `
-      <h2>Training</h2>
+      <h2>${tr('Training')}</h2>
       <div class="drills">${DRILL_ORDER.map((id) => `<button data-drill="${id}" class="${id === s.drill ? 'on' : ''}">${DRILLS[id].label}<small>${DRILLS[id].small}</small></button>`).join('')}</div>
       <p class="drillhelp">${d.help}</p>
       <div class="drillbest">${best}</div>
       ${board}
-      <div class="actions"><button class="primary" data-trainstart data-waitload ${s.loading ? 'disabled' : ''}>Start training</button></div>`
+      <div class="actions"><button class="primary" data-trainstart data-waitload ${s.loading ? 'disabled' : ''}>${tr('Start training')}</button></div>`
   }
 }

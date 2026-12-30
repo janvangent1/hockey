@@ -34,9 +34,17 @@ interface Adapter {
   info?: { vendor?: string; architecture?: string; description?: string; device?: string }
 }
 
+function failedBefore(): boolean {
+  try {
+    return sessionStorage.getItem(FAILED_KEY) !== null
+  } catch {
+    return false
+  }
+}
+
 export async function prepareGfx(): Promise<void> {
   const asked = new URLSearchParams(location.search).get('renderer')
-  if (asked === 'webgl' || (asked !== 'webgpu' && sessionStorage.getItem(FAILED_KEY))) return
+  if (asked === 'webgl' || (asked !== 'webgpu' && failedBefore())) return
   const touch = matchMedia?.('(pointer: coarse)').matches && !matchMedia('(pointer: fine)').matches
   if (touch && asked !== 'webgpu') return
   const gpu = (navigator as Navigator & { gpu?: { requestAdapter(o: { powerPreference: string }): Promise<Adapter | null> } }).gpu
@@ -61,8 +69,15 @@ export async function prepareGfx(): Promise<void> {
 /** WebGPU did not start after all: remember it and load the game again on WebGL. */
 export function fallBackToWebgl(err: unknown): void {
   console.error('WebGPU failed to start, falling back to WebGL.', err)
-  sessionStorage.setItem(FAILED_KEY, '1')
-  location.reload()
+  try {
+    sessionStorage.setItem(FAILED_KEY, '1')
+    location.reload()
+  } catch {
+    // Nothing can be remembered here: the address says it, or this would go round for ever.
+    const url = new URL(location.href)
+    url.searchParams.set('renderer', 'webgl')
+    location.replace(url)
+  }
 }
 
 /**

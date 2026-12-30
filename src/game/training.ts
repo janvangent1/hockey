@@ -1,3 +1,5 @@
+import { store } from './storage'
+import { t } from '../i18n/i18n'
 import { DRILLS, type DrillId } from '../sim/drills'
 import { stickersForTraining } from './album'
 import { CATEGORIES } from '../sim/category'
@@ -45,15 +47,15 @@ export class Training {
   /** This device's best. The gates keep their old per-field record (before the age mattered). */
   best(drill: DrillId = this.g.settings.drill): number | null {
     const s = this.g.settings
-    const store = drill === 'gates' ? (s.mode === 'indoor' ? 'fieldhockey.bestLap.indoor' : 'fieldhockey.bestLap') : `fieldhockey.best.${this.key(drill)}`
-    const v = Number(localStorage.getItem(store))
-    return Number.isFinite(v) && v > 0 ? v : drill !== 'gates' && localStorage.getItem(store) === '0' ? 0 : null
+    const key = drill === 'gates' ? (s.mode === 'indoor' ? 'fieldhockey.bestLap.indoor' : 'fieldhockey.bestLap') : `fieldhockey.best.${this.key(drill)}`
+    const v = Number(store.getItem(key))
+    return Number.isFinite(v) && v > 0 ? v : drill !== 'gates' && store.getItem(key) === '0' ? 0 : null
   }
 
   private setBest(drill: DrillId, score: number): void {
     const s = this.g.settings
-    const store = drill === 'gates' ? (s.mode === 'indoor' ? 'fieldhockey.bestLap.indoor' : 'fieldhockey.bestLap') : `fieldhockey.best.${this.key(drill)}`
-    localStorage.setItem(store, String(score))
+    const key = drill === 'gates' ? (s.mode === 'indoor' ? 'fieldhockey.bestLap.indoor' : 'fieldhockey.bestLap') : `fieldhockey.best.${this.key(drill)}`
+    store.setItem(key, String(score))
   }
 
   /** Draw the sheet; fetch the leaderboard when it is for another training, field or age. */
@@ -78,7 +80,7 @@ export class Training {
       drill: s.drill,
       best: this.best(),
       board: this.board,
-      where: `${s.mode === 'indoor' ? 'zaal' : 'veld'} · ${CATEGORIES[s.category].label}`,
+      where: `${s.mode === 'indoor' ? t('zaal') : t('veld')} · ${CATEGORIES[s.category].label}`,
       name: s.name,
       loading: this.g.hud.loading,
     })

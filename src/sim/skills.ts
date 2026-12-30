@@ -1,4 +1,5 @@
 import type { Player } from './types'
+import { t } from '../i18n/i18n'
 
 /**
  * Every player is their own person. Five skills, each a multiplier around 1 on what the level
@@ -28,11 +29,11 @@ const IDS: SkillId[] = ['pace', 'passing', 'movement', 'defending', 'shooting']
 
 /** What a speciality is called on the player card. */
 export const SPECIALITY_LABEL: Record<SkillId, string> = {
-  pace: 'Snel',
-  passing: 'Spelverdeler',
-  movement: 'Loopt slim vrij',
-  defending: 'Balafpakker',
-  shooting: 'Scherpschutter',
+  pace: t('Snel'),
+  passing: t('Spelverdeler'),
+  movement: t('Loopt slim vrij'),
+  defending: t('Balafpakker'),
+  shooting: t('Scherpschutter'),
 }
 
 /** How far the ordinary skills vary (±), and what the speciality adds. */

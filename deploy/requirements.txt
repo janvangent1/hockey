@@ -1,2 +1,3 @@
 # Field hockey Pi deployer GUI
 paramiko>=3.0.0
+keyring>=25.0.0

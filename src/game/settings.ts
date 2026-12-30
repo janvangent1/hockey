@@ -1,3 +1,4 @@
+import { store } from './storage'
 import { DIFFICULTIES, type DifficultyId } from '../sim/difficulty'
 import { OPPONENTS, type OpponentId } from '../sim/teams'
 import type { GameMode } from '../sim/pitch'
@@ -35,7 +36,7 @@ const KEY = {
 
 function read(key: string): string | null {
   try {
-    return localStorage.getItem(key)
+    return store.getItem(key)
   } catch {
     return null
   }
@@ -43,7 +44,7 @@ function read(key: string): string | null {
 
 function write(key: string, value: string): void {
   try {
-    localStorage.setItem(key, value)
+    store.setItem(key, value)
   } catch {
     // private mode or full: the choice just isn't remembered
   }

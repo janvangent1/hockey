@@ -5,6 +5,7 @@ import type { Match } from '../sim/match'
 import type { OpponentId } from '../sim/teams'
 import type { RestartKind, TeamId } from '../sim/types'
 import type { WeatherId } from '../sim/weather'
+import { t } from '../i18n/i18n'
 
 /**
  * The sticker album: a page per category (U10, U12 and the first teams, boys and girls) with a
@@ -39,15 +40,15 @@ export interface Sticker {
 export const KEEPER_SAVES = 5
 
 export const GROUP_LABEL: Record<StickerGroup, string> = {
-  u10: `Ploeg ${CATEGORIES.u10.label}`,
-  u10g: `Ploeg ${CATEGORIES.u10g.label}`,
-  u12: `Ploeg ${CATEGORIES.u12.label}`,
-  u12g: `Ploeg ${CATEGORIES.u12g.label}`,
-  senior: 'Heren 1',
-  women: 'Dames 1',
-  match: 'Wedstrijden',
-  training: 'Training',
-  more: 'Toernooi & meer',
+  u10: t('Ploeg {cat}', { cat: CATEGORIES.u10.label }),
+  u10g: t('Ploeg {cat}', { cat: CATEGORIES.u10g.label }),
+  u12: t('Ploeg {cat}', { cat: CATEGORIES.u12.label }),
+  u12g: t('Ploeg {cat}', { cat: CATEGORIES.u12g.label }),
+  senior: t('Heren 1'),
+  women: t('Dames 1'),
+  match: t('Wedstrijden'),
+  training: t('Training'),
+  more: t('Toernooi & meer'),
 }
 
 /** Is this a player's sticker (on a squad page)? */
@@ -58,7 +59,7 @@ export function isSquad(s: Sticker): boolean {
 const squadId = (cat: CategoryId, name: string): string => `p:${cat}:${name}`
 
 /** "Heren 1", "de U10 meisjes". */
-const teamOf = (cat: CategoryId): string => (cat === 'senior' ? 'Heren 1' : cat === 'women' ? 'Dames 1' : `de ${CATEGORIES[cat].label}`)
+const teamOf = (cat: CategoryId): string => (cat === 'senior' ? t('Heren 1') : cat === 'women' ? t('Dames 1') : t('de {cat}', { cat: CATEGORIES[cat].label }))
 
 const feat = (group: StickerGroup, id: string, icon: string, title: string, hint: string): Sticker => ({ id, group, icon, title, hint })
 
@@ -72,42 +73,42 @@ export const STICKERS: readonly Sticker[] = [
         title: m.name,
         hint:
           m.line === 'GK'
-            ? `Hou met ${m.full ?? m.name} in doel ${KEEPER_SAVES} ballen tegen in één wedstrijd met ${teamOf(cat)}.`
+            ? t('Hou met {name} in doel {n} ballen tegen in één wedstrijd met {team}.', { name: m.full ?? m.name, n: KEEPER_SAVES, team: teamOf(cat) })
             : m.line
-              ? `Scoor met ${m.full ?? m.name} in een wedstrijd met ${teamOf(cat)}.`
-              : `Scoor met ${m.name} in een wedstrijd met ${teamOf(cat)}, of hou als keeper ${KEEPER_SAVES} ballen tegen.`,
-        todo: m.line === 'GK' ? `nog geen ${KEEPER_SAVES} reddingen` : 'nog geen goal',
+              ? t('Scoor met {name} in een wedstrijd met {team}.', { name: m.full ?? m.name, team: teamOf(cat) })
+              : t('Scoor met {name} in een wedstrijd met {team}, of hou als keeper {n} ballen tegen.', { name: m.name, team: teamOf(cat), n: KEEPER_SAVES }),
+        todo: m.line === 'GK' ? t('nog geen {n} reddingen', { n: KEEPER_SAVES }) : t('nog geen goal'),
         ...(CATEGORIES[cat].age === 'senior' ? { photo: `players/${cat}/${m.number}.jpg` } : {}),
       }),
     ),
   ),
-  feat('match', 'first-goal', '🏑', 'Eerste goal', 'Scoor een goal voor Gantoise.'),
-  feat('match', 'win-easy', '⭐', 'Gewonnen', 'Win een wedstrijd op makkelijk.'),
-  feat('match', 'win-normal', '⭐', 'Sterk gespeeld', 'Win een wedstrijd op normaal.'),
-  feat('match', 'win-hard', '🌟', 'Topper', 'Win een wedstrijd op moeilijk.'),
-  feat('match', 'clean-sheet', '🧤', 'De nul', 'Win zonder een goal te krijgen.'),
-  feat('match', 'hattrick', '🎩', 'Hattrick', 'Eén speler scoort 3 keer in dezelfde wedstrijd.'),
-  feat('match', 'big-win', '💪', 'Ruime zege', 'Win met 5 goals verschil.'),
-  feat('match', 'comeback', '🔄', 'Ommekeer', 'Win een wedstrijd waarin je achterstond.'),
-  feat('match', 'corner-goal', '🚩', 'Strafcorner raak', 'Scoor uit een strafcorner.'),
-  feat('match', 'stroke-goal', '🎯', 'Strafbal benut', 'Scoor een strafbal.'),
-  feat('match', 'shootout-win', '🥅', 'Shoot-out', 'Win een wedstrijd na een shoot-out.'),
-  feat('match', 'hall-win', '🏠', 'Zaalkampioen', 'Win een wedstrijd in de zaal.'),
-  feat('match', 'rain-win', '🌧️', 'Regenspeler', 'Win een wedstrijd op het veld in de regen.'),
-  feat('match', 'night-win', '🌙', 'Onder de lampen', 'Win een wedstrijd op het veld ’s avonds.'),
-  feat('match', 'all-opponents', '🦁', 'Iedereen verslagen', 'Versla elk van de vier tegenstanders.'),
-  feat('match', 'all-ages', '🎂', 'Elke leeftijd', 'Win een wedstrijd met de U10, de U12 én de senioren.'),
-  feat('training', 'gates-lap', '⏱️', 'Poortjes', 'Dribbel een ronde door de poortjes met tijd.'),
-  feat('training', 'gates-clean', '✨', 'Foutloos', 'Een ronde poortjes zonder één poortje te missen.'),
-  feat('training', 'corner-5', '🚩', 'Cornerspecialist', 'Scoor 5 van de 10 strafcorners in de training.'),
-  feat('training', 'passing-15', '🎯', 'Passeur', 'Geef 15 passes in de pass-training.'),
-  feat('training', 'keeper-5', '🧱', 'De muur', 'Hou 5 van de 10 ballen tegen in de keeper-training.'),
-  feat('training', 'shootout-training', '🥅', 'Koelbloedig', 'Win de shoot-out-training.'),
-  feat('more', 'learned', '🎓', 'Klaar om te spelen', 'Doe „Leer spelen” helemaal, tot het einde van de wedstrijd.'),
-  feat('more', 'cup', '🏆', 'Toernooiwinnaar', 'Win het toernooi.'),
-  feat('more', 'online', '🌐', 'Online', 'Speel een wedstrijd online met anderen.'),
-  feat('more', 'tennis-win', '🎾', 'Tennis', 'Win een tennismatch.'),
-  feat('more', 'padel-win', '🏓', 'Padel', 'Win een padelmatch.'),
+  feat('match', 'first-goal', '🏑', t('Eerste goal'), t('Scoor een goal voor Gantoise.')),
+  feat('match', 'win-easy', '⭐', t('Gewonnen'), t('Win een wedstrijd op makkelijk.')),
+  feat('match', 'win-normal', '⭐', t('Sterk gespeeld'), t('Win een wedstrijd op normaal.')),
+  feat('match', 'win-hard', '🌟', t('Topper'), t('Win een wedstrijd op moeilijk.')),
+  feat('match', 'clean-sheet', '🧤', t('De nul'), t('Win zonder een goal te krijgen.')),
+  feat('match', 'hattrick', '🎩', t('Hattrick'), t('Eén speler scoort 3 keer in dezelfde wedstrijd.')),
+  feat('match', 'big-win', '💪', t('Ruime zege'), t('Win met 5 goals verschil.')),
+  feat('match', 'comeback', '🔄', t('Ommekeer'), t('Win een wedstrijd waarin je achterstond.')),
+  feat('match', 'corner-goal', '🚩', t('Strafcorner raak'), t('Scoor uit een strafcorner.')),
+  feat('match', 'stroke-goal', '🎯', t('Strafbal benut'), t('Scoor een strafbal.')),
+  feat('match', 'shootout-win', '🥅', t('Shoot-out'), t('Win een wedstrijd na een shoot-out.')),
+  feat('match', 'hall-win', '🏠', t('Zaalkampioen'), t('Win een wedstrijd in de zaal.')),
+  feat('match', 'rain-win', '🌧️', t('Regenspeler'), t('Win een wedstrijd op het veld in de regen.')),
+  feat('match', 'night-win', '🌙', t('Onder de lampen'), t('Win een wedstrijd op het veld ’s avonds.')),
+  feat('match', 'all-opponents', '🦁', t('Iedereen verslagen'), t('Versla elk van de vier tegenstanders.')),
+  feat('match', 'all-ages', '🎂', t('Elke leeftijd'), t('Win een wedstrijd met de U10, de U12 én de senioren.')),
+  feat('training', 'gates-lap', '⏱️', t('Poortjes'), t('Dribbel een ronde door de poortjes met tijd.')),
+  feat('training', 'gates-clean', '✨', t('Foutloos'), t('Een ronde poortjes zonder één poortje te missen.')),
+  feat('training', 'corner-5', '🚩', t('Cornerspecialist'), t('Scoor 5 van de 10 strafcorners in de training.')),
+  feat('training', 'passing-15', '🎯', t('Passeur'), t('Geef 15 passes in de pass-training.')),
+  feat('training', 'keeper-5', '🧱', t('De muur'), t('Hou 5 van de 10 ballen tegen in de keeper-training.')),
+  feat('training', 'shootout-training', '🥅', t('Koelbloedig'), t('Win de shoot-out-training.')),
+  feat('more', 'learned', '🎓', t('Klaar om te spelen'), t('Doe „Leer spelen” helemaal, tot het einde van de wedstrijd.')),
+  feat('more', 'cup', '🏆', t('Toernooiwinnaar'), t('Win het toernooi.')),
+  feat('more', 'online', '🌐', t('Online'), t('Speel een wedstrijd online met anderen.')),
+  feat('more', 'tennis-win', '🎾', t('Tennis'), t('Win een tennismatch.')),
+  feat('more', 'padel-win', '🏓', t('Padel'), t('Win een padelmatch.')),
 ]
 
 const BY_ID = new Map(STICKERS.map((s) => [s.id, s]))

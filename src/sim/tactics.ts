@@ -1,5 +1,6 @@
 import { teamShape } from './player'
 import type { Player, Role, TeamId } from './types'
+import { t as tr } from '../i18n/i18n'
 
 /**
  * Team tactics: a formation (where each position stands in the team shape) and a playing style
@@ -33,13 +34,13 @@ interface Formation {
 export const FORMATIONS: Record<FormationId, Formation> = {
   standard: {
     label: { 8: '3-3-1', 11: '4-3-3' },
-    blurb: 'Standaard: de gewone opstelling',
+    blurb: tr('Standaard: de gewone opstelling'),
     moves: { 8: {}, 11: {} },
     push: 0,
   },
   attack: {
     label: { 8: '2-3-2', 11: '3-4-3' },
-    blurb: 'Aanvallend: een verdediger schuift door, meer volk voor doel',
+    blurb: tr('Aanvallend: een verdediger schuift door, meer volk voor doel'),
     push: 0.07,
     moves: {
       // Two at the back; the centre-back becomes a holding midfielder and the centre midfielder
@@ -65,7 +66,7 @@ export const FORMATIONS: Record<FormationId, Formation> = {
   },
   defend: {
     label: { 8: '4-2-1', 11: '5-3-2' },
-    blurb: 'Verdedigend: een extra verdediger, moeilijk om door te geraken',
+    blurb: tr('Verdedigend: een extra verdediger, moeilijk om door te geraken'),
     push: -0.05,
     moves: {
       // Four at the back: the centre midfielder drops between the defenders.
@@ -112,10 +113,10 @@ interface Style {
 }
 
 export const STYLES: Record<StyleId, Style> = {
-  balanced: { label: 'Evenwichtig', blurb: 'Gewoon spelen', defendShift: 0, attackShift: 0, marking: 1, doublePress: false, forwardsStayHigh: false },
+  balanced: { label: tr('Evenwichtig'), blurb: tr('Gewoon spelen'), defendShift: 0, attackShift: 0, marking: 1, doublePress: false, forwardsStayHigh: false },
   press: {
-    label: 'Hoog druk zetten',
-    blurb: 'Vroeg op de bal, met twee tegelijk: veel balwinst, maar ruimte achterin',
+    label: tr('Hoog druk zetten'),
+    blurb: tr('Vroeg op de bal, met twee tegelijk: veel balwinst, maar ruimte achterin'),
     defendShift: 0.12,
     attackShift: 0.08,
     marking: 1.3,
@@ -123,8 +124,8 @@ export const STYLES: Record<StyleId, Style> = {
     forwardsStayHigh: false,
   },
   deep: {
-    label: 'Verdedigend',
-    blurb: 'Dicht bij het eigen doel blijven, weinig ruimte geven',
+    label: tr('Verdedigend'),
+    blurb: tr('Dicht bij het eigen doel blijven, weinig ruimte geven'),
     defendShift: -0.12,
     attackShift: -0.06,
     marking: 1.2,
@@ -132,8 +133,8 @@ export const STYLES: Record<StyleId, Style> = {
     forwardsStayHigh: false,
   },
   counter: {
-    label: 'Op de counter',
-    blurb: 'Laag verdedigen en de spitsen vooraan laten: snel omschakelen',
+    label: tr('Op de counter'),
+    blurb: tr('Laag verdedigen en de spitsen vooraan laten: snel omschakelen'),
     defendShift: -0.1,
     attackShift: 0.05,
     marking: 1,

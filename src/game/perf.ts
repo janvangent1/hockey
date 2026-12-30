@@ -1,3 +1,4 @@
+import { store } from './storage'
 import type * as THREE from 'three'
 import { GFX } from '../render/gfx'
 import { detectOs, drawingGpuName, gpuAdvice, strongGpuVendor } from '../render/gpu'
@@ -5,6 +6,7 @@ import { isTouchDevice } from '../input/touch'
 import type { Hud } from '../render/hud'
 import type { GpuTimer } from '../render/gputimer'
 import type { AutoQuality } from '../render/quality'
+import { t } from '../i18n/i18n'
 
 /**
  * Performance meter: F toggles an on-screen readout; every 5 s a summary is logged
@@ -88,14 +90,14 @@ export function adviseGpu(hud: Hud, gpuName: () => string): void {
   const GPU_HINT_KEY = 'fieldhockey.gpuHintHidden'
   if (isTouchDevice()) return
   const platform = (navigator as Navigator & { userAgentData?: { platform?: string } }).userAgentData?.platform ?? navigator.platform ?? ''
-  const browser = /\bedg/i.test(navigator.userAgent) ? 'Edge' : /firefox/i.test(navigator.userAgent) ? 'Firefox' : /chrome/i.test(navigator.userAgent) ? 'Chrome' : 'je browser'
+  const browser = /\bedg/i.test(navigator.userAgent) ? 'Edge' : /firefox/i.test(navigator.userAgent) ? 'Firefox' : /chrome/i.test(navigator.userAgent) ? 'Chrome' : t('je browser')
   const os = detectOs(platform, navigator.userAgent)
   const apply = (strong: string | null) => {
-    if (localStorage.getItem(GPU_HINT_KEY) === gpuName()) {
+    if (store.getItem(GPU_HINT_KEY) === gpuName()) {
       hud.setGpuAdvice(null)
       return
     }
-    hud.setGpuAdvice(gpuAdvice(gpuName(), os, browser, strong), () => localStorage.setItem(GPU_HINT_KEY, gpuName()))
+    hud.setGpuAdvice(gpuAdvice(gpuName(), os, browser, strong), () => store.setItem(GPU_HINT_KEY, gpuName()))
   }
   apply(null)
   void strongGpuVendor().then(apply)

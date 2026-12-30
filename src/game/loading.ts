@@ -10,7 +10,7 @@
  * only its own end does. Each step's expected time, and its share of the whole line, come from the
  * last visit on this device (stored at the end), or from defaults measured on a Quadro T2000.
  *
- * Plain logic with the clock passed in (tested in gametest.ts); main.ts drives it and shows it.
+ * Plain logic with the clock passed in (tested in gametest.ts); startup.ts drives it and shows it.
  */
 
 export interface LoadStep {

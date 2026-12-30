@@ -135,7 +135,7 @@ export function trainingStep(m: Match, prevX: number, prevY: number, prevZ: numb
     const record = m.bestLap === null || total < m.bestLap
     m.lastLap = total
     if (record) m.bestLap = total
-    const extra = missed ? `${missed} ${missed === 1 ? 'poortje' : 'poortjes'} gemist (+${missed * 2} s)` : 'Alle poortjes gehaald!'
+    const extra = missed === 1 ? '1 poortje gemist (+2 s)' : missed ? `${missed} poortjes gemist (+${missed * 2} s)` : 'Alle poortjes gehaald!'
     finish(`GOAL!  ${total.toFixed(1)} s`, `${extra} · ${record ? 'NIEUW RECORD!' : `Beste: ${m.bestLap?.toFixed(1)} s`}`, true, 3.4)
   } else if (event) {
     finish(shotFromInside ? 'NAAST!' : 'GEEN GOAL', shotFromInside ? 'Mik tussen de palen. Opnieuw!' : 'Een doelpunt telt alleen als je schiet vanuit de cirkel.', false, 2.4)

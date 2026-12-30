@@ -4,6 +4,7 @@ import { inCircle, PITCH } from './pitch'
 import { attacksPositive } from './player'
 import type { PlayerLine } from './stats'
 import type { Player, Role, TeamId } from './types'
+import { t as tr } from '../i18n/i18n'
 
 /*
  * "Mijn speler": how well the user kept to their position, per period (a quarter, or a half on the
@@ -26,61 +27,61 @@ import type { Player, Role, TeamId } from './types'
 export type CriterionId = 'place' | 'space' | 'goalside' | 'width' | 'recover' | 'link' | 'high' | 'press' | 'gkline' | 'gkcircle'
 
 const LABEL: Record<CriterionId, string> = {
-  place: 'Op je plek',
-  space: 'Ruimte houden',
-  goalside: 'Aan de doelkant',
-  width: 'Breedte',
-  recover: 'Terugkomen',
-  link: 'Aanspeelbaar',
-  high: 'Hoog en aanspeelbaar',
-  press: 'Druk zetten',
-  gkline: 'Tussen bal en doel',
-  gkcircle: 'In je cirkel',
+  place: tr('Op je plek'),
+  space: tr('Ruimte houden'),
+  goalside: tr('Aan de doelkant'),
+  width: tr('Breedte'),
+  recover: tr('Terugkomen'),
+  link: tr('Aanspeelbaar'),
+  high: tr('Hoog en aanspeelbaar'),
+  press: tr('Druk zetten'),
+  gkline: tr('Tussen bal en doel'),
+  gkcircle: tr('In je cirkel'),
 }
 
 /** What to try when a criterion went badly. */
 const FIX: Record<CriterionId, string> = {
-  place: 'Je liep vaak weg van je positie. Is de bal ver weg? Ga terug naar je eigen plek: zo blijft de ploeg goed verdeeld over het veld.',
-  space: 'Je stond vaak vlak bij een ploegmaat. Met twee op één plek ben je samen maar één keer aanspeelbaar: zoek de vrije ruimte op.',
-  goalside: 'Blijf tussen de bal en je eigen doel als de tegenstander de bal heeft. Sta je voor de bal, dan speelt één pass je uit.',
-  width: 'Houd de breedte: blijf bij een aanval aan jouw kant van het veld, richting de zijlijn. Zo trek je de verdediging uit elkaar.',
-  recover: 'Verliest je ploeg de bal? Sprint meteen terug tot achter de bal, tussen de bal en je eigen doel.',
-  link: 'Blijf aanspeelbaar: als je ploeg de bal heeft, sta dan niet te ver van de bal, in een vrije ruimte tussen verdediging en aanval.',
-  high: 'Blijf hoog staan als je ploeg de bal heeft: voor de bal, richting het doel van de tegenstander. Daar ben je gevaarlijk.',
-  press: 'Bouwt de tegenstander op in hun eigen helft? Ga druk zetten op de speler met de bal: zo maken ze sneller een fout.',
-  gkline: 'Stap mee met de bal: sta op de lijn tussen de bal en het midden van je doel, dan is je doel het kleinst.',
-  gkcircle: 'Blijf in je cirkel: alleen daar mag je de bal met je lichaam en je voeten tegenhouden.',
+  place: tr('Je liep vaak weg van je positie. Is de bal ver weg? Ga terug naar je eigen plek: zo blijft de ploeg goed verdeeld over het veld.'),
+  space: tr('Je stond vaak vlak bij een ploegmaat. Met twee op één plek ben je samen maar één keer aanspeelbaar: zoek de vrije ruimte op.'),
+  goalside: tr('Blijf tussen de bal en je eigen doel als de tegenstander de bal heeft. Sta je voor de bal, dan speelt één pass je uit.'),
+  width: tr('Houd de breedte: blijf bij een aanval aan jouw kant van het veld, richting de zijlijn. Zo trek je de verdediging uit elkaar.'),
+  recover: tr('Verliest je ploeg de bal? Sprint meteen terug tot achter de bal, tussen de bal en je eigen doel.'),
+  link: tr('Blijf aanspeelbaar: als je ploeg de bal heeft, sta dan niet te ver van de bal, in een vrije ruimte tussen verdediging en aanval.'),
+  high: tr('Blijf hoog staan als je ploeg de bal heeft: voor de bal, richting het doel van de tegenstander. Daar ben je gevaarlijk.'),
+  press: tr('Bouwt de tegenstander op in hun eigen helft? Ga druk zetten op de speler met de bal: zo maken ze sneller een fout.'),
+  gkline: tr('Stap mee met de bal: sta op de lijn tussen de bal en het midden van je doel, dan is je doel het kleinst.'),
+  gkcircle: tr('Blijf in je cirkel: alleen daar mag je de bal met je lichaam en je voeten tegenhouden.'),
 }
 
 /** Position names, by the short label of the line-up. */
 export const POSITION_NAME: Record<string, string> = {
-  K: 'Keeper',
-  LV: 'Linksachter',
-  CV: 'Centrale verdediger',
-  LCV: 'Centrale verdediger links',
-  RCV: 'Centrale verdediger rechts',
-  RV: 'Rechtsachter',
-  LM: 'Linkermiddenveld',
-  CM: 'Centraal middenveld',
-  RM: 'Rechtermiddenveld',
-  LS: 'Linkerspits',
-  SP: 'Spits',
-  RS: 'Rechterspits',
+  K: tr('Keeper'),
+  LV: tr('Linksachter'),
+  CV: tr('Centrale verdediger'),
+  LCV: tr('Centrale verdediger links'),
+  RCV: tr('Centrale verdediger rechts'),
+  RV: tr('Rechtsachter'),
+  LM: tr('Linkermiddenveld'),
+  CM: tr('Centraal middenveld'),
+  RM: tr('Rechtermiddenveld'),
+  LS: tr('Linkerspits'),
+  SP: tr('Spits'),
+  RS: tr('Rechterspits'),
 }
 
 /** The job of each position, in a sentence or two. */
 const TASK: Record<Role, string> = {
-  GK: 'De keeper is de laatste lijn: sta tussen de bal en het midden van je doel, en blijf in je cirkel.',
-  LB: 'De linksachter houdt de rechtervleugel van de tegenstander in de gaten, blijft aan de doelkant en duwt aanvallers naar de zijlijn. In de aanval mag je mee opschuiven langs de linkerkant.',
-  RB: 'De rechtsachter houdt de linkervleugel van de tegenstander in de gaten, blijft aan de doelkant en duwt aanvallers naar de zijlijn. In de aanval mag je mee opschuiven langs de rechterkant.',
-  LCB: 'De centrale verdediger beschermt het gebied voor het doel: onderschep passes naar de cirkel en blijf altijd tussen de bal en je doel.',
-  RCB: 'De centrale verdediger beschermt het gebied voor het doel: onderschep passes naar de cirkel en blijf altijd tussen de bal en je doel.',
-  LM: 'Het linkermiddenveld pendelt op en neer langs de linkerkant: help de achterste lijn bij het verdedigen en de spitsen bij het aanvallen, en houd de breedte.',
-  RM: 'Het rechtermiddenveld pendelt op en neer langs de rechterkant: help de achterste lijn bij het verdedigen en de spitsen bij het aanvallen, en houd de breedte.',
-  CM: 'Het centrale middenveld is de verbinding: aanspeelbaar tussen verdediging en aanval, en als eerste terug voor de verdediging als de bal verloren is.',
-  ST: 'De spits blijft hoog en aanspeelbaar, komt naar de bal toe voor een pass, en zet als eerste druk als de tegenstander opbouwt.',
-  LW: 'De linkerspits blijft breed aan de linkerkant, rekt de verdediging uit en speelt de bal voor het doel of snijdt naar binnen.',
-  RW: 'De rechterspits blijft breed aan de rechterkant, rekt de verdediging uit en speelt de bal voor het doel of snijdt naar binnen.',
+  GK: tr('De keeper is de laatste lijn: sta tussen de bal en het midden van je doel, en blijf in je cirkel.'),
+  LB: tr('De linksachter houdt de rechtervleugel van de tegenstander in de gaten, blijft aan de doelkant en duwt aanvallers naar de zijlijn. In de aanval mag je mee opschuiven langs de linkerkant.'),
+  RB: tr('De rechtsachter houdt de linkervleugel van de tegenstander in de gaten, blijft aan de doelkant en duwt aanvallers naar de zijlijn. In de aanval mag je mee opschuiven langs de rechterkant.'),
+  LCB: tr('De centrale verdediger beschermt het gebied voor het doel: onderschep passes naar de cirkel en blijf altijd tussen de bal en je doel.'),
+  RCB: tr('De centrale verdediger beschermt het gebied voor het doel: onderschep passes naar de cirkel en blijf altijd tussen de bal en je doel.'),
+  LM: tr('Het linkermiddenveld pendelt op en neer langs de linkerkant: help de achterste lijn bij het verdedigen en de spitsen bij het aanvallen, en houd de breedte.'),
+  RM: tr('Het rechtermiddenveld pendelt op en neer langs de rechterkant: help de achterste lijn bij het verdedigen en de spitsen bij het aanvallen, en houd de breedte.'),
+  CM: tr('Het centrale middenveld is de verbinding: aanspeelbaar tussen verdediging en aanval, en als eerste terug voor de verdediging als de bal verloren is.'),
+  ST: tr('De spits blijft hoog en aanspeelbaar, komt naar de bal toe voor een pass, en zet als eerste druk als de tegenstander opbouwt.'),
+  LW: tr('De linkerspits blijft breed aan de linkerkant, rekt de verdediging uit en speelt de bal voor het doel of snijdt naar binnen.'),
+  RW: tr('De rechterspits blijft breed aan de rechterkant, rekt de verdediging uit en speelt de bal voor het doel of snijdt naar binnen.'),
 }
 
 const DEFENDERS: readonly Role[] = ['LB', 'LCB', 'RCB', 'RB']
@@ -325,27 +326,27 @@ function buildReport(p: Player, tallies: Map<CriterionId, Tally>, d: BallCounts,
   // The weakest criterion that matters most decides the tip.
   const weakest = [...criteria].sort((a, b) => (a.score - b.score) * 3 + ((weight[b.id] ?? 0) - (weight[a.id] ?? 0)) * 0.05)[0]
   let tip: string
-  if (!weakest) tip = 'Er was te weinig spel om je positie te beoordelen. Speel de volgende periode volop mee!'
+  if (!weakest) tip = tr('Er was te weinig spel om je positie te beoordelen. Speel de volgende periode volop mee!')
   else if (weakest.score < 0.75) tip = FIX[weakest.id]
   // A quiet period for the keeper: the ball never came near the goal.
-  else if (p.role === 'GK' && !criteria.some((c) => c.id === 'gkline')) tip = 'De bal kwam weinig bij je doel. Blijf toch scherp: schuif mee met de bal, dan sta je altijd goed als hij komt.'
-  else tip = `Sterk positiespel! Blijf zo spelen. ${PRAISE[p.role]}`
+  else if (p.role === 'GK' && !criteria.some((c) => c.id === 'gkline')) tip = tr('De bal kwam weinig bij je doel. Blijf toch scherp: schuif mee met de bal, dan sta je altijd goed als hij komt.')
+  else tip = tr('Sterk positiespel! Blijf zo spelen. {praise}', { praise: PRAISE[p.role] })
   const notes: string[] = []
   const count = (n: number, one: string, more: string) => {
-    if (n > 0) notes.push(`${n} ${n === 1 ? one : more}`)
+    if (n > 0) notes.push(tr(n === 1 ? one : more, { n }))
   }
-  count(d.goals, 'goal', 'goals')
-  count(d.assists, 'assist', 'assists')
-  if (p.role === 'GK') count(d.saves, 'redding', 'reddingen')
-  if (d.passes > 0) notes.push(`${d.passesDone} van ${d.passes} passes aangekomen`)
-  count(d.shots, 'schot', 'schoten')
-  count(d.steals, 'keer de bal afgepakt', 'keer de bal afgepakt')
+  count(d.goals, '{n} goal', '{n} goals')
+  count(d.assists, '{n} assist', '{n} assists')
+  if (p.role === 'GK') count(d.saves, '{n} redding', '{n} reddingen')
+  if (d.passes > 0) notes.push(tr('{n} van {m} passes aangekomen', { n: d.passesDone, m: d.passes }))
+  count(d.shots, '{n} schot', '{n} schoten')
+  count(d.steals, '{n} keer de bal afgepakt', '{n} keer de bal afgepakt')
   return {
     period,
     periods,
     name: p.name,
     number: p.number,
-    position: POSITION_NAME[p.label] ?? p.label,
+    position: POSITION_NAME[p.label] ?? tr(p.label),
     mark,
     criteria,
     task: TASK[p.role],
@@ -356,17 +357,17 @@ function buildReport(p: Player, tallies: Map<CriterionId, Tally>, d: BallCounts,
 
 /** A next step for a player who already keeps their position well. */
 const PRAISE: Record<Role, string> = {
-  GK: 'Roep je verdedigers: jij ziet het hele veld.',
-  LB: 'Probeer eens mee op te schuiven langs de zijlijn als je ploeg aanvalt.',
-  RB: 'Probeer eens mee op te schuiven langs de zijlijn als je ploeg aanvalt.',
-  LCB: 'Probeer na het onderscheppen meteen een lange pass naar de andere kant.',
-  RCB: 'Probeer na het onderscheppen meteen een lange pass naar de andere kant.',
-  LM: 'Loop eens diep voorbij je spits als die de bal heeft.',
-  RM: 'Loop eens diep voorbij je spits als die de bal heeft.',
-  CM: 'Kijk voor je de bal krijgt al waar je hem naartoe speelt.',
-  ST: 'Kom kort naar de bal toe en draai dan weg van je verdediger.',
-  LW: 'Ga eens 1 tegen 1 langs je verdediger aan de zijlijn.',
-  RW: 'Ga eens 1 tegen 1 langs je verdediger aan de zijlijn.',
+  GK: tr('Roep je verdedigers: jij ziet het hele veld.'),
+  LB: tr('Probeer eens mee op te schuiven langs de zijlijn als je ploeg aanvalt.'),
+  RB: tr('Probeer eens mee op te schuiven langs de zijlijn als je ploeg aanvalt.'),
+  LCB: tr('Probeer na het onderscheppen meteen een lange pass naar de andere kant.'),
+  RCB: tr('Probeer na het onderscheppen meteen een lange pass naar de andere kant.'),
+  LM: tr('Loop eens diep voorbij je spits als die de bal heeft.'),
+  RM: tr('Loop eens diep voorbij je spits als die de bal heeft.'),
+  CM: tr('Kijk voor je de bal krijgt al waar je hem naartoe speelt.'),
+  ST: tr('Kom kort naar de bal toe en draai dan weg van je verdediger.'),
+  LW: tr('Ga eens 1 tegen 1 langs je verdediger aan de zijlijn.'),
+  RW: tr('Ga eens 1 tegen 1 langs je verdediger aan de zijlijn.'),
 }
 
 /**

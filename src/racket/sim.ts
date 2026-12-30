@@ -1194,7 +1194,7 @@ export class RacketGame {
       this.games[team]++
       this.points[0] = this.points[1] = 0
       this.events.push({ kind: 'game', team })
-      text = `GAME ${team === 0 ? 'GANTOISE' : 'TEGENSTANDER'}`
+      text = team === 0 ? 'GAME GANTOISE' : 'GAME TEGENSTANDER'
       // The serve goes to the other side; in doubles each pair takes turns.
       this.serveTurn[this.serveTeam] = (this.serveTurn[this.serveTeam] + 1) % 2
       this.serveTeam = this.serveTeam === 0 ? 1 : 0

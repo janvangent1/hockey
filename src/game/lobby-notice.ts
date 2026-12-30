@@ -1,3 +1,5 @@
+import { t } from '../i18n/i18n'
+
 /**
  * A small notice in the bottom-left corner when someone is waiting online for a game, shown on
  * every screen: the menu, a match alone, a training, tennis or padel. In a menu it is a button that
@@ -44,7 +46,7 @@ export class LobbyNotice {
     el.type = 'button'
     el.className = 'lobbynote'
     el.hidden = true
-    el.innerHTML = '<span class="dot"></span><span class="txt"></span><span class="go">Speel mee ›</span>'
+    el.innerHTML = `<span class="dot"></span><span class="txt"></span><span class="go">${t('Speel mee ›')}</span>`
     el.addEventListener('click', () => {
       if (this.hooks.menuOpen()) this.hooks.open()
     })
@@ -95,11 +97,11 @@ export class LobbyNotice {
     if (this.el.hidden === !show && !show) return
     this.el.hidden = !show
     if (!show || !a) return
-    const words = a.count === 1 && a.names[0] ? `${a.names[0]} wacht online` : `${a.count} spelers wachten online`
+    const words = a.count === 1 && a.names[0] ? t('{name} wacht online', { name: a.names[0] }) : t('{n} spelers wachten online', { n: a.count })
     if (this.text.textContent !== words) this.text.textContent = words
     const menu = this.hooks.menuOpen()
     this.el.classList.toggle('menu', menu)
     this.el.tabIndex = menu ? 0 : -1
-    this.el.title = menu ? 'Open de online lobby en speel mee' : 'Open het menu (Esc) en kies Online om mee te spelen'
+    this.el.title = menu ? t('Open de online lobby en speel mee') : t('Open het menu (Esc) en kies Online om mee te spelen')
   }
 }

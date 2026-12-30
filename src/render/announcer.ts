@@ -2,12 +2,13 @@ import type { Match } from '../sim/match'
 import type { SimEvent } from '../sim/events'
 import { MODE } from '../sim/pitch'
 import { fullName } from '../sim/category'
+import { language, t as tr, type Lang } from '../i18n/i18n'
 
 /**
  * The stadium announcer, spoken by the browser's own voice
- * (Web Speech API: no sound files). Only with a Dutch voice: preferably Flemish (nl-BE), else one
- * from the Netherlands. Without a Dutch voice the game stays silent rather than read Dutch
- * with an English accent.
+ * (Web Speech API: no sound files). Only with a voice in the language of the game: for Dutch
+ * preferably Flemish (nl-BE), else one from the Netherlands. Without one the game stays silent
+ * rather than read Dutch with an English accent.
  *
  * The announcer: the welcome at the walk-out (not the line-up: reading all the names takes
  * longer than the walk-out, the card shows them), goals (scorer, number and
@@ -23,7 +24,7 @@ import { fullName } from '../sim/category'
  * and the last problem.
  *
  * Two announcers take turns, a man and a woman (Edge: Arnaud and Dena from Flanders), one per
- * announcement, so the lines of one goal are said by the same voice. With only one Dutch voice
+ * announcement, so the lines of one goal are said by the same voice. With only one voice
  * (Chrome: Google Nederlands) the second announcer is that voice a little lower.
  */
 
@@ -35,7 +36,7 @@ interface Line {
   speaker?: number
 }
 
-const SHOUTS_GOAL = ['Jaaaa!', 'Goal!', 'Ja! Ja! Ja!']
+const SHOUTS_GOAL = [tr('Jaaaa!'), tr('Goal!'), tr('Ja! Ja! Ja!')]
 
 const pick = <T>(list: readonly T[]): T => list[Math.floor(Math.random() * list.length)]
 
@@ -80,7 +81,7 @@ export class Announcer {
   private choose(): void {
     const voices = (this.synth?.getVoices() ?? []).filter((v) => !this.failed.has(v.name))
     this.voices = pickAnnouncers(voices)
-    this.parents = voices.filter((v) => v.lang.toLowerCase().startsWith('nl') && !this.voices.includes(v))
+    this.parents = voices.filter((v) => v.lang.toLowerCase().startsWith(language()) && !this.voices.includes(v))
   }
 
   private get voice(): SpeechSynthesisVoice | null {
@@ -90,11 +91,11 @@ export class Announcer {
   /** For the F overlay: which voice speaks, and the last problem. */
   statusLine(): string {
     const name = (v: SpeechSynthesisVoice) => `${v.name} (${v.lang}${v.localService ? '' : ', online'})`
-    const voice = this.voices.length ? this.voices.map(name).join(' en ') : 'geen Nederlandse stem in deze browser'
+    const voice = this.voices.length ? this.voices.map(name).join(' en ') : `geen stem voor ${language()} in deze browser`
     return `\nomroeper: ${voice}${this.lastProblem ? ` · laatste fout: ${this.lastProblem}` : ''}`
   }
 
-  /** Is there a Dutch voice to speak with? */
+  /** Is there a voice to speak with, in the language of the game? */
   get available(): boolean {
     return this.voice !== null
   }
@@ -208,8 +209,7 @@ export class Announcer {
     if (t < 0) return
     if (!this.welcomed && t > 0.6) {
       this.welcomed = true
-      const place = MODE.indoor ? 'in de sporthal van Gantoise' : 'in het Gantoise-stadion'
-      this.say({ text: `Goedemiddag, en welkom ${place}! Vandaag: ${match.teamName(0)} tegen ${match.teamName(1)}.` })
+      this.say({ text: tr(MODE.indoor ? 'Goedemiddag, en welkom in de sporthal van Gantoise! Vandaag: {a} tegen {b}.' : 'Goedemiddag, en welkom in het Gantoise-stadion! Vandaag: {a} tegen {b}.', { a: match.teamName(0), b: match.teamName(1) }) })
     }
   }
 
@@ -220,19 +220,19 @@ export class Announcer {
           // The most important line: whatever was being said makes way.
           const p = match.scorerIndex >= 0 ? match.players[match.scorerIndex] : null
           // The first teams by first name and surname.
-          const who = p && p.team === e.team ? ` Nummer ${p.number}… ${fullName(p.name, p.team)}!` : ''
+          const who = p && p.team === e.team ? ` ${tr('Nummer {n}… {name}!', { n: p.number, name: fullName(p.name, p.team) })}` : ''
           this.interrupt([
             ...(e.team === 0 ? [{ text: pick(SHOUTS_GOAL), shout: true }] : []),
-            { text: `Doelpunt voor ${match.teamName(e.team ?? 0)}!${who}` },
+            { text: tr('Doelpunt voor {team}!', { team: match.teamName(e.team ?? 0) }) + who },
             { text: scoreLine(match) },
           ])
           break
         }
         case 'corner':
-          this.say({ text: `Strafcorner voor ${match.teamName(e.team ?? 0)}.` })
+          this.say({ text: tr('Strafcorner voor {team}.', { team: match.teamName(e.team ?? 0) }) })
           break
         case 'stroke':
-          this.say({ text: `Strafbal voor ${match.teamName(e.team ?? 0)}!` })
+          this.say({ text: tr('Strafbal voor {team}!', { team: match.teamName(e.team ?? 0) }) })
           break
         case 'end':
           this.say({ text: this.endLine(match) })
@@ -247,24 +247,24 @@ export class Announcer {
       const subs = all.filter((x) => x.kind === 'sub' && x.team === e.team && x.name)
       if (subs[0] !== e || e.team === undefined) return
       const team = e.team
-      const parts = subs.map((x) => `${fullName(match.players[x.player]?.name ?? '', team)} voor ${fullName(x.name ?? '', team)}`)
-      const list = parts.length > 1 ? `${parts.slice(0, -1).join(', ')} en ${parts[parts.length - 1]}` : parts[0]
-      this.say({ text: `Wissel bij ${match.teamName(e.team)}: ${list}.` })
+      const parts = subs.map((x) => tr('{in} voor {out}', { in: fullName(match.players[x.player]?.name ?? '', team), out: fullName(x.name ?? '', team) }))
+      const list = parts.length > 1 ? tr('{a} en {b}', { a: parts.slice(0, -1).join(', '), b: parts[parts.length - 1] }) : parts[0]
+      this.say({ text: tr('Wissel bij {team}: {list}.', { team: match.teamName(e.team), list }) })
     }
   }
 
   /** The whistle at the end of a period: half-time, a quarter, or the end of the match. */
   private endLine(match: Match): string {
-    if (match.session) return `Gelijkspel. ${scoreLine(match)} Er volgt een shoot-out!`
+    if (match.session) return tr('Gelijkspel. {score} Er volgt een shoot-out!', { score: scoreLine(match) })
     if (match.phase === 'full') {
       const [a, b] = match.score
-      if (a === b) return `Einde van de wedstrijd. Gelijkspel, ${a} tegen ${b}.`
+      if (a === b) return tr('Einde van de wedstrijd. Gelijkspel, {a} tegen {b}.', { a, b })
       const winner = a > b ? 0 : 1
-      return `Einde van de wedstrijd! ${match.teamName(winner)} wint met ${Math.max(a, b)} tegen ${Math.min(a, b)}.`
+      return tr('Einde van de wedstrijd! {team} wint met {a} tegen {b}.', { team: match.teamName(winner), a: Math.max(a, b), b: Math.min(a, b) })
     }
-    if (match.message === 'Rust') return `Rust. ${scoreLine(match)}`
-    const n = ['eerste', 'tweede', 'derde', 'vierde'][match.quarter - 1] ?? ''
-    return `Einde van het ${n} kwart. ${scoreLine(match)}`
+    if (match.message === 'Rust') return tr('Rust. {score}', { score: scoreLine(match) })
+    const end = ['Einde van het eerste kwart. {score}', 'Einde van het tweede kwart. {score}', 'Einde van het derde kwart. {score}', 'Einde van het vierde kwart. {score}'][match.quarter - 1]
+    return end ? tr(end, { score: scoreLine(match) }) : scoreLine(match)
   }
 
   /** Put a line in the queue (spoken in turn, see `pump`). */
@@ -273,15 +273,20 @@ export class Announcer {
   }
 }
 
+/** The regions whose voice suits a club from Ghent best, per language. */
+const NEAREST: Record<Lang, [string, string]> = { nl: ['nl-be', 'nl-nl'], en: ['en-gb', 'en-ie'], fr: ['fr-be', 'fr-fr'] }
+
 /**
- * The best Dutch voice: Flemish before Dutch from the Netherlands, and the natural-sounding
- * ones (Edge's "Online (Natural)" voices, Google's) before the older robotic ones.
+ * The best voice in the game's language: Flemish before Dutch from the Netherlands (British before
+ * other English, Belgian before other French), and the natural-sounding ones (Edge's "Online
+ * (Natural)" voices, Google's) before the older robotic ones.
  */
 export function pickVoice(voices: readonly SpeechSynthesisVoice[]): SpeechSynthesisVoice | null {
   const score = (v: SpeechSynthesisVoice): number => {
     const lang = v.lang.toLowerCase().replace('_', '-')
-    if (!lang.startsWith('nl')) return -1
-    let s = lang === 'nl-be' ? 10 : lang === 'nl-nl' ? 6 : 4
+    if (!lang.startsWith(language())) return -1
+    const [best, next] = NEAREST[language()]
+    let s = lang === best ? 10 : lang === next ? 6 : 4
     if (/natural|online|neural/i.test(v.name)) s += 3
     else if (/google/i.test(v.name)) s += 2
     return s
@@ -298,9 +303,9 @@ export function pickVoice(voices: readonly SpeechSynthesisVoice[]): SpeechSynthe
   return bestScore >= 0 ? best : null
 }
 
-/** Dutch voices of Edge (Microsoft), Windows, macOS/iOS and Chrome, by the name in them. */
-const MALE_VOICES = /(arnaud|maarten|frank|bart|xander|guus|daan)/i
-const FEMALE_VOICES = /(dena|colette|fenna|hanna|ellen|claire|lotte|google nederlands)/i
+/** The voices of Edge (Microsoft), Windows, macOS/iOS and Chrome, by the name in them. */
+const MALE_VOICES = /arnaud|maarten|frank|bart|xander|guus|daan|ryan|thomas|george|daniel|\bguy\b|david|uk english male|gerard|henri|\bpaul\b|claude/i
+const FEMALE_VOICES = /dena|colette|fenna|hanna|ellen|claire|lotte|google nederlands|sonia|libby|maisie|hazel|susan|aria|jenny|zira|uk english female|google us english|charline|denise|eloise|julie|hortense|am[eé]lie|audrey|google français/i
 
 /** A man's or a woman's voice, as far as its name tells (null: unknown). */
 export function voiceGender(v: SpeechSynthesisVoice): 'm' | 'f' | null {
@@ -308,8 +313,8 @@ export function voiceGender(v: SpeechSynthesisVoice): 'm' | 'f' | null {
 }
 
 /**
- * The two announcers: the best Dutch voice and, beside it, the best one of the other sex (or
- * else another Dutch voice that may be). One voice when the browser has only one.
+ * The two announcers: the best voice and, beside it, the best one of the other sex (or
+ * else another voice that may be). One voice when the browser has only one.
  */
 export function pickAnnouncers(voices: readonly SpeechSynthesisVoice[]): SpeechSynthesisVoice[] {
   const first = pickVoice(voices)

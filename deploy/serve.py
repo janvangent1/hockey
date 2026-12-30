@@ -58,6 +58,8 @@ ADMIN_PASSWORD = admin_password_from_env()
 WS_GUID = "258EAFA5-E914-47DA-95CA-C5AB0DC85B11"
 MAX_CLIENTS = 200
 MAX_FRAME = 256 * 1024
+# The largest form or JSON a browser may send (POST).
+MAX_BODY = 16 * 1024
 # Age categories the game knows (src/sim/category.ts).
 CATEGORIES = ("u10", "u12", "senior", "u10g", "u12g", "women")
 WEATHERS = ("sun", "cloudy", "dusk", "rain", "night", "nightrain")
@@ -1003,7 +1005,16 @@ class Handler(SimpleHTTPRequestHandler):
 
     def do_POST(self):
         path = self.path.split("?", 1)[0]
-        length = min(int(self.headers.get("Content-Length") or 0), 16 * 1024)
+        # The body must be read whole, or not at all: whatever stays behind on a kept-alive
+        # connection would be taken for the next request (the tunnel shares connections).
+        if self.headers.get("Transfer-Encoding"):
+            return self.refuse(411, b"Length required")
+        lengths = self.headers.get_all("Content-Length") or ["0"]
+        if len(lengths) != 1 or not re.fullmatch(r"[0-9]{1,12}", lengths[0].strip()):
+            return self.refuse(400, b"Bad request")
+        length = int(lengths[0])
+        if length > MAX_BODY:
+            return self.refuse(413, b"Too large")
         body = self.rfile.read(length) if length else b""
         if path == "/api/event":
             try:
@@ -1032,6 +1043,19 @@ class Handler(SimpleHTTPRequestHandler):
                 return self.reply(303, b"", "text/plain", {"Location": "/admin"})
             return self.admin_login(body)
         return self.reply(404, b"Not found", "text/plain")
+
+    def parse_request(self) -> bool:
+        ok = super().parse_request()
+        # Only a POST has a body here. One sent along with another request is never read, so that
+        # connection is not used again (see do_POST).
+        if ok and self.command != "POST" and (self.headers.get("Transfer-Encoding") or self.headers.get("Content-Length", "0").strip() != "0"):
+            self.close_connection = True
+        return ok
+
+    def refuse(self, code: int, text: bytes) -> None:
+        """Turn a request down without reading its body, and close the connection."""
+        self.close_connection = True
+        self.reply(code, text, "text/plain", {"Connection": "close"})
 
     def reply(self, code: int, body: bytes, ctype: str, headers: dict | None = None) -> None:
         self.send_response(code)
@@ -1713,6 +1737,9 @@ Een bezoeker die op twee dagen komt, telt twee keer. Bezoeken = elke keer dat de
 
 class Server(ThreadingHTTPServer):
     daemon_threads = True
+    # Connections that may wait to be accepted. The default (5) is too few when several browsers
+    # open the game at once: files then failed to load.
+    request_queue_size = 128
 
     def handle_error(self, request, client_address):
         # A browser that goes away mid-request (a phone losing signal, a tab closed, the tunnel

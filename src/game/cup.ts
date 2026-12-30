@@ -1,3 +1,4 @@
+import { store } from './storage'
 import { nextMatch, newTournament, parseTournament, recordResult, standings, teamLabel, type Tournament, type TournamentSettings } from './tournament'
 import { TournamentView } from '../ui/tournament-view'
 import { CATEGORIES } from '../sim/category'
@@ -5,6 +6,7 @@ import { DIFFICULTIES } from '../sim/difficulty'
 import type { OpponentId } from '../sim/teams'
 import type { Match } from '../sim/match'
 import type { Game } from './context'
+import { t as tr } from '../i18n/i18n'
 
 const STORE = 'fieldhockey.tournament'
 
@@ -22,7 +24,7 @@ export class Cup {
     private readonly g: Game,
     private readonly hooks: { play(settings: TournamentSettings, opponent: OpponentId, final: boolean): void },
   ) {
-    this.t = parseTournament(localStorage.getItem(STORE))
+    this.t = parseTournament(store.getItem(STORE))
     this.view = new TournamentView(g.hud.slot('tournament'), {
       onNew: () => {
         const s = g.settings
@@ -32,7 +34,7 @@ export class Cup {
       },
       onPlay: () => this.play(),
       onStop: () => {
-        if (!window.confirm('Het toernooi stoppen? De stand gaat verloren.')) return
+        if (!window.confirm(tr('Het toernooi stoppen? De stand gaat verloren.'))) return
         this.t = null
         this.save()
         this.render()
@@ -41,13 +43,13 @@ export class Cup {
   }
 
   private save(): void {
-    if (this.t) localStorage.setItem(STORE, JSON.stringify(this.t))
-    else localStorage.removeItem(STORE)
+    if (this.t) store.setItem(STORE, JSON.stringify(this.t))
+    else store.removeItem(STORE)
   }
 
   render(): void {
     const s = this.g.settings
-    this.view.render(this.t, `${CATEGORIES[s.category].label} · ${s.mode === 'indoor' ? 'zaal' : 'veld'} · ${DIFFICULTIES[s.difficulty].label}`, this.g.hud.loading)
+    this.view.render(this.t, `${CATEGORIES[s.category].label} · ${s.mode === 'indoor' ? tr('zaal') : tr('veld')} · ${DIFFICULTIES[s.difficulty].label}`, this.g.hud.loading)
   }
 
   /** Play Gantoise's next match (Enter on the sheet, or the button). */
@@ -76,16 +78,16 @@ export class Cup {
     recordResult(t, [match.score[0], match.score[1]], match.shootoutScore)
     this.save()
     if (t.stage === 'done') {
-      if (t.champion === 'gantoise') return '🏆 Gantoise wint het toernooi!'
-      return wasFinal ? `${teamLabel(t.champion ?? 'gantoise')} wint de finale. Net niet!` : `Gantoise haalt de finale niet. ${teamLabel(t.champion ?? 'gantoise')} wint het toernooi.`
+      if (t.champion === 'gantoise') return tr('🏆 Gantoise wint het toernooi!')
+      return wasFinal ? tr('{team} wint de finale. Net niet!', { team: teamLabel(t.champion ?? 'gantoise') }) : tr('Gantoise haalt de finale niet. {team} wint het toernooi.', { team: teamLabel(t.champion ?? 'gantoise') })
     }
     if (t.stage === 'final') {
       const opp = t.final?.away
-      return opp ? `Naar de finale, tegen ${teamLabel(opp)}!` : 'Naar de finale!'
+      return opp ? tr('Naar de finale, tegen {team}!', { team: teamLabel(opp) }) : tr('Naar de finale!')
     }
     const table = standings(t)
     const pos = table.findIndex((r) => r.team === 'gantoise') + 1
     const pts = table[pos - 1]?.points ?? 0
-    return `Gantoise staat ${pos}e in de groep met ${pts} ${pts === 1 ? 'punt' : 'punten'}.`
+    return tr(pts === 1 ? 'Gantoise staat {pos}e in de groep met {n} punt.' : 'Gantoise staat {pos}e in de groep met {n} punten.', { pos, n: pts })
   }
 }

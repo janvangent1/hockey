@@ -1,4 +1,5 @@
 import type { Player, Role, TeamId } from './types'
+import { t } from '../i18n/i18n'
 
 /**
  * Match statistics: ball possession, shots, passes, ball wins, corners and saves per team, and per
@@ -201,13 +202,13 @@ function playerOfTheMatch(lines: PlayerLine[], score: readonly [number, number])
   if (!best) return null
   const parts: string[] = []
   const count = (n: number, one: string, more: string) => {
-    if (n > 0) parts.push(`${n} ${n === 1 ? one : more}`)
+    if (n > 0) parts.push(t(n === 1 ? one : more, { n }))
   }
-  count(best.goals, 'goal', 'goals')
-  count(best.assists, 'assist', 'assists')
-  count(best.saves, 'redding', 'reddingen')
-  count(best.steals, 'balwinst', 'keer balwinst')
-  if (parts.length < 2) count(best.passesDone, 'geslaagde pass', 'geslaagde passes')
+  count(best.goals, '{n} goal', '{n} goals')
+  count(best.assists, '{n} assist', '{n} assists')
+  count(best.saves, '{n} redding', '{n} reddingen')
+  count(best.steals, '{n} balwinst', '{n} keer balwinst')
+  if (parts.length < 2) count(best.passesDone, '{n} geslaagde pass', '{n} geslaagde passes')
   return { name: best.name, number: best.number, team: best.team, why: parts.slice(0, 3).join(' · ') }
 }
 
@@ -245,22 +246,22 @@ export function playerReport(line: PlayerLine | null, who: { name: string; numbe
   const grade = Math.round(Math.min(10, Math.max(3, g)) * 2) / 2
   const notes: string[] = []
   const count = (n: number, one: string, more: string) => {
-    if (n > 0) notes.push(`${n} ${n === 1 ? one : more}`)
+    if (n > 0) notes.push(t(n === 1 ? one : more, { n }))
   }
-  count(l.goals, 'goal', 'goals')
-  count(l.assists, 'assist', 'assists')
-  if (keeper) count(l.saves, 'redding', 'reddingen')
-  if (l.passes > 0) notes.push(`${l.passesDone} van ${l.passes} passes aangekomen`)
-  if (l.shots > 0) notes.push(`${l.shots} ${l.shots === 1 ? 'schot' : 'schoten'}, ${l.onTarget} op doel`)
-  count(l.steals, 'keer de bal afgepakt', 'keer de bal afgepakt')
-  if (!notes.length) notes.push('weinig aan de bal')
+  count(l.goals, '{n} goal', '{n} goals')
+  count(l.assists, '{n} assist', '{n} assists')
+  if (keeper) count(l.saves, '{n} redding', '{n} reddingen')
+  if (l.passes > 0) notes.push(t('{n} van {m} passes aangekomen', { n: l.passesDone, m: l.passes }))
+  if (l.shots > 0) notes.push(t('{shots}, {n} op doel', { shots: t(l.shots === 1 ? '{n} schot' : '{n} schoten', { n: l.shots }), n: l.onTarget }))
+  count(l.steals, '{n} keer de bal afgepakt', '{n} keer de bal afgepakt')
+  if (!notes.length) notes.push(t('weinig aan de bal'))
   let advice: string
-  if (keeper && theirs >= 3) advice = 'Blijf tussen de bal en het midden van je doel, en kom pas uit als de bal dichtbij is.'
-  else if (l.passes >= 4 && l.passesDone / l.passes < 0.6) advice = 'Kijk eerst op voor je passt: veel passes kwamen niet aan. De gouden ring toont wie vrij staat.'
-  else if (l.passes + l.shots === 0 && !keeper) advice = 'Vraag de bal: tik op pass als een ploegmaat de bal heeft, en loop je vrij.'
-  else if (ATTACKERS.includes(who.role) && l.shots === 0) advice = 'Kom je in de cirkel? Durf te schieten: hou de knop in en laat los.'
-  else if (DEFENDERS.includes(who.role) && l.steals === 0) advice = 'Ga vaker naar de bal toe en tackel als een tegenstander dichtbij is.'
-  else if (grade >= 8) advice = 'Topwedstrijd! Hou dat vast.'
-  else advice = 'Goed bezig. Volgende keer nog een assist?'
+  if (keeper && theirs >= 3) advice = t('Blijf tussen de bal en het midden van je doel, en kom pas uit als de bal dichtbij is.')
+  else if (l.passes >= 4 && l.passesDone / l.passes < 0.6) advice = t('Kijk eerst op voor je passt: veel passes kwamen niet aan. De gouden ring toont wie vrij staat.')
+  else if (l.passes + l.shots === 0 && !keeper) advice = t('Vraag de bal: tik op pass als een ploegmaat de bal heeft, en loop je vrij.')
+  else if (ATTACKERS.includes(who.role) && l.shots === 0) advice = t('Kom je in de cirkel? Durf te schieten: hou de knop in en laat los.')
+  else if (DEFENDERS.includes(who.role) && l.steals === 0) advice = t('Ga vaker naar de bal toe en tackel als een tegenstander dichtbij is.')
+  else if (grade >= 8) advice = t('Topwedstrijd! Hou dat vast.')
+  else advice = t('Goed bezig. Volgende keer nog een assist?')
   return { name: who.name, number: who.number, grade, notes, advice }
 }

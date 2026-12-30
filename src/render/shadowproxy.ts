@@ -90,7 +90,7 @@ export class ShadowProxy {
     } else mesh.frustumCulled = false
     mesh.visible = false
     base.parent?.add(mesh)
-    // Close up these cast the shadow themselves (main.ts prepares that shadow pass too).
+    // Close up these cast the shadow themselves (stage.ts prepares that shadow pass too).
     for (const p of pieces) p.userData[OWN_SHADOW] = true
     return new ShadowProxy(mesh, pieces)
   }

@@ -1,4 +1,6 @@
+import { store } from '../game/storage'
 import { GFX } from './gfx'
+import { t as tr } from '../i18n/i18n'
 
 /**
  * Automatic graphics quality for older computers and tablets.
@@ -303,7 +305,7 @@ export class AutoQuality {
   constructor(
     private readonly hooks: QualityHooks,
     allowUltra: boolean,
-    env: QualityEnv = { storage: localStorage, search: location.search, now: performance.now() },
+    env: QualityEnv = { storage: store, search: location.search, now: performance.now() },
   ) {
     this.storage = env.storage
     if (OLD_CHECKED_KEYS.some((key) => this.storage.getItem(key) !== null)) for (const key of [...OLD_CHECKED_KEYS, STORAGE_KEY, CEILING_KEY, FAILS_KEY]) this.storage.removeItem(key)
@@ -464,7 +466,7 @@ export class AutoQuality {
       this.storage.setItem(STORAGE_KEY, String(this.level))
       if (this.level > this.worstShown) {
         this.worstShown = this.level
-        this.hooks.notify('Grafische details verlaagd voor een vlotter spel')
+        this.hooks.notify(tr('Grafische details verlaagd voor een vlotter spel'))
       }
     }
     // The device got faster than its old limit (e.g. plugged in again): forget the limit.

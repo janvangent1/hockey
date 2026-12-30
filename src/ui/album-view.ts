@@ -1,5 +1,7 @@
+import { esc } from './escape'
 import { GROUP_LABEL, isSquad, sticker, STICKERS, type Album, type Sticker, type StickerGroup } from '../game/album'
 import { CATEGORY_ORDER } from '../sim/category'
+import { t } from '../i18n/i18n'
 
 /**
  * The sticker album, a panel over the menu: the squad page and the pages with things to do, the
@@ -7,7 +9,6 @@ import { CATEGORY_ORDER } from '../sim/category'
  * album was last opened say "nieuw".
  */
 
-const esc = (text: string): string => text.replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c] ?? c)
 
 
 /** One sticker as HTML (also used on the full-time screen). */
@@ -16,7 +17,7 @@ export function stickerHtml(s: Sticker, got: boolean, fresh = false): string {
   const cls = `stk ${squad ? 'squad' : 'feat'}${s.photo ? ' photo' : ''}${got ? ' got' : ''}${fresh ? ' fresh' : ''}`
   // Heren 1 and Dames 1: the player's face with the shirt number (grey until earned).
   const face = s.photo ? `<img src="${import.meta.env.BASE_URL}${esc(s.photo)}" alt="" loading="lazy" /><span>${esc(s.icon)}</span>` : got || squad ? esc(s.icon) : '?'
-  return `<div class="${cls}" title="${esc(s.hint)}"><i>${face}</i><b>${esc(s.title)}</b>${got ? '' : `<small>${esc(s.todo ?? s.hint)}</small>`}${fresh ? '<em>nieuw</em>' : ''}</div>`
+  return `<div class="${cls}" title="${esc(s.hint)}"><i>${face}</i><b>${esc(s.title)}</b>${got ? '' : `<small>${esc(s.todo ?? s.hint)}</small>`}${fresh ? `<em>${t('nieuw')}</em>` : ''}</div>`
 }
 
 export class AlbumView {
@@ -77,8 +78,8 @@ export class AlbumView {
       return `<section><h3>${GROUP_LABEL[g]} <span>${got}/${list.length}</span></h3><div class="stks ${isSquad(list[0]) ? 'squad' : g}">${items}</div></section>`
     }).join('')
     this.el.innerHTML = `
-      <h2>Stickeralbum <span><span class="acount">${this.album.count} van ${STICKERS.length}</span> <button class="secondary" data-albumclose>Sluiten</button></span></h2>
-      <p class="help">Elke leeftijd (U10, U12, senioren) heeft een eigen ploegpagina: scoor met een speler en de sticker van die speler komt erop. De andere stickers verdien je bij elke leeftijd, in wedstrijden, trainingen, het toernooi, online en op de tennis- en padelbaan. Ga met de muis op een lege plek staan om te zien wat je moet doen.</p>
+      <h2>${t('Stickeralbum')} <span><span class="acount">${t('{n} van {m}', { n: this.album.count, m: STICKERS.length })}</span> <button class="secondary" data-albumclose>${t('Sluiten')}</button></span></h2>
+      <p class="help">${t('Elke leeftijd (U10, U12, senioren) heeft een eigen ploegpagina: scoor met een speler en de sticker van die speler komt erop. De andere stickers verdien je bij elke leeftijd, in wedstrijden, trainingen, het toernooi, online en op de tennis- en padelbaan. Ga met de muis op een lege plek staan om te zien wat je moet doen.')}</p>
       ${pages}`
   }
 }
@@ -105,7 +106,7 @@ export class StickerToast {
       this.timer = 0
       return
     }
-    this.el.innerHTML = `${stickerHtml(s, true)}<div><small>Nieuwe sticker!</small><b>${esc(s.title)}</b></div>`
+    this.el.innerHTML = `${stickerHtml(s, true)}<div><small>${t('Nieuwe sticker!')}</small><b>${esc(s.title)}</b></div>`
     this.el.classList.add('show')
     this.timer = window.setTimeout(() => this.next(), 3200)
   }

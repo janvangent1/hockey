@@ -1,3 +1,5 @@
+import { t } from '../i18n/i18n'
+
 /**
  * On-screen controls for tablets and phones: a virtual joystick on the left and action
  * buttons on the right. Shown automatically on touch devices (or after the first touch).
@@ -14,11 +16,11 @@ export interface TouchState {
 }
 
 const BUTTONS: { key: keyof TouchState; label: string; cls: string }[] = [
-  { key: 'pass', label: 'GROND', cls: 'b-pass' },
-  { key: 'shoot', label: 'LUCHT', cls: 'b-shoot' },
-  { key: 'tackle', label: 'TACKLE', cls: 'b-tackle' },
-  { key: 'switchPlayer', label: 'WISSEL', cls: 'b-switch' },
-  { key: 'sprint', label: 'SPRINT', cls: 'b-sprint' },
+  { key: 'pass', label: t('GROND'), cls: 'b-pass' },
+  { key: 'shoot', label: t('LUCHT'), cls: 'b-shoot' },
+  { key: 'tackle', label: t('TACKLE'), cls: 'b-tackle' },
+  { key: 'switchPlayer', label: t('WISSEL'), cls: 'b-switch' },
+  { key: 'sprint', label: t('SPRINT'), cls: 'b-sprint' },
   { key: 'camera', label: '🎥', cls: 'b-camera' },
 ]
 
@@ -108,7 +110,7 @@ export class TouchControls {
     for (const btn of Array.from(this.root.querySelectorAll('.t-btn')) as HTMLElement[]) {
       const key = btn.dataset.key
       const b = BUTTONS.find((x) => x.key === key)
-      if (key === 'pass') btn.textContent = on ? 'SLAAN' : (b?.label ?? '')
+      if (key === 'pass') btn.textContent = on ? t('SLAAN') : (b?.label ?? '')
       else if (key === 'shoot') btn.textContent = on ? 'LOB' : (b?.label ?? '')
       else btn.style.display = on ? 'none' : ''
     }

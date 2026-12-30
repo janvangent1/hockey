@@ -333,7 +333,7 @@ export class RacketView {
       new THREE.LineDashedMaterial({ color: 0xffffff, dashSize: 0.35, gapSize: 0.22, transparent: true, opacity: 0.9, depthTest: false }),
     )
     // Dashes need distances along the line; give them now, as the graphics can be prepared before
-    // the first aim (see warmUp in main.ts).
+    // the first aim (see warmUp in render/stage.ts).
     this.aimLine.computeLineDistances()
     this.aimLine.frustumCulled = false
     this.aimLine.renderOrder = 5

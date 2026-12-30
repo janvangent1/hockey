@@ -1,8 +1,11 @@
+import { store } from '../game/storage'
+import { esc } from './escape'
 import type { Match } from '../sim/match'
 import { MODE, PITCH } from '../sim/pitch'
 import { attacksPositive } from '../sim/player'
 import { POSITION_NAME, teamZones, type ShapeZone } from '../sim/position-coach'
 import type { Device } from '../sim/types'
+import { t as tr } from '../i18n/i18n'
 
 /**
  * "Mijn speler" on a fixed position: before the match, where the position plays. Two small fields,
@@ -14,7 +17,6 @@ import type { Device } from '../sim/types'
 
 const KEY = 'fieldhockey.zoneIntroOff'
 
-const esc = (text: string): string => text.replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c] ?? c)
 
 /** One field, attacking to the right: the team's zones, the user's in gold, and the ball. */
 function fieldSvg(zones: ShapeZone[], mine: number, ball: { f: number; s: number }, toOwn: (x: number, z: number) => { f: number; s: number }): string {
@@ -59,7 +61,7 @@ function fieldSvg(zones: ShapeZone[], mine: number, ball: { f: number; s: number
     const c = toOwn(z.zone.x, z.zone.z)
     const me = z.index === mine
     out += `<circle cx="${X(c.f)}" cy="${Y(c.s)}" r="${me ? (keeper ? 6.5 : 9) : 7.5}" fill="${me ? '#ffd166' : '#7fd0ff'}" stroke="#0b1a33" stroke-width="1"/>`
-    out += `<text x="${X(c.f)}" y="${Y(c.s) + (me ? 3.3 : 2.8)}" font-size="${me ? (keeper ? 7 : 8.5) : 7}" font-weight="800" text-anchor="middle" fill="#0b1a33">${esc(z.label)}</text>`
+    out += `<text x="${X(c.f)}" y="${Y(c.s) + (me ? 3.3 : 2.8)}" font-size="${me ? (keeper ? 7 : 8.5) : 7}" font-weight="800" text-anchor="middle" fill="#0b1a33">${esc(tr(z.label))}</text>`
   }
   out += `<circle cx="${X(ball.f)}" cy="${Y(ball.s)}" r="3.6" fill="#fff" stroke="#000" stroke-width="0.8"/>`
   out += `</svg>`
@@ -77,7 +79,7 @@ export class ZoneIntro {
       const t = e.target as HTMLElement
       if (t.closest('[data-zioff]')) {
         try {
-          localStorage.setItem(KEY, '1')
+          store.setItem(KEY, '1')
         } catch {
           // Not kept: it shows again next time.
         }
@@ -95,7 +97,7 @@ export class ZoneIntro {
   /** The user asked not to see it again. */
   get off(): boolean {
     try {
-      return localStorage.getItem(KEY) === '1'
+      return store.getItem(KEY) === '1'
     } catch {
       return false
     }
@@ -121,24 +123,24 @@ export class ZoneIntro {
       return fieldSvg(teamZones(m, me.team, owned[i], w.x, w.z), me.index, ball, toOwn)
     })
     const caption = keeper
-      ? ['<b>Bal ver weg</b> · een stap voor je doel', '<b>Bal bij je cirkel</b> · stap mee']
-      : ['<b>Wij hebben de bal</b> · schuif mee op', '<b>Zij hebben de bal</b> · zak terug']
+      ? [tr('<b>Bal ver weg</b> · een stap voor je doel'), tr('<b>Bal bij je cirkel</b> · stap mee')]
+      : [tr('<b>Wij hebben de bal</b> · schuif mee op'), tr('<b>Zij hebben de bal</b> · zak terug')]
     const explain = keeper
-      ? 'Het <b>goud</b> is jouw plek: een stap voor je doel, op de lijn tussen de bal en het midden van je doel (de stippellijn). Zo is je doel voor de schutter het kleinst. Tijdens de wedstrijd is die plek op het veld <b>een tintje donkerder</b> en schuift ze mee met de bal. Blijf in je cirkel.'
-      : 'Het <b>goud</b> is waar jij ongeveer hoort te staan. Tijdens de wedstrijd is die zone op het veld <b>een tintje donkerder</b>: ze schuift mee met de bal, verder op als je ploeg de bal heeft en terug als de bal verloren is. Blijf in je zone, dan staat de ploeg goed verdeeld.'
+      ? tr('Het <b>goud</b> is jouw plek: een stap voor je doel, op de lijn tussen de bal en het midden van je doel (de stippellijn). Zo is je doel voor de schutter het kleinst. Tijdens de wedstrijd is die plek op het veld <b>een tintje donkerder</b> en schuift ze mee met de bal. Blijf in je cirkel.')
+      : tr('Het <b>goud</b> is waar jij ongeveer hoort te staan. Tijdens de wedstrijd is die zone op het veld <b>een tintje donkerder</b>: ze schuift mee met de bal, verder op als je ploeg de bal heeft en terug als de bal verloren is. Blijf in je zone, dan staat de ploeg goed verdeeld.')
     const name = POSITION_NAME[me.label] ?? me.label
     const touch = device === 'touch' || (device !== 'gamepad' && document.body.classList.contains('touch'))
-    const hint = touch ? '' : device === 'gamepad' ? 'A: spelen' : 'Enter: spelen'
+    const hint = touch ? '' : device === 'gamepad' ? tr('A: spelen') : tr('Enter: spelen')
     this.el.innerHTML = `
-      <h2>Positiespel</h2>
+      <h2>${tr('Positiespel')}</h2>
       <div class="zihead"><b>${esc(name)}</b><span>#${me.number} ${esc(me.name)}</span></div>
       <div class="zifields">
         <figure><figcaption>${caption[0]}</figcaption>${a}</figure>
         <figure><figcaption>${caption[1]}</figcaption>${b}</figure>
       </div>
-      <div class="zilegend"><span><i class="mine"></i>Jouw zone</span><span><i class="mate"></i>Ploegmaats</span><span><i class="ball"></i>Bal</span><span>Aanval →</span></div>
+      <div class="zilegend"><span><i class="mine"></i>${tr('Jouw zone')}</span><span><i class="mate"></i>${tr('Ploegmaats')}</span><span><i class="ball"></i>${tr('Bal')}</span><span>${tr('Aanval →')}</span></div>
       <p>${explain}</p>
-      <div class="actions"><button class="primary" data-ziclose>Spelen</button><button class="secondary" data-zioff>Niet meer tonen</button></div>
+      <div class="actions"><button class="primary" data-ziclose>${tr('Spelen')}</button><button class="secondary" data-zioff>${tr('Niet meer tonen')}</button></div>
       ${hint ? `<div class="fthint">${hint}</div>` : ''}`
     this.el.classList.add('show')
     this.shown = true

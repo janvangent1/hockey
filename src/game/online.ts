@@ -14,6 +14,7 @@ import { GameLinks } from '../net/link'
 import { Lobby, teamName, teamShort } from '../net/lobby'
 import type { Game } from './context'
 import type { RacketMode } from './racket-mode'
+import { t, tm } from '../i18n/i18n'
 
 /*
  * Multiplayer. The player who made the room (host) runs the match; 20 times a second it sends
@@ -216,10 +217,10 @@ export class Online {
   }
 
   private connect(name: string): void {
-    this.lobby.setStatus('Verbinden…')
+    this.lobby.setStatus(t('Verbinden…'))
     this.net.connect(name).then(
       () => this.lobby.setConnected(true),
-      () => this.lobby.setStatus('Geen verbinding met de server. Multiplayer werkt via hockey.jbouquet.be (of de lokale server).'),
+      () => this.lobby.setStatus(t('Geen verbinding met de server. Multiplayer werkt via hockey.jbouquet.be (of de lokale server).')),
     )
   }
 
@@ -252,11 +253,11 @@ export class Online {
       // no storage: reload anyway
     }
     if (tried === serverBuild) {
-      this.lobby.setStatus('Er is een nieuwe versie van het spel. Sluit dit tabblad en open het spel opnieuw.')
+      this.lobby.setStatus(t('Er is een nieuwe versie van het spel. Sluit dit tabblad en open het spel opnieuw.'))
       return false
     }
     this.reloading = true
-    this.lobby.setStatus('Er is een nieuwe versie van het spel: even opnieuw laden…')
+    this.lobby.setStatus(t('Er is een nieuwe versie van het spel: even opnieuw laden…'))
     window.setTimeout(() => location.reload(), 900)
     return false
   }
@@ -297,13 +298,13 @@ export class Online {
         this.open()
       }
       this.leaveRoom()
-      this.lobby.chat('', String(m.reason ?? 'De kamer is gesloten.'), true)
+      this.lobby.chat('', tm(String(m.reason ?? t('De kamer is gesloten.'))), true)
     })
     net.on('chat', (m) => {
       this.lobby.chat(String(m.from), String(m.text))
       if (this.mp?.playing) g.hud.chat(String(m.from), String(m.text))
     })
-    net.on('error', (m) => this.lobby.chat('', String(m.text), true))
+    net.on('error', (m) => this.lobby.chat('', tm(String(m.text)), true))
     net.on('disconnected', () => {
       // In a match: try to get back in; the server keeps the place for a moment.
       if (this.mp?.playing && this.net.token) {
@@ -317,8 +318,8 @@ export class Online {
       if (this.reconnectUntil) this.giveUp()
       this.forgetResume()
     })
-    net.on('peer_away', (m) => this.peerAway(String(m.id ?? ''), String(m.name ?? 'Iemand')))
-    net.on('peer_back', (m) => this.peerBack(String(m.id ?? ''), String(m.name ?? 'Iemand')))
+    net.on('peer_away', (m) => this.peerAway(String(m.id ?? ''), String(m.name ?? t('Iemand'))))
+    net.on('peer_back', (m) => this.peerBack(String(m.id ?? ''), String(m.name ?? t('Iemand'))))
     net.on('relay', (m) => {
       const data = m.data as PeerData | null
       const from = String(m.from ?? '')
@@ -337,11 +338,11 @@ export class Online {
     this.reconnectUntil = Date.now() + RECONNECT_FOR
     // The match stands still here (and the others wait for this player meanwhile).
     this.away.add(this.net.id)
-    this.showWaiting([], 'Verbinding met de server verbroken — opnieuw verbinden…')
+    this.showWaiting([], t('Verbinding met de server verbroken — opnieuw verbinden…'))
     const attempt = () => {
       if (!this.reconnectUntil) return
       if (Date.now() > this.reconnectUntil) return this.giveUp()
-      this.net.connect(this.g.settings.name || 'Speler', this.net.token).catch(() => {
+      this.net.connect(this.g.settings.name || t('Speler'), this.net.token).catch(() => {
         this.reconnectTimer = window.setTimeout(attempt, 2000)
       })
     }
@@ -365,7 +366,7 @@ export class Online {
     }
     this.leaveRoom()
     this.lobby.setConnected(false)
-    this.lobby.setStatus('De verbinding met de server is verbroken. Probeer opnieuw te verbinden.')
+    this.lobby.setStatus(t('De verbinding met de server is verbroken. Probeer opnieuw te verbinden.'))
   }
 
   /** Back in after a lost connection, in the same place. */
@@ -394,21 +395,21 @@ export class Online {
       this.setAway(this.net.id, false)
     } else this.showWaiting([])
     this.restartVoice(others)
-    this.g.hud.chat('', 'Weer verbonden.')
+    this.g.hud.chat('', t('Weer verbonden.'))
   }
 
   private peerAway(id: string, name: string): void {
     const mp = this.mp
     if (!mp?.playing) return
-    this.g.hud.chat('', `${name} is de verbinding kwijt — even wachten…`)
+    this.g.hud.chat('', t('{name} is de verbinding kwijt — even wachten…', { name }))
     if (mp.role === 'host') this.setAway(id, true)
-    else if (id === mp.seats[0]) this.showWaiting([], `Wachten op ${name} (verbinding kwijt)…`)
+    else if (id === mp.seats[0]) this.showWaiting([], t('Wachten op {name} (verbinding kwijt)…', { name }))
   }
 
   private peerBack(id: string, name: string): void {
     const mp = this.mp
     if (!mp?.playing) return
-    this.g.hud.chat('', `${name} is terug.`)
+    this.g.hud.chat('', t('{name} is terug.', { name }))
     this.links?.drop(id)
     if (mp.role === 'host') {
       this.links?.connect([id])
@@ -459,14 +460,14 @@ export class Online {
     const name = this.g.settings.name
     if (!name) return
     this.net.token = saved.token
-    this.lobby.setStatus('Terug naar de wedstrijd…')
+    this.lobby.setStatus(t('Terug naar de wedstrijd…'))
     this.net.connect(name, saved.token).catch(() => this.forgetResume())
   }
 
   /* ------------------------------------------------------------------ looking away */
 
   private showWaiting(names: string[], text = ''): void {
-    const line = text || (names.length ? `Pauze — ${names.join(' en ')} ${names.length === 1 ? 'is' : 'zijn'} even weg` : '')
+    const line = text || (names.length ? t(names.length === 1 ? 'Pauze — {names} is even weg' : 'Pauze — {names} zijn even weg', { names: names.reduce((a, b) => t('{a} en {b}', { a, b })) }) : '')
     this.waitingBox.style.display = line ? 'block' : 'none'
     this.waitingBox.textContent = line
   }
@@ -477,7 +478,7 @@ export class Online {
     if (!mp?.playing || mp.role !== 'host') return
     if (on && mp.seats.includes(id) && !mp.left.has(id)) this.away.add(id)
     else this.away.delete(id)
-    const names = [...this.away].map((a) => mp.room.members.find((p) => p.id === a)?.name ?? 'Iemand')
+    const names = [...this.away].map((a) => mp.room.members.find((p) => p.id === a)?.name ?? t('Iemand'))
     this.showWaiting(names)
     // By the server, not the direct connection: this message must not get lost.
     this.net.relay({ pz: names })
@@ -502,7 +503,7 @@ export class Online {
 
   private peerLeft(id: string, name: string): void {
     const g = this.g
-    this.lobby.chat('', `${name} heeft de kamer verlaten.`, true)
+    this.lobby.chat('', t('{name} heeft de kamer verlaten.', { name }), true)
     const mp = this.mp
     if (!mp?.playing) return
     // With three or four (teams, or together): the others play on and the computer takes over that
@@ -512,7 +513,7 @@ export class Online {
     // Tennis or padel: the computer takes over that player, as long as someone is left to play with.
     if (this.racket.current?.online && mp.seats.slice(1).some((s) => !mp.left.has(s))) {
       this.racket.dropPlayer(id)
-      g.hud.chat('', `${name} is weg — de computer neemt die speler over.`)
+      g.hud.chat('', t('{name} is weg — de computer neemt die speler over.', { name }))
       return
     }
     const guestsLeft = mp.seats.slice(1).filter((s) => !mp.left.has(s)).length
@@ -520,7 +521,7 @@ export class Online {
       const k = mp.seats.indexOf(id) - 1
       if (mp.role === 'host' && g.match.others[k]) g.match.others[k].controlled = -1
       this.remotes.delete(id)
-      g.hud.chat('', `${name} is weg — de computer neemt die speler over.`)
+      g.hud.chat('', t('{name} is weg — de computer neemt die speler over.', { name }))
       return
     }
     this.end()
@@ -632,7 +633,7 @@ export class Online {
       g.hud.setMic(this.voice?.micOn ?? false)
       this.racket.beginOnline(room, role)
       const peers = room.members.filter((m) => m.id !== this.net.id).map((m) => m.name)
-      g.hud.chat('', `${room.game === 'tennis' ? 'Tennis' : 'Padel'} met ${peers.length ? peers.join(', ') : 'je medespeler'} — Enter om te chatten`)
+      g.hud.chat('', t('{sport} met {names} — Enter om te chatten', { sport: room.game === 'tennis' ? t('Tennis') : t('Padel'), names: peers.length ? peers.join(', ') : t('je medespeler') }))
       if (role === 'host') reportEvent({ type: 'mp_start', multiplayer: room.mode })
       return
     }
@@ -646,7 +647,7 @@ export class Online {
       g.hud.setHomeName(teamShort(room.members, 0))
       match.setOpponent({ ...OPPONENTS.leeuwen, name: teamName(room.members, 1), short: teamShort(room.members, 1) })
       g.hud.setAwayName(teamShort(room.members, 1))
-      g.hud.levelText = room.mode === 'duo' ? lineup(room).toUpperCase() : 'TEGEN ELKAAR'
+      g.hud.levelText = room.mode === 'duo' ? lineup(room).toUpperCase() : t('TEGEN ELKAAR')
       g.rebuildWorld(match.opponent)
     }
     match.difficulty = people ? VERSUS : DIFFICULTIES[room.difficulty]
@@ -681,7 +682,7 @@ export class Online {
     g.closeMenu()
     this.rememberResume()
     const peers = room.members.filter((m) => m.id !== this.net.id).map((m) => m.name)
-    g.hud.chat('', `Wedstrijd met ${peers.length ? peers.join(', ') : 'je medespeler'} — Enter om te chatten`)
+    g.hud.chat('', t('Wedstrijd met {names} — Enter om te chatten', { names: peers.length ? peers.join(', ') : t('je medespeler') }))
     if (role === 'host') reportEvent({ type: 'mp_start', mode: room.game, category: room.category, difficulty: room.difficulty, opponent: room.opponent, multiplayer: room.mode })
   }
 

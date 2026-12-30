@@ -6,6 +6,7 @@
  */
 import type { Player } from './types'
 import { skillsOf } from './skills'
+import { t } from '../i18n/i18n'
 
 export type DifficultyId = 'easy' | 'normal' | 'hard'
 
@@ -60,8 +61,8 @@ export interface Difficulty {
 export const DIFFICULTIES: Record<DifficultyId, Difficulty> = {
   easy: {
     id: 'easy',
-    label: 'Makkelijk',
-    blurb: 'Tragere tegenstanders, zwakke tackles, slordige schoten',
+    label: t('Makkelijk'),
+    blurb: t('Tragere tegenstanders, zwakke tackles, slordige schoten'),
     speed: 0.84,
     tackleReach: 0.9,
     tackleChance: 0.18,
@@ -83,8 +84,8 @@ export const DIFFICULTIES: Record<DifficultyId, Difficulty> = {
   },
   normal: {
     id: 'normal',
-    label: 'Normaal',
-    blurb: 'Een eerlijke wedstrijd, net iets pittiger dan makkelijk',
+    label: t('Normaal'),
+    blurb: t('Een eerlijke wedstrijd, net iets pittiger dan makkelijk'),
     speed: 0.87,
     tackleReach: 0.92,
     tackleChance: 0.25,
@@ -106,8 +107,8 @@ export const DIFFICULTIES: Record<DifficultyId, Difficulty> = {
   },
   hard: {
     id: 'hard',
-    label: 'Moeilijk',
-    blurb: 'Sterke tegenstanders die goed samenspelen',
+    label: t('Moeilijk'),
+    blurb: t('Sterke tegenstanders die goed samenspelen'),
     speed: 0.93,
     tackleReach: 0.96,
     tackleChance: 0.4,
@@ -134,7 +135,7 @@ export const DIFFICULTIES: Record<DifficultyId, Difficulty> = {
  */
 export const FULL_STRENGTH: Difficulty = {
   id: 'hard',
-  label: 'Volle sterkte',
+  label: t('Volle sterkte'),
   blurb: '',
   speed: 1,
   tackleReach: 1.02,
@@ -163,7 +164,7 @@ export const FULL_STRENGTH: Difficulty = {
  */
 export const TEAMMATE: Difficulty = {
   ...FULL_STRENGTH,
-  label: 'Ploegmaat',
+  label: t('Ploegmaat'),
   tackleReach: 0.98,
   tackleChance: 0.6,
   tackleCooldown: 0.45,

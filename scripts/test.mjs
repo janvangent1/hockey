@@ -4,6 +4,7 @@
  * so CI (and `npm test`) stops there.
  */
 import { createServer } from 'vite'
+import { checkLanguages } from './i18n-check.mjs'
 
 const server = await createServer({
   logLevel: 'error',
@@ -19,10 +20,10 @@ try {
     ['tennis en padel', '/src/racket/racktest.ts', 'runRacketTests'],
     ['toernooi, statistieken en tactiek', '/src/game/gametest.ts', 'runGameTests'],
   ]
+  suites.push(['talen', checkLanguages])
   for (const [label, path, fn] of suites) {
     const started = Date.now()
-    const mod = await server.ssrLoadModule(path)
-    const result = mod[fn]()
+    const result = typeof path === 'function' ? await path(server) : (await server.ssrLoadModule(path))[fn]()
     const ms = Date.now() - started
     if (result.length) {
       console.log(`✗ ${label}: ${result.length} mislukt (${ms} ms)`)

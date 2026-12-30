@@ -53,7 +53,7 @@ export interface Game {
   swallowButtons(actions: InputActions): InputActions
   /** The buttons held now must not count (a replay was skipped, a sheet closed). */
   swallowNow(): void
-  /** New things in the scene: compile their graphics in the background (see main.ts). */
+  /** New things in the scene: compile their graphics in the background (see render/stage.ts). */
   warmUp(): void
   /** Album stickers earned: the new ones go in and are shown. Returns the new ones. */
   earn(ids: readonly string[]): string[]

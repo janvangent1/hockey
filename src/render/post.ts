@@ -279,7 +279,7 @@ export class Post {
     if (this.chain && needsChain && this.canFreeOutput()) freeOutputTarget(this.renderer)
   }
 
-  /** May the renderer's output target go now (not while programs are prepared into it, main.ts)? */
+  /** May the renderer's output target go now (not while programs are prepared into it, stage.ts)? */
   canFreeOutput: () => boolean = () => true
 
   /** The passes are a separate download, fetched the first time one is needed. */

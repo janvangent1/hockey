@@ -1,7 +1,9 @@
+import { esc } from './escape'
 import type { Match } from '../sim/match'
 import { possessionPct, type PlayerReport, type StatsSummary, type TeamStats } from '../sim/stats'
 import { sticker } from '../game/album'
 import { stickerHtml } from './album-view'
+import { decimal, t as tr } from '../i18n/i18n'
 
 /**
  * The full-time screen: the score, who scored, the match statistics side by side and the player of
@@ -22,7 +24,6 @@ export interface FullTimeOptions {
   position?: { name: string; mark: number } | null
 }
 
-const esc = (text: string): string => text.replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c] ?? c)
 
 export class FullTime {
   private shown = false
@@ -52,14 +53,14 @@ export class FullTime {
     const home = match.teamName(0)
     const away = match.teamName(1)
     const so = match.shootoutScore
-    const sub = so ? `Shoot-out ${so[0]}–${so[1]} · ${so[0] > so[1] ? home : away} wint` : ''
+    const sub = so ? tr('Shoot-out {score} · {team} wint', { score: `${so[0]}–${so[1]}`, team: so[0] > so[1] ? home : away }) : ''
     const [p0, p1] = possessionPct(s.team)
     const row = (label: string, a: number | string, b: number | string, bar?: [number, number]) =>
-      `<div class="ftrow"><span class="v">${a}</span><span class="lbl">${label}${bar ? `<span class="ftbar"><i style="width:${bar[0]}%"></i><i style="width:${bar[1]}%"></i></span>` : ''}</span><span class="v r">${b}</span></div>`
+      `<div class="ftrow"><span class="v">${esc(a)}</span><span class="lbl">${label}${bar ? `<span class="ftbar"><i style="width:${Number(bar[0])}%"></i><i style="width:${Number(bar[1])}%"></i></span>` : ''}</span><span class="v r">${esc(b)}</span></div>`
     const passes = (t: TeamStats) => `${t.passesDone}/${t.passes}`
     const [a, b] = s.team
     const mom = s.mom
-      ? `<div class="ftmom"><div class="num ${s.mom.team === 1 ? 'away' : ''}">${s.mom.number}</div><div><small>Speler van de wedstrijd</small><b>${esc(s.mom.name)}</b><span>${esc(s.mom.team === 0 ? home : away)}${s.mom.why ? ` · ${esc(s.mom.why)}` : ''}</span></div></div>`
+      ? `<div class="ftmom"><div class="num ${s.mom.team === 1 ? 'away' : ''}">${esc(s.mom.number)}</div><div><small>${tr('Speler van de wedstrijd')}</small><b>${esc(s.mom.name)}</b><span>${esc(s.mom.team === 0 ? home : away)}${s.mom.why ? ` · ${esc(s.mom.why)}` : ''}</span></div></div>`
       : ''
     const buttons = [
       opts.next ? `<button class="primary" data-ft="next">${esc(opts.next)}</button>` : '',
@@ -67,37 +68,37 @@ export class FullTime {
       `<button class="secondary" data-ft="menu">Menu</button>`,
     ].join('')
     this.el.innerHTML = `
-      <h2>Einde wedstrijd</h2>
-      <div class="ftscore"><span class="t a">${esc(home)}</span><span class="n">${match.score[0]} – ${match.score[1]}</span><span class="t">${esc(away)}</span></div>
+      <h2>${tr('Einde wedstrijd')}</h2>
+      <div class="ftscore"><span class="t a">${esc(home)}</span><span class="n">${esc(match.score[0])} – ${esc(match.score[1])}</span><span class="t">${esc(away)}</span></div>
       <div class="ftsub">${esc(sub)}</div>
       <div class="ftscorers"><div>${s.scorers[0].map(esc).join(', ')}</div><div>${s.scorers[1].map(esc).join(', ')}</div></div>
-      ${row('Balbezit', `${p0}%`, `${p1}%`, [p0, p1])}
-      ${row('Schoten', a.shots, b.shots)}
-      ${row('Op doel', a.onTarget, b.onTarget)}
-      ${row('Passes aangekomen', passes(a), passes(b))}
-      ${row('Balwinst', a.steals, b.steals)}
-      ${row('Strafcorners', a.corners, b.corners)}
-      ${row('Reddingen', a.saves, b.saves)}
+      ${row(tr('Balbezit'), `${p0}%`, `${p1}%`, [p0, p1])}
+      ${row(tr('Schoten'), a.shots, b.shots)}
+      ${row(tr('Op doel'), a.onTarget, b.onTarget)}
+      ${row(tr('Passes aangekomen'), passes(a), passes(b))}
+      ${row(tr('Balwinst'), a.steals, b.steals)}
+      ${row(tr('Strafcorners'), a.corners, b.corners)}
+      ${row(tr('Reddingen'), a.saves, b.saves)}
       ${mom}
       ${opts.report ? this.report(opts.report, opts.position ?? null) : ''}
       ${opts.extra ? `<div class="ftextra">${esc(opts.extra)}</div>` : ''}
       ${this.stickers(opts.stickers ?? [])}
       <div class="actions">${buttons}</div>
-      <div class="fthint">${opts.next ? 'Enter: verder' : opts.again ? 'Enter: opnieuw spelen' : ''}</div>`
+      <div class="fthint">${opts.next ? tr('Enter: verder') : opts.again ? tr('Enter: opnieuw spelen') : ''}</div>`
     this.el.classList.add('show')
     this.shown = true
   }
 
   private report(r: PlayerReport, position: { name: string; mark: number } | null): string {
-    const mark = String(r.grade).replace('.', ',')
-    const pos = position ? `<span class="pos">Positiespel als ${esc(position.name.toLowerCase())}: ${String(position.mark).replace('.', ',')}/10</span>` : ''
-    return `<div class="ftreport"><div class="grade">${mark}<small>/10</small></div><div><small>Jouw wedstrijd · ${esc(r.name)}</small><b>${r.notes.map(esc).join(' · ')}</b>${pos}<span>${esc(r.advice)}</span></div></div>`
+    const mark = decimal(r.grade)
+    const pos = position ? `<span class="pos">${tr('Positiespel als {pos}: {mark}/10', { pos: esc(position.name.toLowerCase()), mark: decimal(position.mark) })}</span>` : ''
+    return `<div class="ftreport"><div class="grade">${mark}<small>/10</small></div><div><small>${tr('Jouw wedstrijd · {name}', { name: esc(r.name) })}</small><b>${r.notes.map(esc).join(' · ')}</b>${pos}<span>${esc(r.advice)}</span></div></div>`
   }
 
   private stickers(ids: readonly string[]): string {
     const list = ids.flatMap((id) => sticker(id) ?? [])
     if (!list.length) return ''
-    return `<div class="ftstickers"><small>${list.length === 1 ? 'Nieuwe sticker!' : `${list.length} nieuwe stickers!`}</small><div class="stks">${list.map((s) => stickerHtml(s, true)).join('')}</div></div>`
+    return `<div class="ftstickers"><small>${list.length === 1 ? tr('Nieuwe sticker!') : tr('{n} nieuwe stickers!', { n: list.length })}</small><div class="stks">${list.map((s) => stickerHtml(s, true)).join('')}</div></div>`
   }
 
   hide(): void {

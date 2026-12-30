@@ -90,7 +90,7 @@ export function nextLevel(results: Map<number, number>, last: number, b: Bounds)
 const NO_HELP = 0.92
 /**
  * The best level measured when a level two or more lower took about as long, else null: then it is not the
- * drawing that takes the time (or the browser can't time it, as Firefox before cardDone in main.ts
+ * drawing that takes the time (or the browser can't time it, as Firefox before cardDone in startcheck.ts
  * read back a pixel), and going on down would only make the picture poor for nothing. The automatic
  * quality still steps down in the match if play really is slow.
  */

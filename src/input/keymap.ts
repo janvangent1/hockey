@@ -1,3 +1,5 @@
+import { t } from '../i18n/i18n'
+
 /**
  * Which keys do what on the keyboard. Keys are stored by physical position (event.code), so a
  * choice works the same on AZERTY and QWERTY. Each action has a main key and sometimes a second
@@ -10,16 +12,16 @@ export type KeyAction = 'up' | 'down' | 'left' | 'right' | 'sprint' | 'pass' | '
 export type Bindings = Record<KeyAction, string[]>
 
 export const KEY_ACTIONS: { id: KeyAction; label: string }[] = [
-  { id: 'up', label: 'Vooruit' },
-  { id: 'down', label: 'Achteruit' },
-  { id: 'left', label: 'Links' },
-  { id: 'right', label: 'Rechts' },
-  { id: 'sprint', label: 'Sprinten' },
-  { id: 'pass', label: 'Over de grond (pass / schot)' },
-  { id: 'lift', label: 'Door de lucht' },
-  { id: 'tackle', label: 'Tackelen' },
-  { id: 'switch', label: 'Andere speler' },
-  { id: 'camera', label: 'Camera' },
+  { id: 'up', label: t('Vooruit') },
+  { id: 'down', label: t('Achteruit') },
+  { id: 'left', label: t('Links') },
+  { id: 'right', label: t('Rechts') },
+  { id: 'sprint', label: t('Sprinten') },
+  { id: 'pass', label: t('Over de grond (pass / schot)') },
+  { id: 'lift', label: t('Door de lucht') },
+  { id: 'tackle', label: t('Tackelen') },
+  { id: 'switch', label: t('Andere speler') },
+  { id: 'camera', label: t('Camera') },
 ]
 
 export const DEFAULT_BINDINGS: Bindings = {
@@ -115,15 +117,15 @@ export function cleanBindings(text: string | null): Bindings {
 }
 
 const NAMES: Record<string, string> = {
-  Space: 'Spatie',
+  Space: t('Spatie'),
   ArrowUp: '↑',
   ArrowDown: '↓',
   ArrowLeft: '←',
   ArrowRight: '→',
-  ShiftLeft: 'Shift',
-  ShiftRight: 'Shift rechts',
+  ShiftLeft: t('Shift'),
+  ShiftRight: t('Shift rechts'),
   ControlLeft: 'Ctrl',
-  ControlRight: 'Ctrl rechts',
+  ControlRight: t('Ctrl rechts'),
   AltLeft: 'Alt',
   AltRight: 'Alt Gr',
   Tab: 'Tab',

@@ -1,3 +1,4 @@
+import { store } from './game/storage'
 import './style.css'
 import * as THREE from 'three'
 import { MatchCamera } from './camera/cameras'
@@ -6,32 +7,25 @@ import { TouchControls, attachPinchZoom, isTouchDevice } from './input/touch'
 import { Haptics } from './input/haptics'
 import { AutoFullscreen } from './input/fullscreen'
 import type { Bindings } from './input/keymap'
-import { Hud, keyLetter, type MenuTab } from './render/hud'
+import { Hud, keyLetter } from './render/hud'
 import { Actors } from './render/actors'
-import { OWN_SHADOW } from './render/shadowproxy'
 import { simplifying } from './render/simplify'
-import { buildWorld, type World } from './render/world'
-import { AutoQuality, LAMBERT_LEVEL, LITE_LEVEL, MAX_QUALITY_LEVEL, NO_SHADOW_LEVEL, PIXEL_SCALE, ultraCost, ultraPixelRatio } from './render/quality'
-import { loadProps, setPropsLevel } from './render/props'
+import { AutoQuality, LAMBERT_LEVEL, LITE_LEVEL, NO_SHADOW_LEVEL, PIXEL_SCALE, ultraCost, ultraPixelRatio } from './render/quality'
+import { setPropsLevel } from './render/props'
 import { Post } from './render/post'
-import { loadBodyTemplate, REALISTIC, type BodyTemplate } from './render/body'
 import { Sound } from './render/audio'
 import { Replay } from './render/replay'
 import { Announcer } from './render/announcer'
 import { fallBackToWebgl, GFX } from './render/gfx'
 import { drawingGpuName, firstQualityLevel, gpuKind } from './render/gpu'
-import { calibrate, describe, STEP_UP_COST } from './render/calibrate'
-import { LoadProgress } from './game/loading'
-import { setKeyLight, setPlayerLight } from './render/playerlight'
+import { setPlayerLight } from './render/playerlight'
 import { Match } from './sim/match'
 import { INTRO } from './sim/ceremony'
-import { DIFFICULTIES, DIFFICULTY_ORDER, VERSUS, type DifficultyId } from './sim/difficulty'
-import { OPPONENTS, OPPONENT_ORDER, type OpponentId, type OpponentTeam } from './sim/teams'
-import { MODE, setGameMode, type GameMode } from './sim/pitch'
-import { category, setCategory, type CategoryId } from './sim/category'
-import { setWeather, WEATHER, wetPitch, type WeatherId } from './sim/weather'
-import type { Tactic } from './sim/tactics'
-import { HOME_NAME, HOME_SHORT } from './sim/player'
+import { DIFFICULTIES } from './sim/difficulty'
+import { OPPONENTS } from './sim/teams'
+import { setGameMode } from './sim/pitch'
+import { setCategory } from './sim/category'
+import { setWeather, wetPitch } from './sim/weather'
 import { emptyActions, type InputActions } from './sim/types'
 import { reportEvent } from './net/net'
 import { Settings } from './game/settings'
@@ -43,27 +37,31 @@ import { Cup } from './game/cup'
 import { adviseGpu, PerfMeter } from './game/perf'
 import { aimWithMouse } from './game/mouse-aim'
 import { LobbyNotice } from './game/lobby-notice'
-import { FullTime } from './ui/fulltime'
-import { PeriodView } from './ui/period-view'
-import { ZoneIntro } from './ui/zone-intro'
 import { PositionZoneView } from './render/zone'
-import { POSITION_NAME, PositionCoach } from './sim/position-coach'
 import { KeysView } from './ui/keys-view'
 import { AlbumView, StickerToast } from './ui/album-view'
 import { fixSources, LocalPlay } from './game/local-play'
-import { Album, MatchWatch, stickersForGoals, type MatchFacts } from './game/album'
+import { Album } from './game/album'
 import { Tips } from './game/tips'
-import { playerReport, type PlayerReport } from './sim/stats'
 import { Learn } from './game/learn'
-import { teamShape } from './sim/player'
-import { parkedRoles } from './sim/squad'
 import { LineupCard } from './ui/lineup'
-import { GLOW, loadGlowFlag } from './render/glow'
+import { GLOW } from './render/glow'
+
+import { Menu } from './game/menu'
+import { MatchEnd } from './game/match-end'
+import { Startup } from './game/startup'
+import { Stage } from './render/stage'
+import { StillPicture } from './render/still'
+import { StartCheck } from './render/startcheck'
+import { rememberLanguage, t as tr } from './i18n/i18n'
 
 /*
- * The game's start: the renderer, the scene, the match and the menu, and the frame loop. The modes
- * live in src/game: online play (online.ts), tennis and padel (racket-mode.ts), the trainings
- * (training.ts) and the tournament (cup.ts).
+ * The game's start: it builds the renderer, the scene, the match and the menu and ties them together,
+ * and runs the frame loop. What the parts do is elsewhere:
+ *  - src/game: the menu (menu.ts), loading (startup.ts), what follows a match (match-end.ts), online
+ *    play (online.ts), tennis and padel (racket-mode.ts), the trainings (training.ts), the
+ *    tournament (cup.ts);
+ *  - src/render: the stadium and preparing what is drawn (stage.ts), the start check (startcheck.ts).
  */
 
 const STEP = 1 / 60
@@ -86,22 +84,22 @@ const TEST_SITE = import.meta.env.DEV || /^(devhockey\.|localhost$|127\.0\.0\.1$
 const debug: { cam: number[] | null; timeScale: number } = { cam: null, timeScale: 1 }
 
 const hud = new Hud(app, {
-  onSelect: (id) => select(id),
-  onOpponent: (id) => selectOpponent(id),
+  onSelect: (id) => menu.select(id),
+  onOpponent: (id) => menu.selectOpponent(id),
   onMode: (mode) => {
-    selectMode(mode)
+    menu.selectMode(mode)
     // Choosing Fluo shows the news with the poster of the real tournament.
     if (mode === 'glow' && GLOW.chosen) hud.showGlowNews()
   },
-  onCategory: (id) => selectCategory(id),
-  onTraining: () => startTraining(),
+  onCategory: (id) => menu.selectCategory(id),
+  onTraining: () => menu.startTraining(),
   onPause: () => {
-    if (g.menuMode === null) openPause()
+    if (g.menuMode === null) menu.openPause()
   },
   // Paused: "Opnieuw beginnen" (the same thing again). Start menu: "Start wedstrijd" is a match,
   // also after a training or "Leer spelen".
-  onStart: () => (g.menuMode === 'pause' ? restartFromMenu() : startFromMenu()),
-  onResume: () => resume(),
+  onStart: () => (g.menuMode === 'pause' ? menu.restart() : menu.startChosen()),
+  onResume: () => menu.resume(),
   onMultiplayer: () => online.open(),
   onLeaveMultiplayer: () => online.leave(),
   onMic: () => void online.toggleMic(),
@@ -118,10 +116,10 @@ const hud = new Hud(app, {
     hud.selectRacketAuto(on)
     racket.current?.game.setAutoRun(racket.current.game.meIndex, on)
   },
-  onRacketResume: () => resume(),
+  onRacketResume: () => menu.resume(),
   onRacketQuit: () => (online.playing ? online.leave() : racket.quit()),
-  onTactic: (t) => selectTactic(t),
-  onWeather: (id) => selectWeather(id),
+  onTactic: (t) => menu.selectTactic(t),
+  onWeather: (id) => menu.selectWeather(id),
   onShootout: (on) => {
     settings.shootout = on
     settings.save()
@@ -131,6 +129,14 @@ const hud = new Hud(app, {
   onTrainingTab: () => training.render(),
   onKeys: () => keysView.show(settings.bindings),
   onAlbum: () => albumView.show(),
+  // Every text is made while the game loads: open it again in the other language.
+  onLanguage: (lang) => {
+    rememberLanguage(lang)
+    const url = new URL(location.href)
+    url.searchParams.delete('taal')
+    if (url.href === location.href) location.reload()
+    else location.replace(url)
+  },
   // Only remember it: rebuilding the list while it is in use would undo the choice.
   onMyRole: (role) => {
     settings.myRole = role
@@ -143,7 +149,7 @@ const hud = new Hud(app, {
     learn.start(match)
   },
   // After (part of) "Leer spelen" the match sheet, so "Start wedstrijd" is right there.
-  onMainMenu: () => showStart(learn.active ? 'match' : match.training ? 'training' : cup.playing ? 'tournament' : 'match'),
+  onMainMenu: () => menu.showStart(learn.active ? 'match' : match.training ? 'training' : cup.playing ? 'tournament' : 'match'),
   onLocal: (mode) => {
     local.mode = mode
     showLocal()
@@ -161,81 +167,6 @@ const canvas = hud.canvas()
 const vignette = document.createElement('div')
 vignette.className = 'vignette'
 canvas.insertAdjacentElement('afterend', vignette)
-/*
- * A still of the last picture, over the 3D view and under the vignette and the menu: up while the
- * start check switches levels behind it (resolution, shadows, a rebuilt stadium: the picture jumped
- * at each switch) and while the realistic scenery replaces the simpler one, then faded out once the
- * new picture is on screen (style.css). Copied from the canvas straight after a picture was drawn,
- * in the same task: later the browser may have handed that picture on and cleared it. Its memory
- * (the canvas's own size, e.g. 31 MB at ultra at 3440x1440) is given back once it has faded.
- */
-const still = document.createElement('canvas')
-still.className = 'still'
-canvas.insertAdjacentElement('afterend', still)
-let stillUp = false
-let stillFree = 0
-/** A picture has been drawn (before that the view is empty: nothing to keep). */
-let drawnOnce = false
-/** Put up a still of the picture just drawn; false when none could be taken. */
-function showStill(): boolean {
-  if (!drawnOnce) return false
-  try {
-    window.clearTimeout(stillFree)
-    if (still.width !== canvas.width || still.height !== canvas.height) {
-      still.width = canvas.width
-      still.height = canvas.height
-    }
-    const ctx = still.getContext('2d')
-    if (!ctx) return false
-    ctx.drawImage(canvas, 0, 0)
-  } catch (err) {
-    console.warn('No still of the picture; the view shows what is drawn meanwhile.', err)
-    return false
-  }
-  still.classList.add('on')
-  stillUp = true
-  return true
-}
-function hideStill(): void {
-  if (!stillUp) return
-  stillUp = false
-  still.classList.remove('on')
-  stillFree = window.setTimeout(() => {
-    still.width = 0
-    still.height = 0
-  }, 800)
-}
-/** Waiting to run straight after the next picture, with a still of it up (see stillThen). */
-const stillWaiting: Array<() => void> = []
-let stillWaitUntil = 0
-/** The still put up for the scenery's rebuild goes once the new stadium has been drawn. */
-let uncoverWhenDrawn = false
-/**
- * Run `then` straight after the next picture with a still of it up; at once when nothing is on
- * screen yet, and without a still if no picture comes within half a second (programs prepared).
- */
-function stillThen(then: () => void): void {
-  if (!drawnOnce) return then()
-  stillWaiting.push(then)
-  stillWaitUntil = performance.now() + 500
-}
-/** Each picture, straight after it was drawn. */
-function afterPicture(): void {
-  if (!drawnOnce) {
-    // The first picture fades in over the one the page opened with (style.css), not all at once.
-    drawnOnce = true
-    canvas.classList.add('shown')
-    // The picture the page opened with (index.html) goes once the view covers it.
-    window.setTimeout(() => app.style.removeProperty('background'), 1000)
-  }
-  if (stillWaiting.length) {
-    showStill()
-    for (const then of stillWaiting.splice(0)) then()
-  } else if (uncoverWhenDrawn && !holdPicture()) {
-    uncoverWhenDrawn = false
-    hideStill()
-  }
-}
 // Computers with a separate graphics card: ask for that one rather than the chip built into the
 // processor (browsers on laptops with both otherwise often pick the weaker, energy-saving one).
 // WebGPU where the browser has it (chosen in boot.ts, see render/gfx.ts), otherwise WebGL. Both
@@ -259,239 +190,18 @@ renderer.shadowMap.enabled = true
 renderer.shadowMap.type = THREE.PCFShadowMap
 
 const scene = new THREE.Scene()
-let world: World = buildWorld(scene, OPPONENTS[settings.opponent])
-// The players' rim light and skin follow the stadium's key light (render/playerlight.ts).
-setKeyLight(scene)
-/*
- * The stadium's shadows on the turf, drawn once per stadium (render/groundshade.ts). Only after
- * the new stadium has been on screen once: the first picture of it uploads all of its geometry,
- * which, if the shadow picture did it, froze a built-in chip for over a second.
- */
-let shadeDue = true
-let shading = 0
-/** Settles when the stadium's shadows being drawn now are done (or given up). */
-let shadeDone: Promise<unknown> = Promise.resolve()
-function shadeGround(): void {
-  const w = world
-  shadeDue = false
-  shading++
-  shadeDone = rendererReady
-    .then(() => (w === world ? w.shadeGround(renderer) : false))
-    .then(() => {
-      if (sceneryIn && w === world) loading.part('scenery', 'shadows', 1)
-    })
-    .catch((err) => console.warn('No stadium shadows on the pitch.', err))
-    .finally(() => shading--)
-}
-/** Build the stadium (or hall) again, e.g. for another opponent's colours, the other field or the weather. */
-function rebuildWorld(opponent: OpponentTeam): void {
-  const old = world
-  old.dispose()
-  world = buildWorld(scene, opponent)
-  setKeyLight(scene)
-  shadeDue = true
-  world.setDetail(quality.level)
-  warmUp()
-  // Programs still being prepared for the old stadium upload its textures as they go, after it
-  // was taken down: those stayed on the card until the next rebuild (a second copy of the pitch's
-  // 4096 texture, 50 MB, when the realistic scenery arrived during the first one; the preparation
-  // for the new stadium also brought back the old sun's shadow map, 32 MB). Once the preparations
-  // running now are done (the new stadium's too), it is taken down once more, which frees
-  // whatever they put back.
-  void Promise.allSettled([...compiling]).then(() => old.dispose())
-}
-
-/*
- * New materials (another stadium, the player models, a tennis court) need their graphics programs
- * compiled before they can be drawn. Drawing straight away makes the browser wait for that, which
- * froze the page for a few seconds (e.g. switching between field and hall). Instead the programs
- * are compiled in the background (compileAsync) while the last picture stays on screen; the menu
- * keeps working meanwhile. At most a few seconds, in case the browser never says it is done.
- */
-let warming = 0
-let warmUntil = 0
-/** The program preparations still running (see rebuildWorld). */
-const compiling = new Set<Promise<unknown>>()
-function warmUp(): void {
-  // A second later: new bodies come in a few per frame (actors.ts), and the drone camera of the
-  // menu then shows each player as the model it will have.
-  drawAllAt = performance.now() + (loadingDone ? 1000 : 200)
-  restStarted = false
-  const r = renderer as unknown as { compileAsync?: Compile }
-  if (!r.compileAsync) return
-  warming++
-  warmUntil = performance.now() + 6000
-  // (Through the renderer's own output target, which render/post.ts frees again once no
-  // preparation is running: canFreeOutput below.)
-  // Not while the old stadium's shadows are still being drawn: those prepare programs for a picture
-  // of their own, and what they freed when the stadium changed (the hall chosen within a second or
-  // two of loading, on a slow or busy computer) was still in use here: some thirty programs
-  // failed, and the old stadium stayed on the screen.
-  // While loading (WebGPU), everything at once, once the bodies are in: nothing is drawn meanwhile,
-  // and the picture with everything (drawEverything) can follow straight away.
-  const all = GFX.webgpu && !loadingDone && sceneryIn && REALISTIC
-  if (all) restStarted = true
-  const round = all ? ++restRound : 0
-  if (all) {
-    restDone = false
-    restUntil = performance.now() + 12000
-    warmUntil = performance.now() + 12000
-    // The shadows on the pitch first, while the bodies come in (never beside a preparation: the
-    // picture stayed black).
-    if (shadeDue && compiling.size === 0) shadeGround()
-  }
-  const prepare = async () => {
-    if (!all) return r.compileAsync!(scene, camera.camera, null, counter())
-    const until = performance.now() + 2000
-    // (A few frames in a row: the bodies follow the models, the low-poly ones the level.)
-    for (let calm = 0; calm < 4 && performance.now() < until && round === restRound; calm = actors.busy ? 0 : calm + 1) await new Promise((done) => requestAnimationFrame(done))
-    // Another preparation was asked for meanwhile (the low-poly models): it does all of this.
-    if (round !== restRound) return
-    const undo = revealAll(false)
-    try {
-      return r.compileAsync!(scene, camera.camera, null, counter())
-    } finally {
-      undo()
-    }
-  }
-  const job = shading > 0 ? shadeDone.then(prepare) : prepare()
-  compiling.add(job)
-  job
-    .catch(() => {})
-    .finally(() => {
-      if (all && round === restRound) restDone = true
-      warming = Math.max(0, warming - 1)
-      compiling.delete(job)
-    })
-}
-/** three's compileAsync; WebGPU's also says how many programs it has made of how many (WebGL's doesn't). */
-type Compile = (s: THREE.Object3D, c: THREE.Camera, target?: null, progress?: (e: ProgressEvent) => void) => Promise<unknown>
-/** Programs made and to make by each preparation while loading, for the loading line: [made, of]. */
-const preparations: Array<[number, number]> = []
-/** The preparations from here on count (the ones for the realistic scenery and after). */
-let countFrom = 0
-/** A preparation's counter (none once loading is over). */
-function counter(): ((e: ProgressEvent) => void) | undefined {
-  if (loadingDone) return undefined
-  const count: [number, number] = [0, 0]
-  preparations.push(count)
-  return (e) => {
-    count[0] = e.loaded
-    count[1] = e.total
-  }
-}
-/** The share of the programs counted so far that have been made. */
-function preparedFraction(): number {
-  let made = 0
-  let of = 0
-  for (let i = countFrom; i < preparations.length; i++) {
-    made += preparations[i][0]
-    of += preparations[i][1]
-  }
-  return of > 0 ? made / of : 0
-}
-/** Still compiling: skip drawing this frame (the last picture stays). */
-const holdPicture = (): boolean => performance.now() < waitScenery || (warming > 0 && performance.now() < warmUntil)
-/**
- * Until then (ms) nothing is drawn or prepared: the realistic scenery is on its way, and the simpler
- * stadium it replaces took a third of all programs (WebGPU). The page shows the picture it opened with
- * (index.html). 0: not waiting (any more).
- */
-let waitScenery = 0
-
-/*
- * compileAsync only prepares what the camera sees right now, for the screen: not what is hidden
- * (the players' close-up parts, the tunnel, the celebration), not what lies behind the camera, not
- * the shadow pass, and under WebGPU not for the effect chain's own picture either. All of that was
- * still prepared on first sight, mostly as the teams walk out: a freeze of up to a second at the
- * start of every first match (seconds on a built-in graphics chip). So once things are loaded, at
- * a moment play is stopped (the menu, a stoppage), one picture is drawn with everything visible
- * and nothing culled, and straight after it the real picture, in the same frame: the screen only
- * ever shows the real one. That one frame is slow, behind the menu, instead of the match start.
- */
-let drawAllAt = Infinity
-/** Show everything, cull nothing (and let every body cast its own shadow): returns the undo. */
-function revealAll(casters: boolean): () => void {
-  const shown: THREE.Object3D[] = []
-  const culled: THREE.Object3D[] = []
-  const casting: THREE.Object3D[] = []
-  scene.traverse((o) => {
-    // (Not a lamp that is off, world.ts: with one lamp more, every program is another one.)
-    if (!o.visible && !(o as THREE.Light).isLight) {
-      shown.push(o)
-      o.visible = true
-    }
-    if (o.frustumCulled) {
-      culled.push(o)
-      o.frustumCulled = false
-    }
-    // Far players cast their shadow through a stand-in (shadowproxy.ts); close up the pieces of
-    // their own bodies do: prepare that shadow pass too (not the brows and lashes, which never do).
-    if (casters && o.userData[OWN_SHADOW] && !o.castShadow) {
-      casting.push(o)
-      o.castShadow = true
-    }
-  })
-  return () => {
-    for (const o of shown) o.visible = false
-    for (const o of culled) o.frustumCulled = true
-    for (const o of casting) o.castShadow = false
-  }
-}
-/*
- * Before that one picture, the programs of everything it draws are prepared in the background
- * (compileAsync with everything shown), while the game goes on drawing: otherwise the picture made
- * some 20 of them on the spot (1.6 s of standstill at 3440x1440, then over a second more while
- * the card built them). The picture then only adds the shadow pass, whose programs the players
- * share (render/gfx.ts). It waits for that preparation, at most a few seconds.
- */
-let restRound = 0
-let restStarted = false
-let restDone = false
-let restUntil = 0
-function prepareRest(): void {
-  restStarted = true
-  restDone = true
-  const r = renderer as unknown as { compileAsync?: Compile }
-  if (!r.compileAsync) return
-  restDone = false
-  restUntil = performance.now() + 8000
-  const round = ++restRound
-  const undo = revealAll(false)
-  let job: Promise<unknown>
-  try {
-    // (What to draw is taken at once; only the programs are made later.)
-    job = r.compileAsync(scene, camera.camera, null, counter())
-  } finally {
-    undo()
-  }
-  compiling.add(job)
-  job
-    .catch(() => {})
-    .finally(() => {
-      compiling.delete(job)
-      if (round === restRound) restDone = true
-    })
-}
-/** Time for the picture with everything (prepared first, see `prepareRest`)? */
-function everythingDue(now: number): boolean {
-  if (now < drawAllAt || (!loadingDone && actors.busy) || inPlay() || match.introAt >= 0) return false
-  if (!restStarted) prepareRest()
-  return restDone || now >= restUntil
-}
-function drawEverything(): void {
-  drawAllAt = Infinity
-  restStarted = false
-  const undo = revealAll(true)
-  try {
-    post.render()
-  } catch (err) {
-    console.warn('Preparing everything for drawing failed; it is prepared on first sight instead.', err)
-  } finally {
-    undo()
-    if (sceneryIn) loading.part('scenery', 'everything', 1)
-  }
-}
+const camera = new MatchCamera()
+/** The stadium, and preparing what is drawn (render/stage.ts). */
+const stage = new Stage(renderer, scene, rendererReady, OPPONENTS[settings.opponent], {
+  camera: camera.camera,
+  busy: () => actors.busy,
+  level: () => quality.level,
+  calm: () => !inPlay() && match.introAt < 0,
+  render: () => post.render(),
+  part: (part, fraction) => startup.part('scenery', part, fraction),
+})
+/** The last picture, over the view while something is switched behind it (render/still.ts). */
+const still = new StillPicture(app, canvas, () => stage.holdPicture())
 const match = new Match()
 match.difficulty = DIFFICULTIES[settings.difficulty]
 match.setOpponent(OPPONENTS[settings.opponent])
@@ -505,18 +215,16 @@ showLocal()
 for (const type of ['gamepadconnected', 'gamepaddisconnected'] as const) window.addEventListener(type, () => showLocal())
 hud.selectTactic(settings.tactic)
 hud.selectWeather(settings.weather)
-refreshMyPlayer()
 hud.selectShootout(settings.shootout)
 hud.selectRacketLength(settings.racketGames)
 hud.selectRacketAuto(settings.racketAuto)
 const actors = new Actors(scene, match)
 // The low-poly players load when a lower level first needs them: prepare their programs too.
-actors.onModelLoaded = () => warmUp()
+actors.onModelLoaded = () => stage.warmUp()
 // The stadium's shadows on the players (playerlight.ts SUNLIT).
-actors.sunAt = (x, y, z) => world.sunAt(x, y, z)
+actors.sunAt = (x, y, z) => stage.world.sunAt(x, y, z)
 /** "Mijn speler" on a fixed position: the darker turf where the position belongs. */
 const zoneView = new PositionZoneView(scene)
-const camera = new MatchCamera()
 // Sounds: browsers only start audio after the player presses a key or clicks.
 const sound = new Sound()
 for (const type of ['keydown', 'pointerdown'] as const) window.addEventListener(type, () => sound.unlock())
@@ -528,163 +236,11 @@ window.addEventListener('keydown', (event) => {
 const announcer = new Announcer()
 // The crowd after a goal quietens down as soon as the announcer speaks.
 announcer.onSpeak = () => sound.duckCrowd()
-/** The player model, once loaded (tennis and padel use the same figures). */
-let bodyTemplate: BodyTemplate | null = null
-/** The player model and the realistic scenery have loaded (or failed): the start check may begin. */
-let loaded = false
-/*
- * The loading line under the teams, in three steps: the players, then the scenery (the realistic
- * stadium, its programs, its shadows on the pitch), then the check of what the graphics card can
- * draw (startCheck). The start buttons wait for all of it, so the switches and pauses of loading
- * happen while the player can see what is going on, not in the menu that looks ready. One
- * percentage over all three (game/loading.ts): what can be counted is (the files, the programs
- * prepared on WebGPU), and between counts each step creeps on with its time against the time it
- * took on the last visit, so the line never stands still (the scenery step used to stand at 60%
- * for 6-8 s).
- */
-const LOAD_TIMES_KEY = 'fieldhockey.loadTimes'
-const loading = new LoadProgress(
-  [
-    { id: 'players', text: 'Spelers laden…', expectMs: 2500, parts: { files: 0.85 } },
-    // The scenery's files; the programs of the stadium and the players; the picture with everything
-    // shown (drawEverything); the stadium's shadows on the pitch.
-    { id: 'scenery', text: 'Omgeving laden…', expectMs: 7000, parts: { files: 0.15, programs: 0.35, everything: 0.15, shadows: 0.15 } },
-    { id: 'check', text: 'Beeldkwaliteit bepalen…', expectMs: 1200, parts: { levels: 0.5 } },
-  ],
-  readLoadTimes(),
-)
-function readLoadTimes(): Record<string, number> | null {
-  try {
-    return JSON.parse(localStorage.getItem(LOAD_TIMES_KEY) ?? 'null')
-  } catch {
-    return null
-  }
-}
-let loadingDone = false
-/** The realistic scenery's files are in: what is prepared and drawn from now on is its own. */
-let sceneryIn = !REALISTIC
-let shownPercent = -1
-let shownText = ''
-let shownAt = -Infinity
-/**
- * Each frame while loading (its own loop: the game's frame skips drawing while programs are
- * prepared): the line moves on at most four times a second, or when the step changes. Each change
- * has the browser compose the page again, which takes a little from the preparations beside it.
- */
-function tickLoading(): void {
-  if (loadingDone) return
-  requestAnimationFrame(tickLoading)
-  const now = performance.now()
-  if (sceneryIn) loading.part('scenery', 'programs', preparedFraction())
-  const { fraction, text } = loading.at(now)
-  const percent = Math.floor(fraction * 100)
-  if (text === shownText && (percent === shownPercent || now - shownAt < 250)) return
-  shownPercent = percent
-  shownText = text
-  shownAt = now
-  hud.setLoading(fraction, `${text} ${percent}%`)
-}
-loading.begin('players', performance.now())
-tickLoading()
-/** The players are in: the scenery step. Should anything after this hang, the buttons free up anyway. */
-function sceneryNext(): void {
-  loading.begin('scenery', performance.now())
-  window.setTimeout(finishLoading, 30_000)
-}
-function finishLoading(): void {
-  if (loadingDone) return
-  loadingDone = true
-  loading.end('check', performance.now())
-  try {
-    localStorage.setItem(LOAD_TIMES_KEY, JSON.stringify(loading.remember(readLoadTimes())))
-  } catch {
-    // (Private browsing without storage: the defaults next time.)
-  }
-  hud.setLoading(null)
-  hideStill()
-}
-// The rigged player model loads in the background; until then the simple players are shown.
-// Add ?simpel to the address to keep the simple players (for slow computers or comparing).
-if (!new URLSearchParams(location.search).has('simpel')) {
-  // The scenery at the same time as the players (render/props.ts), not after them.
-  const scenery = REALISTIC ? loadProps((f) => loading.part('scenery', 'files', f)) : null
-  scenery?.catch(() => {})
-  if (scenery && GFX.webgpu) waitScenery = performance.now() + 15_000
-  loadBodyTemplate((f) => loading.part('players', 'files', f))
-    .then((t) => {
-      bodyTemplate = t
-      actors.useBodies(t, match)
-      if (!waitScenery) warmUp()
-      sceneryNext()
-      loadFemale()
-      loadYoung()
-      // Then the realistic crowd and scenery (render/props.ts): the stadium is built again with them.
-      if (scenery) {
-        scenery
-          .then(() => {
-            waitScenery = 0
-            sceneryIn = true
-            countFrom = preparations.length
-            // The simpler stadium on screen (WebGL draws it while WebGPU still prepares) gives way
-            // to the realistic one behind a still of the last picture, which fades once that is drawn.
-            stillThen(() => {
-              rebuildWorld(match.opponent)
-              uncoverWhenDrawn = true
-            })
-          })
-          .catch((err) => {
-            console.error('Realistic scenery could not be loaded, keeping the simple one.', err)
-            if (waitScenery) {
-              waitScenery = 0
-              warmUp()
-            }
-          })
-          .finally(() => (loaded = true))
-      } else loaded = true
-    })
-    .catch((err) => {
-      console.error('Player model could not be loaded, keeping simple players.', err)
-      actors.simple = true
-      waitScenery = 0
-      warmUp()
-      sceneryNext()
-      loaded = true
-    })
-} else {
-  actors.simple = true
-  sceneryNext()
-  loaded = true
-}
-/** The female model: loaded once a girls' or women's category is played (after the male one). */
-let femaleLoad: Promise<void> | null = null
-function loadFemale(): void {
-  if (femaleLoad || !bodyTemplate || !category().girls) return
-  femaleLoad = loadBodyTemplate(undefined, 'female')
-    .then((t) => {
-      actors.useFemale(t, match)
-      warmUp()
-    })
-    .catch((err) => console.error('Female player model could not be loaded, keeping simple players.', err))
-}
-/**
- * The children's model for the boys or the girls: loaded once a youth category (U10, U12) is played,
- * after the men's (which the umpires keep). Without it (an older build) the adults play.
- */
-const youngLoad: Partial<Record<'male' | 'female', Promise<void>>> = {}
-function loadYoung(): void {
-  const c = category()
-  const kind = c.girls ? 'female' : 'male'
-  if (youngLoad[kind] || !bodyTemplate || c.age === 'senior') return
-  youngLoad[kind] = loadBodyTemplate(undefined, kind, 'child')
-    .then((t) => {
-      actors.useYoung(t, match)
-      warmUp()
-    })
-    .catch((err) => console.warn('Children\'s player model could not be loaded, the adults play.', err))
-}
+/** Loading the models and the scenery, with the loading line in the menu (game/startup.ts). */
+const startup = new Startup(stage, still, actors, match, hud)
 const post = new Post(renderer, scene, camera.camera, rendererReady)
 // A preparation in progress still draws into the renderer's output target.
-post.canFreeOutput = () => compiling.size === 0
+post.canFreeOutput = () => stage.idle
 const controls = new Controls()
 controls.bindings = settings.bindings
 hud.bindings = settings.bindings
@@ -695,12 +251,8 @@ attachPinchZoom(canvas, (amount) => controls.addZoom(amount))
 const haptics = new Haptics()
 const fullscreen = new AutoFullscreen()
 
-/** Ignore pass/shoot until the buttons used to leave the menu are let go. */
-let swallow = false
-
 /* The sticker album: stickers come in at full time, after a training, a tennis or padel win, ... */
 const album = new Album()
-const albumWatch = new MatchWatch()
 const albumView = new AlbumView(hud.slot('album'), app.querySelector('#menu .menuA') as HTMLElement, album, app.querySelector('[data-albumbtn]') as HTMLElement)
 const stickerToast = new StickerToast(hud.slot('stickers'))
 /** One tip at the right moment, until the player knows it (tips.ts). */
@@ -710,8 +262,8 @@ const learn = new Learn({
   begin: (drill) => {
     if (drill) {
       settings.drill = drill
-      startTraining()
-    } else startMatch()
+      menu.startTraining()
+    } else menu.startMatch()
     match.difficulty = DIFFICULTIES.easy
   },
   finished: () => {
@@ -750,27 +302,27 @@ const g: Game = {
   fullscreen,
   settings,
   menuMode: 'start',
-  world: () => world,
-  bodyTemplate: () => bodyTemplate,
-  rebuildWorld,
-  closeMenu,
-  openPause,
-  resume,
-  showStart,
-  menuInput,
-  swallowButtons,
+  world: () => stage.world,
+  bodyTemplate: () => startup.bodyTemplate,
+  rebuildWorld: (opponent) => stage.rebuild(opponent),
+  closeMenu: () => menu.close(),
+  openPause: () => menu.openPause(),
+  resume: () => menu.resume(),
+  showStart: (tab) => menu.showStart(tab),
+  menuInput: (actions) => menu.input(actions),
+  swallowButtons: (actions) => menu.swallowButtons(actions),
   swallowNow: () => {
-    swallow = true
+    menu.swallow = true
   },
-  warmUp: () => warmUp(),
+  warmUp: () => stage.warmUp(),
   earn: (ids) => earn(ids),
 }
 
 const racket = new RacketMode(g)
 const online = new Online(g, racket, {
-  useSettings,
-  restore: restoreOwnSettings,
-  lookedAway: () => openPause(),
+  useSettings: (...choices) => menu.useSettings(...choices),
+  restore: () => menu.restoreOwn(),
+  lookedAway: () => menu.openPause(),
   replaying: () => replay.playing,
 })
 racket.online = online
@@ -781,50 +333,42 @@ new LobbyNotice(g.app, {
   menuOpen: () => g.menuMode !== null,
   open: () => online.open(),
 })
-const training = new Training(g, () => startTraining())
+const training = new Training(g, () => menu.startTraining())
 const cup = new Cup(g, {
   play: (s, opponent, final) => {
     // The tournament's own field, age and level (they show in the menu as well).
     // In the hall the tournament is played in fluo when that is the choice.
-    selectMode(s.mode === 'indoor' && settings.glow ? 'glow' : s.mode)
-    selectCategory(s.category)
-    select(s.difficulty)
-    selectOpponent(opponent)
-    startMatch(true, final)
+    menu.selectMode(s.mode === 'indoor' && settings.glow ? 'glow' : s.mode)
+    menu.selectCategory(s.category)
+    menu.select(s.difficulty)
+    menu.selectOpponent(opponent)
+    menu.startMatch(true, final)
   },
 })
-const fullTime = new FullTime(hud.slot('fulltime'), {
-  onAgain: () => (online.role === 'host' ? match.startMatch() : restartFromMenu()),
-  onNext: () => showStart('tournament'),
-  onMenu: () => (online.playing ? openPause() : showStart(cup.playing || fullTimeExtra ? 'tournament' : undefined)),
-})
-/** "Mijn speler" on a fixed position: a mark and a tip for the positional play after each period. */
-const coach = new PositionCoach()
-const periodView = new PeriodView(hud.slot('period'), () => closePeriod())
-/** Before the match on a fixed position: where the position plays, with and without the ball. */
-const zoneIntro = new ZoneIntro(hud.slot('zoneintro'), () => closePeriod())
-/** A panel over the match that makes it wait (the zone explanation, or the review after a period). */
-const panelOpen = (): boolean => periodView.visible || zoneIntro.visible
-function closePeriod(): void {
-  periodView.hide()
-  zoneIntro.hide()
-  // The press that closed the panel must not also pass or shoot.
-  swallow = true
-}
 const keysView = new KeysView(hud.slot('keys'), app.querySelector('#menu .menuA') as HTMLElement, keyLetter, (b: Bindings) => {
   settings.bindings = b
   controls.bindings = b
   hud.bindings = b
   settings.save()
 })
+const replay = new Replay()
+/** Full time, the review after a period, and the stickers a match earns (game/match-end.ts). */
+const end = new MatchEnd(
+  g,
+  { online, cup, racket, local, replay, album, albumView },
+  {
+    onAgain: () => (online.role === 'host' ? match.startMatch() : menu.restart()),
+    onNext: () => menu.showStart('tournament'),
+    onMenu: () => (online.playing ? menu.openPause() : menu.showStart(cup.playing || end.cupNews ? 'tournament' : undefined)),
+  },
+)
 
 /* ------------------------------------------------------------------ replays */
 
-const replay = new Replay()
 const lineup = new LineupCard(app)
 const replayBox = document.createElement('div')
 replayBox.className = 'replay'
-replayBox.innerHTML = '<div class="replay-bar top"></div><div class="replay-bar bottom"></div><div class="replay-tag">HERHALING</div><div class="replay-skip"></div>'
+replayBox.innerHTML = `<div class="replay-bar top"></div><div class="replay-bar bottom"></div><div class="replay-tag">${tr('HERHALING')}</div><div class="replay-skip"></div>`
 app.appendChild(replayBox)
 let replayJustStarted = false
 /** When the last replay ended: the key that skipped it must not also open the menu. */
@@ -834,7 +378,7 @@ function startReplay(): void {
   if (!replay.start(match)) return
   replayJustStarted = true
   const skip = replayBox.querySelector('.replay-skip') as HTMLElement
-  skip.textContent = controls.lastDevice === 'touch' ? 'Tik om over te slaan' : controls.lastDevice === 'gamepad' ? 'Druk op A om over te slaan' : 'Druk op een toets om over te slaan'
+  skip.textContent = controls.lastDevice === 'touch' ? tr('Tik om over te slaan') : controls.lastDevice === 'gamepad' ? tr('Druk op A om over te slaan') : tr('Druk op een toets om over te slaan')
   replayBox.classList.add('on')
   app.classList.add('replaying')
 }
@@ -846,12 +390,17 @@ function stopReplay(): void {
   replayBox.classList.remove('on')
   app.classList.remove('replaying')
   // The button used to skip should not also pass or shoot.
-  swallow = true
+  menu.swallow = true
 }
 
 // Skip the replay: any key, a click or a tap on the field.
 window.addEventListener('keydown', () => stopReplay())
 canvas.addEventListener('pointerdown', () => stopReplay())
+
+/** The menu's choices, starting and pausing (game/menu.ts). */
+const menu = new Menu(g, { online, racket, training, cup, local, learn, replay, announcer, keysView, albumView, end, startup, leaveLesson })
+menu.refreshMyPlayer()
+hud.showMenu('start', settings.difficulty)
 
 // The rule checks run with `npm test` (and on GitHub). In the browser only on request
 // (?tests in the address): they take seconds and would freeze the page while it opens.
@@ -874,7 +423,7 @@ if (TEST_SITE) {
   // For tuning the light and the tone mapping from the console.
   Object.assign(window, { renderer, scene })
   // Build the stadium again (measuring what a rebuild leaves behind).
-  Object.assign(window, { rebuild: () => rebuildWorld(match.opponent), playerLight: setPlayerLight })
+  Object.assign(window, { rebuild: () => stage.rebuild(match.opponent), playerLight: setPlayerLight })
 }
 
 /** Development, with ?tests: the rule checks, once the menu is on screen. */
@@ -897,356 +446,6 @@ function resize(): void {
 }
 window.addEventListener('resize', resize)
 resize()
-
-/* ------------------------------------------------------------------ menu choices */
-
-function select(id: DifficultyId): void {
-  if (online.playing) return
-  settings.difficulty = id
-  settings.save()
-  hud.select(id)
-  // Changing difficulty from the pause menu takes effect straight away.
-  match.difficulty = DIFFICULTIES[id]
-  if (hud.tab === 'tournament') cup.render()
-}
-
-function selectOpponent(id: OpponentId): void {
-  if (online.playing) return
-  if (id === settings.opponent && match.opponent.id === id) return
-  settings.opponent = id
-  settings.save()
-  hud.selectOpponent(id)
-  match.setOpponent(OPPONENTS[id])
-  // Boards and crowd show the opponent's colours.
-  rebuildWorld(OPPONENTS[id])
-}
-
-/** Field, hall, or the hall in fluo ("glow": only while the admin has that edition on). */
-function selectMode(choice: GameMode | 'glow'): void {
-  if (online.playing) return
-  const glow = choice === 'glow' && GLOW.available
-  const mode: GameMode = choice === 'glow' ? 'indoor' : choice
-  hud.selectMode(mode, glow)
-  if (mode === settings.mode && MODE.indoor === (mode === 'indoor') && GLOW.chosen === glow) return
-  settings.mode = mode
-  settings.glow = glow
-  settings.save()
-  GLOW.chosen = glow
-  setGameMode(mode)
-  // The hall dark or lit; the players are dressed again by themselves (actors.ts).
-  rebuildWorld(OPPONENTS[settings.opponent])
-  match.startMatch()
-  refreshSheets()
-}
-
-/**
- * The glow-in-the-dark edition: on when the admin switched it on (asked once at start). Then
- * "Fluo" shows in the menu next to field and hall; the game still opens on the field.
- */
-void loadGlowFlag().then((on) => {
-  if (!on) return
-  GLOW.available = true
-  hud.setGlowAvailable(true)
-})
-
-/** Another age category: its rules and its squad; a new match starts with the new line-up. */
-function selectCategory(id: CategoryId): void {
-  if (online.playing) return
-  hud.selectCategory(id)
-  if (id === settings.category) return
-  settings.category = id
-  settings.save()
-  setCategory(id)
-  match.startMatch()
-  actors.fit(match)
-  loadFemale()
-  loadYoung()
-  warmUp()
-  // Formations are named after the team size (3-3-1 or 4-3-3).
-  hud.selectTactic(settings.tactic)
-  refreshSheets()
-  // The substitutes on the bench are of the category (girls or boys, children or adults).
-  rebuildWorld(match.opponent)
-}
-
-function selectTactic(t: Tactic): void {
-  settings.tactic = t
-  settings.save()
-  match.setTactic(0, t)
-}
-
-/** Rain or dry, day or evening: the ground is built again in that light. */
-function selectWeather(id: WeatherId): void {
-  if (online.playing) return
-  settings.weather = id
-  settings.save()
-  hud.selectWeather(id)
-  if (WEATHER.id === id) return
-  setWeather(id)
-  if (!MODE.indoor) rebuildWorld(match.opponent)
-}
-
-/** The training and tournament sheets show the field and age: draw them again after a change. */
-function refreshSheets(): void {
-  if (hud.tab === 'training') training.render()
-  if (hud.tab === 'tournament') cup.render()
-  refreshMyPlayer()
-}
-
-/** "Mijn speler": the choices for this age (its squad) and game form (the positions on the field). */
-function refreshMyPlayer(): void {
-  const out = parkedRoles()
-  const roles = teamShape().filter((s) => !out.includes(s.role))
-  hud.selectMyRole(roles, settings.myRole)
-}
-
-function cycleOpponent(): void {
-  selectOpponent(OPPONENT_ORDER[(OPPONENT_ORDER.indexOf(settings.opponent) + 1) % OPPONENT_ORDER.length])
-}
-
-function cycle(dir: number): void {
-  const i = DIFFICULTY_ORDER.indexOf(settings.difficulty)
-  select(DIFFICULTY_ORDER[(i + dir + DIFFICULTY_ORDER.length) % DIFFICULTY_ORDER.length])
-}
-
-/**
- * Online: field, age category, opponent, difficulty and weather of the room (the world is rebuilt
- * when they differ). `difficulty` null: the computer players of both teams at 'normal' (people
- * against each other).
- */
-function useSettings(game: GameMode, difficulty: DifficultyId | null, opponent: OpponentId, cat: CategoryId, weather: WeatherId): void {
-  // Online everyone plays the whole team.
-  match.myRole = null
-  const rebuild = MODE.indoor !== (game === 'indoor') || match.opponent.id !== opponent || WEATHER.id !== weather || category().id !== cat
-  setGameMode(game)
-  hud.selectMode(game, GLOW.chosen && GLOW.available)
-  setCategory(cat)
-  hud.selectCategory(cat)
-  loadFemale()
-  loadYoung()
-  setWeather(weather)
-  hud.selectWeather(weather)
-  match.difficulty = difficulty ? DIFFICULTIES[difficulty] : VERSUS
-  if (difficulty) hud.select(difficulty)
-  match.setOpponent(OPPONENTS[opponent])
-  hud.selectOpponent(opponent)
-  hud.selectTactic(settings.tactic)
-  if (rebuild) rebuildWorld(OPPONENTS[opponent])
-}
-
-/** After online play: the player's own choices again, and a fresh match behind the menu. */
-function restoreOwnSettings(): void {
-  match.homeName = HOME_NAME
-  hud.setHomeName(HOME_SHORT)
-  useSettings(settings.mode, settings.difficulty, settings.opponent, settings.category, settings.weather)
-  rebuildWorld(OPPONENTS[settings.opponent])
-  match.shootoutOnDraw = settings.shootout
-  match.restartOnPress = true
-  match.startMatch()
-  // New line-ups, and a different number of players when the age category changed.
-  actors.fit(match)
-}
-
-/* ------------------------------------------------------------------ starting and the menu */
-
-function closeMenu(): void {
-  g.menuMode = null
-  hud.hideMenu()
-  swallow = true
-}
-
-/** `tournament`: one of the tournament's matches (a level final goes to a shoot-out). */
-function startMatch(tournament = false, final = false): void {
-  if (online.playing) return
-  leaveLesson()
-  racket.end()
-  cup.playing = tournament
-  fullTimeExtra = ''
-  fullTimeStickers = []
-  matchStickers = []
-  albumWatch.reset()
-  coach.reset()
-  periodView.hide()
-  zoneIntro.hide()
-  // Two players on this computer: player 2 joins Gantoise or plays the opponent (not in the
-  // tournament or the lesson). Then nobody has a fixed position, the camera stays on the side, and
-  // against each other the computer players on both sides play at the same level.
-  local.setup(match, hud.tab === 'multi' && !tournament && !learn.active)
-  const two = local.playing(match)
-  match.myRole = learn.active || two ? null : settings.myRole
-  match.difficulty = two && local.versus ? VERSUS : DIFFICULTIES[settings.difficulty]
-  hud.levelText = two && local.versus ? 'TEGEN ELKAAR' : null
-  if (two) match.cameraMode = 'side'
-  match.shootoutOnDraw = tournament ? final : settings.shootout
-  match.restartOnPress = !tournament
-  // The teams walk out first; a press skips it.
-  match.startMatch(true)
-  replay.reset()
-  fullTime.hide()
-  closeMenu()
-  // A fixed position: first where it plays (the match and the walk-out wait).
-  if (match.locked && !zoneIntro.off) zoneIntro.show(match, controls.lastDevice)
-  fullscreen.again()
-  reportEvent({ type: 'match_start', mode: settings.mode, category: settings.category, difficulty: settings.difficulty, opponent: settings.opponent })
-}
-
-function startTraining(): void {
-  if (online.playing) return
-  leaveLesson()
-  local.setup(match, false)
-  hud.levelText = null
-  match.myRole = null
-  periodView.hide()
-  zoneIntro.hide()
-  racket.end()
-  cup.playing = false
-  match.difficulty = DIFFICULTIES[settings.difficulty]
-  if (settings.drill === 'gates') {
-    match.startTraining()
-    match.bestLap = training.best('gates')
-  } else match.startDrill(settings.drill)
-  replay.reset()
-  fullTime.hide()
-  closeMenu()
-  fullscreen.again()
-  reportEvent({ type: 'training_start', mode: settings.mode, category: settings.category, difficulty: settings.difficulty, drill: settings.drill })
-}
-
-/** "Opnieuw beginnen" in the pause menu (and R): the same thing again. */
-function restartFromMenu(): void {
-  // "Leer spelen" is never required: only "Opnieuw beginnen" in the pause menu repeats its step;
-  // "Start wedstrijd" always starts a match.
-  if (learn.active && g.menuMode === 'pause') learn.again(match)
-  else if (racket.current) racket.start(racket.current.sport)
-  else if (match.training) startTraining()
-  else if (cup.playing) cup.play()
-  else startMatch()
-}
-
-function resume(): void {
-  if (g.menuMode === 'pause') {
-    closeMenu()
-    fullscreen.again()
-  }
-}
-
-function openPause(): void {
-  g.menuMode = 'pause'
-  announcer.stop()
-  fullTime.hide()
-  keysView.close()
-  albumView.close()
-  // Tennis or padel: its own pause sheet (carry on, start again, back to the menu), also when
-  // the game pauses by itself because the window lost focus.
-  if (racket.current) hud.showRacketPause(racket.current.sport, settings.difficulty, racket.current.online !== null)
-  else hud.showMenu('pause', settings.difficulty)
-}
-
-/** The start menu, on a sheet (default: the one that was open). */
-function showStart(tab?: MenuTab): void {
-  // Back to the start menu: the lesson is over (it can be started again from the menu).
-  leaveLesson()
-  g.menuMode = 'start'
-  fullTime.hide()
-  periodView.hide()
-  zoneIntro.hide()
-  hud.showMenu('start', settings.difficulty)
-  if (tab) hud.setTab(tab)
-}
-
-window.addEventListener('keydown', (event) => {
-  // Multiplayer: Enter opens the chat line during the match.
-  if (g.menuMode === null && online.playing && event.code === 'Enter' && !hud.chatting) {
-    event.preventDefault()
-    hud.openChat()
-    return
-  }
-  // After a quarter with "Mijn speler": Enter plays on.
-  if (g.menuMode === null && panelOpen() && (event.code === 'Enter' || event.code === 'NumpadEnter')) {
-    event.preventDefault()
-    closePeriod()
-    return
-  }
-  // Full time (alone): Enter plays again, or goes on in the tournament.
-  if (g.menuMode === null && fullTime.visible && !online.playing && (event.code === 'Enter' || event.code === 'NumpadEnter')) {
-    event.preventDefault()
-    if (cup.playing || fullTimeExtra) showStart('tournament')
-    else restartFromMenu()
-    return
-  }
-  if (g.menuMode === null || online.lobby.visible || keysView.open || albumView.open) return
-  if (event.repeat) return
-  if (online.playing) {
-    // Only resuming: the match settings belong to the room.
-    if (event.code === 'Enter' || event.code === 'Space') {
-      event.preventDefault()
-      // Space is also the pass key: this press only closes the menu.
-      controls.swallow(event.code)
-      resume()
-    }
-    return
-  }
-  if (event.code === 'ArrowLeft' || event.code === 'KeyA') cycle(-1)
-  else if (event.code === 'ArrowRight' || event.code === 'KeyD') cycle(1)
-  else if (event.code === 'Digit1' || event.code === 'Numpad1') select('easy')
-  else if (event.code === 'Digit2' || event.code === 'Numpad2') select('normal')
-  else if (event.code === 'Digit3' || event.code === 'Numpad3') select('hard')
-  else if (event.code === 'KeyT') cycleOpponent()
-  else if (event.code === 'Enter' || event.code === 'Space') {
-    event.preventDefault()
-    // Space is also the pass key: this press only starts or resumes.
-    controls.swallow(event.code)
-    if (g.menuMode === 'pause') resume()
-    else if (!hud.loading) startFromMenu()
-  } else if (event.code === 'KeyR' && g.menuMode === 'pause') restartFromMenu()
-  // Escape is handled in the frame loop through the 'menu' action.
-})
-
-hud.showMenu('start', settings.difficulty)
-
-let padStickLatch = 0
-function menuInput(actions: InputActions): void {
-  if (online.lobby.visible) return
-  if (actions.menu) {
-    if (keysView.open) keysView.close()
-    else if (albumView.open) albumView.close()
-    else resume()
-    return
-  }
-  if (actions.device !== 'gamepad') return
-  const x = actions.moveX
-  if (Math.abs(x) > 0.6 && padStickLatch === 0) {
-    padStickLatch = Math.sign(x)
-    cycle(padStickLatch)
-  } else if (Math.abs(x) < 0.3) padStickLatch = 0
-  if (actions.pass) {
-    if (g.menuMode === 'pause') resume()
-    else startFromMenu()
-  }
-}
-
-/** Enter or the controller's A in the menu: what the open sheet is for. */
-function startFromMenu(): void {
-  if (hud.tab === 'training') startTraining()
-  else if (hud.tab === 'online') online.open()
-  else if (hud.tab === 'tournament') cup.play()
-  else if (hud.tab === 'tennis' || hud.tab === 'padel') racket.start(hud.tab)
-  else startMatch()
-}
-
-function swallowButtons(actions: InputActions): InputActions {
-  if (!swallow) return actions
-  if (!actions.passHeld && !actions.shootHeld) swallow = false
-  return {
-    ...actions,
-    pass: false,
-    passHeld: false,
-    passReleased: false,
-    shoot: false,
-    shootHeld: false,
-    shootReleased: false,
-  }
-}
 
 /* ------------------------------------------------------------------ quality, performance, tips */
 
@@ -1274,7 +473,7 @@ function qualityTick(): void {
 function rebuildForQuality(): void {
   rebuildPending = false
   worldLevel = appliedLevel
-  rebuildWorld(match.opponent)
+  stage.rebuild(match.opponent)
 }
 const qualityToast = document.createElement('div')
 qualityToast.className = 'qtoast'
@@ -1305,7 +504,7 @@ function cardLost(what: string): void {
     fallBackToWebgl(new Error(what))
     return
   }
-  qualityToast.textContent = 'De grafische kaart is gestopt met tekenen. Herlaad de pagina (F5).'
+  qualityToast.textContent = tr('De grafische kaart is gestopt met tekenen. Herlaad de pagina (F5).')
   qualityToast.classList.remove('show')
   qualityToast.classList.add('stay')
 }
@@ -1339,7 +538,7 @@ const quality = new AutoQuality(
         // Every material gets a new program (with or without the shadows): prepared in the
         // background while the last picture stays, rather than all at once on the next picture
         // (1.3 to 1.8 s of standstill at 3440x1440, e.g. at each step of the start check).
-        if (qualityApplied) warmUp()
+        if (qualityApplied) stage.warmUp()
       }
       // WebGPU keeps the canvas at the screen's size and enlarges the scene itself, sharper than the
       // browser stretches a smaller canvas (post-gpu.ts); WebGL makes the canvas smaller.
@@ -1355,7 +554,7 @@ const quality = new AutoQuality(
       // is a visible hitch, so in open play it waits for the next stoppage (ball out, goal, break),
       // unless the cheaper stadium (Lambert) is needed now because the device really struggles.
       setPropsLevel(level)
-      world.setDetail(level)
+      stage.world.setDetail(level)
       if (!needsRebuild(level)) rebuildPending = false
       else if (!inPlay() || (level >= LAMBERT_LEVEL && worldLevel < LAMBERT_LEVEL)) rebuildForQuality()
       else rebuildPending = true
@@ -1369,7 +568,7 @@ const quality = new AutoQuality(
     ultraCost: () => ultraCost(basePixelRatio, ultraRatio()),
   },
   !isTouchDevice(),
-  { storage: localStorage, search: location.search, now: performance.now(), firstLevel },
+  { storage: store, search: location.search, now: performance.now(), firstLevel },
 )
 quality.start()
 qualityApplied = true
@@ -1398,292 +597,16 @@ window.addEventListener('resize', () => {
 const perf = new PerfMeter(app, renderer, () => quality, () => post.gpu, () => online.networkLine() + inputLine() + announcer.statusLine() + `\nnabewerking: ${post.summary}`)
 adviseGpu(hud, () => perf.gpuName())
 
-/*
- * The start check (render/calibrate.ts): once everything has loaded, the match view is drawn a few
- * times behind the start menu to see what this device can hold, and the match starts at that level.
- * Not with a level or frame rate fixed in the address (tests), nor with ?geenmeting.
- */
-let checkStarted = false
-/**
- * How much more ultra takes in the start check than level 0, for deciding whether to try it: about
- * the least it was measured at (1.06-1.29 on a Quadro T2000 at 1920x1080 and 3440x1440, WebGPU
- * and WebGL; 1.27 on an Intel HD 620 in Firefox at 1920x1080), so ultra is skipped only when it
- * clearly can't fit and is otherwise measured. Its extra pixels cost the card more, but three's own
- * work for each picture on the processor, also in the time measured, stays the same: the guess from
- * the pixels alone (ultraCost, 1.8-1.9) fits the card's own time (the automatic quality's measure).
- */
-const ULTRA_CHECK_COST = 1.1
-/** The start check is drawing: the frame loop waits meanwhile (a fraction of a second at a time). */
-let measuring = false
 /** Something waits to be prepared or built: not a moment to measure. */
-const drawPending = () => holdPicture() || rebuildPending || drawAllAt !== Infinity || actors.busy || shadeDue || shading > 0 || simplifying()
-/** The camera the match view is measured with (the player's own camera choice and zoom). */
-const checkCamera = new MatchCamera()
-const onStartMenu = () => g.menuMode === 'start' && online.role === null && !racket.active
-/** How the start check draws and decides (render/calibrate.ts); `onMeasured` after each level. */
-const checkHooks = (best: number, onMeasured: () => void): Parameters<typeof calibrate>[0] => ({
-  start: Math.max(best, quality.level),
-  best,
-  worst: MAX_QUALITY_LEVEL,
-  // Every level: it decides on what it measures now, with its own room to spare, not on a
-  // level having been too slow in an earlier match (see quality.calibrated).
-  allowed: () => true,
-  stepUpCost: (level) => (level < 0 ? ULTRA_CHECK_COST : STEP_UP_COST[level] ?? 1.3),
-  apply: (level) => quality.preview(level, performance.now()),
-  settled: () => !drawPending(),
-  measure: async () => {
-    const ms = await measurePicture()
-    // Usually one or two levels, at most five (calibrate.ts).
-    onMeasured()
-    return ms
-  },
-  cardBound: () => measuredScript < 0.5,
-  active: () => onStartMenu() && !quality.manual,
-  nextFrame: () => new Promise((resolve) => requestAnimationFrame(resolve)),
+const drawPending = () => stage.pending || rebuildPending || actors.busy || simplifying()
+/** What this device can draw, measured behind the start menu (render/startcheck.ts). */
+const check = new StartCheck(renderer, camera.camera, match, stage, startup, still, post, quality, {
+  drawPending,
+  onStartMenu: () => g.menuMode === 'start' && online.role === null && !racket.active,
+  testSite: TEST_SITE,
 })
-function startCheck(): void {
-  checkStarted = true
-  uncoverWhenDrawn = false
-  if (quality.locked || quality.manual || new URLSearchParams(location.search).has('geenmeting') || !onStartMenu()) {
-    finishLoading()
-    return
-  }
-  const began = performance.now()
-  let measured = 0
-  loading.begin('check', began)
-  // The levels it switches between (resolution, shadows, a rebuilt stadium) and its own pictures
-  // stay out of sight: a still of the menu's last picture covers the view until the chosen level
-  // is on screen (startCheck runs straight after a picture, so the canvas still holds it).
-  showStill()
-  void checkMessages()
-    .catch(() => {})
-    .then(() => {
-      // Not ultra where the card's messages come late (Firefox): it fitted here, but in the match it
-      // took the card 15.4 of the 16.7 ms (3424x1207, Quadro T2000), against 6.9 at level 0. The
-      // automatic quality may still go up to it.
-      const best = quality.bestLevel < 0 && post.gpu.supported && !lateMessages ? quality.bestLevel : 0
-      return calibrate(checkHooks(best, () => loading.part('check', 'levels', ++measured / 2)))
-    })
-    .then((done) => {
-      if (!done || quality.manual) return
-      const note = `meting bij het laden (${describe(done.results)})`
-      console.info(`Start check: level ${done.level}; ${describe(done.results)} per picture`)
-      quality.calibrated(done.level, performance.now(), note)
-      // For the tests (test site): what it measured and how long it took.
-      if (TEST_SITE) Object.assign(window, { startCheck: { level: done.level, results: Object.fromEntries(done.results), seconds: (performance.now() - began) / 1000, loadedAt: began / 1000 } })
-    })
-    .catch((err) => console.warn('The start check failed; the quality adapts while playing instead.', err))
-    // The buttons once the chosen level is on screen (its programs prepared, a stadium rebuilt).
-    .finally(() => whenDrawn(finishLoading))
-}
-/** Run `then` once nothing waits to be prepared or built any more (at most 5 s from now). */
-function whenDrawn(then: () => void): void {
-  const until = performance.now() + 5000
-  const wait = () => (drawPending() && performance.now() < until ? requestAnimationFrame(wait) : then())
-  requestAnimationFrame(wait)
-}
-
-// Test site: measure the match view at given levels the way the start check does
-// (await measureLevels([0, 1, 2]) -> { level: ms }).
-if (TEST_SITE) {
-  Object.assign(window, {
-    measureLevels: async (levels: number[]) => {
-      const out: Record<number, number> = {}
-      for (const level of levels) {
-        quality.preview(level, performance.now())
-        let calm = 0
-        const until = performance.now() + 10000
-        while (calm < 10 && performance.now() < until) {
-          await new Promise((r) => requestAnimationFrame(r))
-          calm = drawPending() ? 0 : calm + 1
-        }
-        out[level] = await measurePicture()
-      }
-      return out
-    },
-  })
-}
-
-/*
- * Wait until the graphics card has done everything handed to it so far.
- *
- * WebGPU's own message for that (onSubmittedWorkDone) comes at once in Chrome and Edge, but Firefox
- * only looks now and then: 5 to 130 ms later, also with nothing to do. The start check then read some
- * 22 ms per picture at every level (four pictures each round), on a card that draws them in 7, and
- * went down to the lowest quality. Where the message is that late, one pixel is read back instead,
- * from a tiny canvas drawn after everything else: the browser has to wait for the card for that, and
- * it comes within about a millisecond of the work being done.
- */
-let lateMessages = false
-interface QueueDevice {
-  queue: { submit(work: unknown[]): void; onSubmittedWorkDone(): Promise<void> }
-  createCommandEncoder(): { beginRenderPass(d: object): { end(): void }; finish(): unknown }
-}
-interface TinyContext {
-  configure(c: object): void
-  unconfigure(): void
-  getCurrentTexture(): { createView(): unknown }
-}
-const gpuDevice = () => (renderer as unknown as { backend?: { device?: QueueDevice } }).backend?.device
-/** The tiny canvas and where its pixel is read (made when first needed). */
-let tiny: { canvas: HTMLCanvasElement; ctx: TinyContext; read: CanvasRenderingContext2D } | null = null
-function readBack(device: QueueDevice): void {
-  if (!tiny) {
-    const size = (c: HTMLCanvasElement) => ((c.width = c.height = 4), c)
-    const canvas = size(document.createElement('canvas'))
-    const ctx = canvas.getContext('webgpu') as unknown as TinyContext | null
-    const read = size(document.createElement('canvas')).getContext('2d', { willReadFrequently: true })
-    if (!ctx || !read) throw new Error('no canvas to read back from')
-    const { gpu } = navigator as unknown as { gpu: { getPreferredCanvasFormat(): string } }
-    ctx.configure({ device, format: gpu.getPreferredCanvasFormat() })
-    tiny = { canvas, ctx, read }
-  }
-  const encoder = device.createCommandEncoder()
-  encoder.beginRenderPass({ colorAttachments: [{ view: tiny.ctx.getCurrentTexture().createView(), loadOp: 'clear', storeOp: 'store' }] }).end()
-  device.queue.submit([encoder.finish()])
-  tiny.read.drawImage(tiny.canvas, 0, 0)
-  tiny.read.getImageData(0, 0, 1, 1)
-}
-const pixel = new Uint8Array(4)
-function cardDone(): Promise<unknown> {
-  if (GFX.webgpu) {
-    const device = gpuDevice()
-    if (!device) return Promise.resolve()
-    if (!lateMessages) return device.queue.onSubmittedWorkDone()
-    readBack(device)
-    return Promise.resolve()
-  }
-  // WebGL: reading back one pixel waits for the pictures before it.
-  const gl = renderer.getContext()
-  gl.readPixels(0, 0, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, pixel)
-  return Promise.resolve()
-}
-/** A message within this time (ms) with nothing left to do came at once: Edge takes 0.1-0.5, Firefox 70-100. */
-const PROMPT_MESSAGE_MS = 4
-/**
- * Does this browser tell late that the card is done (see cardDone)? Asked up to four times, with the
- * game's own pictures waiting meanwhile: two prompt answers and it doesn't.
- */
-async function checkMessages(): Promise<void> {
-  const device = gpuDevice()
-  if (!GFX.webgpu || !device || lateMessages) return
-  const before = measuring
-  measuring = true
-  try {
-    await within(device.queue.onSubmittedWorkDone())
-    let prompt = 0
-    for (let k = 0; k < 4; k++) {
-      const t0 = performance.now()
-      device.queue.submit([device.createCommandEncoder().finish()])
-      await within(device.queue.onSubmittedWorkDone())
-      if (performance.now() - t0 <= PROMPT_MESSAGE_MS && ++prompt === 2) return
-    }
-  } finally {
-    measuring = before
-  }
-  try {
-    // (The first time also makes the canvas: not in the times measured.)
-    readBack(device)
-    lateMessages = true
-  } catch (err) {
-    console.warn('No pixel could be read back: the start check keeps the late messages.', err)
-  }
-}
-
-/**
- * A measuring round that takes longer than this gives up (the check then fails and the quality
- * adapts while playing): the frame loop waits while it measures, so a round that never finished
- * (a card that stopped answering, a hidden window) left the screen frozen, black after a resize.
- */
-const ROUND_LIMIT_MS = 3000
-function within<T>(p: Promise<T>): Promise<T> {
-  let timer = 0
-  return Promise.race([
-    p,
-    new Promise<never>((_, reject) => {
-      timer = window.setTimeout(() => reject(new Error(`a measuring round took over ${ROUND_LIMIT_MS} ms`)), ROUND_LIMIT_MS)
-    }),
-  ]).finally(() => clearTimeout(timer))
-}
-
-/*
- * WebGPU: the picture chain's scene pass (three's PassNode) draws the scene once per frame of
- * three's own clock (its node frame, stepped once per screen refresh); a second picture in the same
- * frame only redid the last pass over the first one's scene. So of the start check's four pictures
- * in one go only the first (the match view) was drawn: the check measured about a quarter of the
- * real cost, and the screen showed the match view instead of the menu's, a jump behind the menu
- * each time it measured. The clock is stepped before each of its pictures, so each is drawn whole.
- */
-function nextNodeFrame(): void {
-  if (GFX.webgpu) (renderer as unknown as { _nodes?: { nodeFrame?: { update(): void } } })._nodes?.nodeFrame?.update()
-}
-
-/** The share of the last round measured (measurePicture) that was the game's own work on the processor. */
-let measuredScript = 0
-/**
- * The match view's time per picture at the current level (ms): a few rounds, each drawing the match
- * view three times and the menu's own picture once in one frame (so the screen keeps showing the
- * menu's view), then waiting for the card. The first round prepares what the view still needs and
- * doesn't count; the middle of the rest is the answer.
- */
-async function measurePicture(): Promise<number> {
-  const cam = camera.camera
-  const times: number[] = []
-  measuring = true
-  try {
-    await checkMessages()
-    checkCamera.update(match, 0)
-    for (let round = 0; round < 6; round++) {
-      await within(cardDone())
-      const ms = await within(new Promise<number>((resolve, reject) => {
-        requestAnimationFrame(() => {
-          const pos = cam.position.clone()
-          const turn = cam.quaternion.clone()
-          const { focus, idle } = post
-          try {
-            const t0 = performance.now()
-            cam.position.copy(checkCamera.camera.position)
-            cam.quaternion.copy(checkCamera.camera.quaternion)
-            cam.updateMatrixWorld()
-            world.update(0, match, cam)
-            post.focus = null
-            post.idle = false
-            for (let k = 0; k < 3; k++) {
-              nextNodeFrame()
-              post.render()
-            }
-            cam.position.copy(pos)
-            cam.quaternion.copy(turn)
-            cam.updateMatrixWorld()
-            world.update(0, match, cam)
-            post.focus = focus
-            post.idle = idle
-            nextNodeFrame()
-            post.render()
-            const script = performance.now() - t0
-            const done = () => {
-              const all = performance.now() - t0
-              measuredScript = script / all
-              resolve(all / 4)
-            }
-            cardDone().then(done, reject)
-          } catch (err) {
-            cam.position.copy(pos)
-            cam.quaternion.copy(turn)
-            post.focus = focus
-            post.idle = idle
-            reject(err)
-          }
-        })
-      }))
-      if (round > 0) times.push(ms)
-    }
-  } finally {
-    measuring = false
-  }
-  times.sort((a, b) => a - b)
-  return times[times.length >> 1]
-}
+// (await measureLevels([0, 1, 2]) -> { level: ms })
+if (TEST_SITE) Object.assign(window, { measureLevels: (levels: number[]) => check.measureLevels(levels) })
 
 /** The input line under F: which device plays, and whether mouse movements arrive while running. */
 function inputLine(): string {
@@ -1701,115 +624,15 @@ function inputLine(): string {
 const TIP_KEY = 'fieldhockey.touchpadTip'
 const tip = hud.slot('tip')
 function touchpadTip(): void {
-  if (tip.classList.contains('show') || localStorage.getItem(TIP_KEY) || !controls.touchpadBlocked()) return
+  if (tip.classList.contains('show') || store.getItem(TIP_KEY) || !controls.touchpadBlocked()) return
   tip.innerHTML =
-    '<span><b>Mikken met het touchpad werkt niet tijdens het lopen?</b> Windows zet het touchpad uit zolang je toetsen indrukt. ' +
-    'Zet bij <b>Instellingen → Bluetooth en apparaten → Touchpad → Tikken</b> de touchpadgevoeligheid op <b>Meest gevoelig</b>, of gebruik een gewone muis.</span><button type="button">OK</button>'
+    `<span>${tr('<b>Mikken met het touchpad werkt niet tijdens het lopen?</b> Windows zet het touchpad uit zolang je toetsen indrukt. Zet bij <b>Instellingen → Bluetooth en apparaten → Touchpad → Tikken</b> de touchpadgevoeligheid op <b>Meest gevoelig</b>, of gebruik een gewone muis.')}</span><button type="button">OK</button>`
   tip.classList.add('show')
   ;(tip.querySelector('button') as HTMLElement).onclick = () => {
     tip.classList.remove('show')
-    localStorage.setItem(TIP_KEY, '1')
+    store.setItem(TIP_KEY, '1')
   }
   window.setTimeout(() => tip.classList.remove('show'), 20000)
-}
-
-/* ------------------------------------------------------------------ full time */
-
-/** The tournament news shown at full time of a tournament match ('' otherwise). */
-let fullTimeExtra = ''
-/** Album stickers earned with the match that just ended. */
-let fullTimeStickers: string[] = []
-/** Stickers earned by goals in the match under way (shown at once, and again at full time). */
-let matchStickers: string[] = []
-
-/**
- * A goal for the user's team, or a save by its keeper: their stickers (scorer, first goal,
- * hattrick, the keeper's sticker, ...) come in right away.
- */
-function goalStickers(): void {
-  if (!stickersCount()) return
-  const me = match.userTeam
-  const scored = match.events.some((e) => (e.kind === 'whistle' && e.signal === 'goal' && e.team === me) || (e.kind === 'save' && match.players[e.player]?.team === me))
-  if (scored) matchStickers.push(...earn(stickersForGoals(matchFacts())))
-}
-
-/** Does this match earn stickers? Against the computer, alone or together (not against each other). */
-function stickersCount(): boolean {
-  return online.role === null && !match.training && !(local.versus && local.playing(match))
-}
-/** "Mijn speler": the mark for the user's player in the match that just ended. */
-let fullTimeReport: PlayerReport | null = null
-/** "Mijn speler" on a fixed position: the positional-play mark for the match that just ended. */
-let fullTimePosition: { name: string; mark: number } | null = null
-let wasFull = false
-
-/** The finished match as the album sees it, from the user's side. */
-function matchFacts(): MatchFacts {
-  const me = match.userTeam
-  const them = me === 0 ? 1 : 0
-  const so = match.shootoutScore
-  return {
-    score: [match.score[me], match.score[them]],
-    shootout: so ? [so[me], so[them]] : null,
-    difficulty: match.difficulty.id,
-    indoor: MODE.indoor,
-    weather: WEATHER.id,
-    opponent: match.opponent.id,
-    scorers: match.stats.goalsOf(me),
-    savers: match.stats.savesOf(me),
-    setPieceGoals: albumWatch.setPieceGoals,
-    trailed: albumWatch.trailed,
-    category: category().id,
-  }
-}
-
-/** Full time: the statistics screen; in the tournament the result goes in first. */
-function fullTimeFrame(): void {
-  const full = match.phase === 'full' && !match.training
-  if (full && !wasFull) {
-    const inCup = cup.playing
-    fullTimeExtra = inCup ? cup.finish(match) : ''
-    // Alone against the computer: the stickers this match earned (shown on the full-time screen).
-    fullTimeStickers = []
-    fullTimeReport = null
-    fullTimePosition = null
-    if (online.role === null && match.mySlot >= 0) {
-      const p = match.players[match.mySlot]
-      fullTimeReport = playerReport(match.stats.lineOf(p.team, p.name), p, match.score)
-      const mark = coach.matchMark(match)
-      if (mark !== null) fullTimePosition = { name: POSITION_NAME[p.label] ?? p.label, mark }
-    }
-    if (stickersCount()) {
-      // The ones earned by goals during the match first, then the ones the result earns.
-      const fresh = album.recordMatch(matchFacts())
-      if (inCup && cup.won) fresh.push(...album.award(['cup']))
-      albumView.added(fresh)
-      fullTimeStickers = [...matchStickers, ...fresh]
-    }
-    matchStickers = []
-  }
-  wasFull = full
-  // The last period's positional play comes first.
-  const wanted = full && g.menuMode === null && !replay.playing && !racket.active && !periodView.visible
-  if (wanted && !fullTime.visible) {
-    const guest = online.role === 'guest'
-    fullTime.show(match, {
-      extra: fullTimeExtra || undefined,
-      again: fullTimeExtra ? null : guest ? null : 'Opnieuw spelen',
-      next: fullTimeExtra ? 'Verder in het toernooi' : null,
-      stickers: fullTimeStickers,
-      report: fullTimeReport,
-      position: fullTimePosition,
-    })
-  } else if (!wanted && fullTime.visible) fullTime.hide()
-}
-
-/** The end of a quarter or half with "Mijn speler" on a fixed position: how the positional play went. */
-function periodFrame(): void {
-  if (online.role !== null || !match.locked) return
-  if (!match.events.some((e) => e.kind === 'whistle' && e.signal === 'end')) return
-  const r = coach.endPeriod(match)
-  if (r) periodView.show(r, controls.lastDevice)
 }
 
 /** Statistics for the admin page: goals and finished matches (the host counts multiplayer ones). */
@@ -1884,7 +707,7 @@ function resetRenderer(): void {
 
 function drawFrame(now: number): void {
   // The start check is drawing its own pictures (see measurePicture).
-  if (measuring) return
+  if (check.measuring) return
   // Slowest devices: draw every other screen refresh (the match still runs at full speed).
   if (!quality.shouldDraw(now)) return
   const frameMs = now - last
@@ -1913,9 +736,9 @@ function drawFrame(now: number): void {
     leaveLesson()
     hud.showLearn('')
     const t1 = performance.now()
-    if (!holdPicture()) {
+    if (!stage.holdPicture()) {
       post.render()
-      afterPicture()
+      still.afterPicture()
     }
     perf.report(now, frameMs, t1 - t0, performance.now() - t1, 0)
     qualityTick()
@@ -1924,7 +747,7 @@ function drawFrame(now: number): void {
   }
   if (!two) aimWithMouse(g, actions)
   // With two on this computer the on-screen buttons only show when one of them plays on the screen.
-  touch.setVisible(g.menuMode === null && !replay.playing && !panelOpen() && !(local.playing(match) && !local.sources.includes('touch')))
+  touch.setVisible(g.menuMode === null && !replay.playing && !end.panelOpen && !(local.playing(match) && !local.sources.includes('touch')))
   const role = online.role
   if (performance.now() - replayEndedAt < 200) {
     actions.menu = false
@@ -1940,29 +763,29 @@ function drawFrame(now: number): void {
     touchpadTip()
   }
   // Full time: Escape goes back to the menu (the statistics close).
-  if (fullTime.visible && actions.menu && role === null) {
+  if (end.fullTime.visible && actions.menu && role === null) {
     actions.menu = false
-    showStart(fullTimeExtra ? 'tournament' : undefined)
+    menu.showStart(end.cupNews ? 'tournament' : undefined)
   }
 
   if (role === 'guest') {
     // The host runs the match; here only the input goes out and the state comes in.
-    if (g.menuMode !== null) menuInput(actions)
-    else if (actions.menu) openPause()
+    if (g.menuMode !== null) menu.input(actions)
+    else if (actions.menu) menu.openPause()
     if (actions.toggleCamera && g.menuMode === null) match.cameraMode = match.cameraMode === 'side' ? 'broadcast' : match.cameraMode === 'broadcast' ? 'pro' : 'side'
-    online.guestFrame(dt, g.menuMode !== null || hud.chatting ? emptyActions() : swallowButtons(actions))
-  } else if ((g.menuMode !== null || replay.playing || panelOpen()) && role !== 'host') {
-    if (panelOpen() && g.menuMode === null) {
-      if (actions.menu) openPause()
-      else if (actions.pass || actions.shoot || actions.tackle) closePeriod()
+    online.guestFrame(dt, g.menuMode !== null || hud.chatting ? emptyActions() : menu.swallowButtons(actions))
+  } else if ((g.menuMode !== null || replay.playing || end.panelOpen) && role !== 'host') {
+    if (end.panelOpen && g.menuMode === null) {
+      if (actions.menu) menu.openPause()
+      else if (actions.pass || actions.shoot || actions.tackle) end.closePanel()
     }
-    if (g.menuMode !== null) menuInput(actions)
+    if (g.menuMode !== null) menu.input(actions)
     acc = 0
   } else {
-    if (g.menuMode !== null) menuInput(actions)
-    else if (actions.menu) openPause()
+    if (g.menuMode !== null) menu.input(actions)
+    else if (actions.menu) menu.openPause()
     // Online the match goes on while the menu is open (the other player keeps playing).
-    actions = g.menuMode !== null || hud.chatting ? emptyActions() : withCarry(swallowButtons(actions))
+    actions = g.menuMode !== null || hud.chatting ? emptyActions() : withCarry(menu.swallowButtons(actions))
     acc += dt
     // Online: the match waits while a player is looking away or lost the connection.
     if (role === 'host' && online.waiting) acc = 0
@@ -1973,7 +796,7 @@ function drawFrame(now: number): void {
       match.savePrevious()
       if (role === 'host') match.step(STEP, actions, camera.basis, online.takeRemotes())
       else match.step(STEP, actions, camera.basis, p2 ? [p2] : [])
-      if (role === null) coach.sample(match, STEP)
+      if (role === null) end.coach.sample(match, STEP)
       actions = muteEdges(actions)
       if (p2) p2 = local.stepped(p2)
       acc -= STEP
@@ -1984,24 +807,24 @@ function drawFrame(now: number): void {
   }
   if (role === 'host') online.hostFrame(dt)
   reportMatch()
-  periodFrame()
+  end.periodFrame()
   training.watch(match)
   if (role === null && !match.training) {
-    albumWatch.frame(match)
-    goalStickers()
+    end.albumWatch.frame(match)
+    end.goalStickers()
   }
   if (online.playing) leaveLesson()
   if (g.menuMode === null) learn.frame(dt, match)
   hud.showLearn(g.menuMode === null ? learn.label() : '')
   // Tips name one player's keys: not with two on this computer (each has their own keys).
-  if (g.menuMode === null && !replay.playing && !fullTime.visible && !panelOpen() && !hud.chatting && !local.playing(match)) hud.showTip(tips.frame(dt, match, pressed), controls.lastDevice)
+  if (g.menuMode === null && !replay.playing && !end.fullTime.visible && !end.panelOpen && !hud.chatting && !local.playing(match)) hud.showTip(tips.frame(dt, match, pressed), controls.lastDevice)
   else {
     tips.clear()
     hud.showTip(null, controls.lastDevice)
   }
-  fullTimeFrame()
+  end.frame()
   // Solo matches keep the last seconds for a replay after a goal or foul (not in a shoot-out).
-  if (role === null && !match.training && !match.session && !replay.playing && !panelOpen() && g.menuMode === null) {
+  if (role === null && !match.training && !match.session && !replay.playing && !end.panelOpen && g.menuMode === null) {
     replay.record(match)
     if (replay.due(match)) startReplay()
   }
@@ -2049,7 +872,7 @@ function drawFrame(now: number): void {
   } else if (g.menuMode === 'start' && !role) {
     // Start menu: a drone flying round the ground behind the menu (it stops on slow computers).
     // It waits while a still covers the view, so the picture under it matches when it fades.
-    if (!stillUp) camera.overview(dt, frameMs)
+    if (!still.up) camera.overview(dt, frameMs)
   } else if (match.introAt >= 0 && match.introAt < INTRO.lineTo) {
     camera.intro(match, dt)
     closeCamera = match.introAt >= INTRO.walkTo
@@ -2064,18 +887,17 @@ function drawFrame(now: number): void {
   const tp = performance.now()
   actors.pose(camera.camera)
   const posingMs = performance.now() - tp
-  world.update(dt, shown, camera.camera)
+  stage.world.update(dt, shown, camera.camera)
   hud.update(match, controls.lastDevice, controls.padConnected)
   const t1 = performance.now()
-  // No picture came to take a still of (programs prepared): go on without one.
-  if (stillWaiting.length && performance.now() > stillWaitUntil) for (const then of stillWaiting.splice(0)) then()
-  if (!holdPicture()) {
+  still.tick()
+  if (!stage.holdPicture()) {
     // Not while the teams walk out either: that is what it prepares for.
-    if (everythingDue(performance.now())) drawEverything()
+    if (stage.everythingDue(performance.now())) stage.drawEverything()
     post.render()
-    afterPicture()
-    if (shadeDue && !warming && drawAllAt === Infinity) shadeGround()
-    if (loaded && !checkStarted && !drawPending()) startCheck()
+    still.afterPicture()
+    stage.afterPicture()
+    if (startup.loaded && !check.started && !drawPending()) check.start()
   }
   shown.endRender()
   const t2 = performance.now()
@@ -2089,7 +911,7 @@ function drawFrame(now: number): void {
 camera.overview(0)
 rendererReady.then(() => {
   // The first picture: compile everything in the background first (the menu is already there).
-  warmUp()
+  stage.warmUp()
   requestAnimationFrame(frame)
 }, fallBackToWebgl)
 

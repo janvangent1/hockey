@@ -21,6 +21,7 @@ Usage:
 from __future__ import annotations
 
 import base64
+import hashlib
 import json
 import os
 import queue
@@ -39,6 +40,8 @@ SCRIPT_DIR = Path(__file__).resolve().parent
 PROJECT_ROOT = SCRIPT_DIR.parent
 CONFIG_FILE = SCRIPT_DIR / "deploy_config.json"
 DIST = PROJECT_ROOT / "dist"
+# Keys of computers agreed to in this window (outside the synced project folder).
+KNOWN_HOSTS = Path(os.environ.get("LOCALAPPDATA") or Path.home() / ".local" / "share") / "gantoise-hockey" / "known_hosts"
 
 # Ports this game must not take. Further ports and service names live in
 # deploy/deploy_config.json (gitignored): reserved_ports, neighbor_ports,
@@ -80,9 +83,11 @@ TARGETS = {
 TARGET_FIELDS = ("remote_dir", "app_port", "domain", "admin_password")
 
 try:
+    import keyring
+    import keyring.errors
     import paramiko
 except ImportError:
-    print("paramiko is not installed.")
+    print("paramiko or keyring is not installed.")
     print("From the Hockey folder:")
     print("  py -3 -m venv .venv")
     print("  .venv/Scripts/python -m pip install -r deploy/requirements.txt")
@@ -90,20 +95,93 @@ except ImportError:
     sys.exit(1)
 
 
-def load_config():
+# The passwords (SSH, and /admin of each target) are not in deploy_config.json: this folder is synced to
+# OneDrive. They are in the password store of this PC's user (Windows Credential Manager).
+KEYRING_SERVICE = "gantoise-hockey-deploy"
+
+
+def _secrets(data):
+    """Every password field of the config: (its name in the password store, the dict it sits in, its key)."""
+    yield "ssh", data, "password"
+    yield "admin-live", data, "admin_password"  # (older configs: the live target at the top level)
+    targets = data.get("targets")
+    for key, target in (targets.items() if isinstance(targets, dict) else ()):
+        if isinstance(target, dict):
+            yield f"admin-{key}", target, "admin_password"
+
+
+def _read_file():
     try:
         if CONFIG_FILE.is_file():
-            return json.loads(CONFIG_FILE.read_text(encoding="utf-8"))
-    except (json.JSONDecodeError, OSError):
+            data = json.loads(CONFIG_FILE.read_text(encoding="utf-8"))
+            return data if isinstance(data, dict) else {}
+    except (ValueError, OSError):
         pass
     return {}
 
 
-def save_config(data):
+def _write_file(data):
+    """Through a temporary file: a crash halfway must not cost the settings."""
+    tmp = CONFIG_FILE.with_suffix(".tmp")
     try:
-        CONFIG_FILE.write_text(json.dumps(data, indent=2), encoding="utf-8")
-    except OSError:
-        pass
+        tmp.write_text(json.dumps(data, indent=2), encoding="utf-8")
+        os.replace(tmp, CONFIG_FILE)
+    except OSError as exc:
+        print(f"The deploy settings could not be saved: {exc}")
+
+
+def _store_password(name, value):
+    """Keep a password ("" removes it). True only once it reads back the same."""
+    try:
+        if (keyring.get_password(KEYRING_SERVICE, name) or "") != value:
+            if value:
+                keyring.set_password(KEYRING_SERVICE, name, value)
+            else:
+                keyring.delete_password(KEYRING_SERVICE, name)
+        return (keyring.get_password(KEYRING_SERVICE, name) or "") == value
+    except keyring.errors.KeyringError as exc:
+        print(f"The password store of this PC did not work ({exc}).")
+        return False
+
+
+def _stored_password(name):
+    try:
+        return keyring.get_password(KEYRING_SERVICE, name) or ""
+    except keyring.errors.KeyringError:
+        return ""
+
+
+def load_config():
+    """The settings with their passwords. Passwords an older version left in the file move to the
+    password store first; one that can't be stored stays where it was rather than getting lost."""
+    data = _read_file()
+    moved = False
+    for name, holder, key in list(_secrets(data)):
+        if key not in holder:
+            continue
+        if not holder[key] or _store_password(name, holder[key]):
+            del holder[key]
+            moved = True
+    if moved:
+        _write_file(data)
+    if "password" not in data:
+        data["password"] = _stored_password("ssh")
+    targets = data.setdefault("targets", {})
+    for key in TARGETS:
+        target = targets.setdefault(key, {})
+        if "admin_password" not in target:
+            target["admin_password"] = _stored_password(f"admin-{key}")
+    return data
+
+
+def save_config(data):
+    """The passwords go to the password store, the rest to the file. A password that can't be stored
+    is not kept at all (never in the file): it is asked again next time."""
+    data = json.loads(json.dumps(data))
+    for name, holder, key in list(_secrets(data)):
+        if key in holder:
+            _store_password(name, holder.pop(key) or "")
+    _write_file(data)
 
 
 def _port_map(raw):
@@ -321,8 +399,23 @@ WantedBy=multi-user.target
 """
 
 
+class AskHostKey(paramiko.MissingHostKeyPolicy):
+    """A computer whose key is not known yet: `confirm(host, fingerprint)` decides, else no connection."""
+
+    def __init__(self, confirm):
+        self.confirm = confirm
+
+    def missing_host_key(self, client, hostname, key):
+        digest = base64.b64encode(hashlib.sha256(key.asbytes()).digest()).decode("ascii").rstrip("=")
+        fingerprint = f"{key.get_name()} SHA256:{digest}"
+        if not (self.confirm and self.confirm(hostname, fingerprint)):
+            raise paramiko.SSHException(f"The key of {hostname} is not known ({fingerprint}): not connected.")
+        client.get_host_keys().add(hostname, key.get_name(), key)
+        client.save_host_keys(str(KNOWN_HOSTS))
+
+
 class SSH:
-    def __init__(self, host, port, username, password, key_filename):
+    def __init__(self, host, port, username, password, key_filename, confirm_host=None):
         self.host = host
         self.port = port
         self.username = username
@@ -330,10 +423,20 @@ class SSH:
         self.key_filename = key_filename if key_filename and os.path.isfile(key_filename) else None
         self.client = None
         self.sudo_mode = None  # "nopasswd" or "password"
+        self.confirm_host = confirm_host
 
     def connect(self):
         client = paramiko.SSHClient()
-        client.set_missing_host_key_policy(paramiko.AutoAddPolicy())
+        # The Pi must show the key this PC knows (~/.ssh/known_hosts), or one that was agreed to here:
+        # the password is not given to a computer that only claims to be the Pi.
+        client.load_system_host_keys()
+        try:
+            KNOWN_HOSTS.parent.mkdir(parents=True, exist_ok=True)
+            KNOWN_HOSTS.touch(exist_ok=True)
+            client.load_host_keys(str(KNOWN_HOSTS))
+        except OSError as exc:
+            print(f"The list of known computers could not be read: {exc}")
+        client.set_missing_host_key_policy(AskHostKey(self.confirm_host))
         kwargs = {
             "hostname": self.host,
             "port": self.port,
@@ -933,6 +1036,23 @@ class DeployApp:
 
         threading.Thread(target=runner, daemon=True).start()
 
+    def _confirm_host(self, host, fingerprint):
+        """Asked from the working thread; the window itself shows the question."""
+        answer = queue.Queue()
+
+        def ask():
+            answer.put(
+                messagebox.askyesno(
+                    "Hockey deploy",
+                    f"First connection to {host}. Its key is:\n\n{fingerprint}\n\n"
+                    "On the Pi, 'ssh-keygen -lf' on the matching /etc/ssh/ssh_host_*_key.pub shows the same. Trust this computer?",
+                    default=messagebox.NO,
+                )
+            )
+
+        self.win.after(0, ask)
+        return answer.get()
+
     def _connect(self, settings):
         ssh = SSH(
             settings["host"],
@@ -940,6 +1060,7 @@ class DeployApp:
             settings["username"],
             settings["password"],
             settings["key_path"],
+            self._confirm_host,
         )
         self.log(f"Connecting to {settings['username']}@{settings['host']}:{settings['ssh_port']}...")
         ssh.connect()

@@ -9,6 +9,7 @@
  */
 import { GFX } from './gfx'
 import { LAMBERT_LEVEL, LITE_LEVEL, NO_SHADOW_LEVEL } from './quality'
+import { t } from '../i18n/i18n'
 
 export type GpuKind = 'dedicated' | 'integrated' | 'software' | 'mobile' | 'unknown'
 export type Os = 'windows' | 'mac' | 'linux' | 'chromeos' | 'other'
@@ -177,36 +178,36 @@ export function gpuAdvice(renderer: string, os: Os, browser: string, strong: str
   const vendorName = vendor === 'nvidia' ? 'NVIDIA' : vendor === 'amd' ? 'AMD' : vendor
   if (kind === 'software') {
     return {
-      line: 'De browser tekent zonder grafische kaart: het spel loopt daardoor traag.',
+      line: t('De browser tekent zonder grafische kaart: het spel loopt daardoor traag.'),
       steps: [
-        `Zet in ${browser} "Hardwareversnelling gebruiken" aan (Instellingen → Systeem) en herstart de browser.`,
-        'Werk het stuurprogramma van je grafische kaart bij.',
-        'Druk in het spel op F om te zien welke kaart gebruikt wordt.',
+        t('Zet in {browser} "Hardwareversnelling gebruiken" aan (Instellingen → Systeem) en herstart de browser.', { browser }),
+        t('Werk het stuurprogramma van je grafische kaart bij.'),
+        t('Druk in het spel op F om te zien welke kaart gebruikt wordt.'),
       ],
       command: null,
     }
   }
   const line = vendorName
-    ? `Er zit een ${vendorName}-kaart in deze computer, maar de browser tekent met de zwakkere ingebouwde chip (${name}).`
-    : `De browser tekent met de ingebouwde chip (${name}). Heeft deze computer een aparte grafische kaart, dan wordt die nu niet gebruikt.`
-  const check = 'Start de browser opnieuw en druk in het spel op F: daar staat welke kaart gebruikt wordt.'
+    ? t('Er zit een {vendor}-kaart in deze computer, maar de browser tekent met de zwakkere ingebouwde chip ({name}).', { vendor: vendorName, name })
+    : t('De browser tekent met de ingebouwde chip ({name}). Heeft deze computer een aparte grafische kaart, dan wordt die nu niet gebruikt.', { name })
+  const check = t('Start de browser opnieuw en druk in het spel op F: daar staat welke kaart gebruikt wordt.')
   if (os === 'windows') {
     const known = currentBrowser() ?? (browser in BROWSER_PATHS ? browser : null)
     return {
       line,
       steps: [
-        'Vaste computer: steek de schermkabel in de grafische kaart (de aansluitingen onderaan de kast), niet in het moederbord.',
-        `Windows: Instellingen → Systeem → Beeldscherm → Grafische instellingen. Voeg ${browser} toe, kies Opties en dan "Hoge prestaties".`,
+        t('Vaste computer: steek de schermkabel in de grafische kaart (de aansluitingen onderaan de kast), niet in het moederbord.'),
+        t('Windows: Instellingen → Systeem → Beeldscherm → Grafische instellingen. Voeg {browser} toe, kies Opties en dan "Hoge prestaties".', { browser }),
         check,
       ],
       command: gpuCommand(known),
     }
   }
   if (os === 'mac') {
-    return { line, steps: ['Systeeminstellingen → Batterij: zet "Automatisch schakelen tussen grafische kaarten" uit.', check], command: null }
+    return { line, steps: [t('Systeeminstellingen → Batterij: zet "Automatisch schakelen tussen grafische kaarten" uit.'), check], command: null }
   }
   if (os === 'linux') {
-    return { line, steps: [`Start ${browser} op de sterke kaart, bv. met "prime-run" (NVIDIA) of "DRI_PRIME=1" ervoor.`, check], command: null }
+    return { line, steps: [t('Start {browser} op de sterke kaart, bv. met "prime-run" (NVIDIA) of "DRI_PRIME=1" ervoor.', { browser }), check], command: null }
   }
   return { line, steps: [check], command: null }
 }

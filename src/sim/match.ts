@@ -63,6 +63,15 @@ import { SUB_INTERVAL } from './squad'
 export const PASS_MIN_SPEED = 10
 export const PASS_MAX_SPEED = 24
 
+/** Seconds a human gets to take a restart; after that the ball is played for them (no time-wasting). */
+export const TAKE_SECONDS = 8
+/** While they are charging or aiming a hit, this much longer. */
+const TAKE_EXTRA = 2
+/** From this many seconds left the screen counts down. */
+const TAKE_WARNING = 4
+/** At full time, buttons only start a new match after this long without a press (s): whoever is still hammering pass or shoot must not lose the end screen. */
+export const FULL_TIME_QUIET = 1.5
+
 /**
  * An attacking free hit near the circle (FIH 13.2f, indoor 13.2e): the ball may not be played into
  * the circle until it has travelled 5 m (indoor 3 m), not necessarily in one direction, or a
@@ -271,6 +280,12 @@ export class Match {
   eligibleNeg = false
   lastCarrier: number | null = null
   private endAfterGoal = false
+  /** The penalty corner under way (the goal it is at), until it is completed: time is extended for it. */
+  private cornerOn: { goalPositive: boolean } | null = null
+  /** Seconds left for a human to take this restart, once they are few (else null). */
+  private takeLeft: number | null = null
+  /** Full time: when a button was last pressed (match time). */
+  private lastFullPress: number | null = null
   private pendingQuarter = 2
   private swapEnds = false
 
@@ -332,6 +347,7 @@ export class Match {
     this.parked.clear()
     this.score[0] = 0
     this.score[1] = 0
+    this.lastFullPress = null
     this.quarter = 1
     this.clock = PITCH.periodSeconds
     this.team0AttacksPositive = true
@@ -392,12 +408,18 @@ export class Match {
     if (this.stopTime > 0) return this.stopTitle
     if (this.phase === 'goal') return 'Goal!'
     if (this.phase === 'break') return this.message
-    if (this.phase === 'set') return this.message
+    if (this.phase === 'set') return this.setMessage
+    if (this.clock <= 0 && this.extended) return 'Tijd is om — de strafcorner wordt uitgespeeld'
     if (this.restrict) {
       const left = Math.max(0, PITCH.freeDist - this.restrict.traveled)
       return `De bal moet eerst ${PITCH.freeDist} m rollen vóór hij de cirkel in mag (nog ${left.toFixed(1)} m)`
     }
     return ''
+  }
+
+  /** The line while a restart waits to be taken, counting down when a human takes long. */
+  get setMessage(): string {
+    return this.takeLeft === null ? this.message : `${this.message} — speel de bal: ${Math.ceil(this.takeLeft)}`
   }
 
   banner(): string {
@@ -473,7 +495,12 @@ export class Match {
       return
     }
     if (this.phase === 'full') {
-      if (this.restartOnPress && (actions.pass || actions.shoot)) this.startMatch()
+      this.lastFullPress ??= this.time
+      if (actions.pass || actions.shoot) {
+        const quiet = this.time - this.lastFullPress
+        this.lastFullPress = this.time
+        if (this.restartOnPress && quiet >= FULL_TIME_QUIET) this.startMatch()
+      }
       return
     }
     // Between two attempts of a shoot-out or training: everyone waits while the result is shown.
@@ -603,7 +630,8 @@ export class Match {
       }
       this.clock -= dt
       if (this.clock < 0) this.clock = 0
-      if (this.clock <= 0) this.endQuarter()
+      this.watchCorner()
+      if (this.clock <= 0 && !this.extended) this.endQuarter()
     }
     if (this.phase === 'play') this.stats.tick(dt, this.ball.carrier !== null ? this.players[this.ball.carrier].team : null)
     control.followPossession(this)
@@ -880,7 +908,25 @@ export class Match {
     this.message = 'Goal'
   }
 
+  /**
+   * A penalty corner or stroke given before time is played to its end (FIH 5.2, 13.6): time is
+   * extended until it is over. The clock then stands at 0:00.
+   */
+  private get extended(): boolean {
+    return this.cornerOn !== null || this.strokeLive !== null || (this.phase === 'set' && this.restart?.kind === 'stroke')
+  }
+
+  /** The corner is over once the ball is more than 5 m (indoor 3 m) outside the circle. */
+  private watchCorner(): void {
+    const c = this.cornerOn
+    if (!c || this.phase !== 'play') return
+    const dx = this.ball.x - goalXOf(c.goalPositive)
+    const dz = Math.max(0, Math.abs(this.ball.z) - PITCH.post)
+    if (hypot(dx, dz) > PITCH.circleR + PITCH.freeDist) this.cornerOn = null
+  }
+
   private endQuarter(): void {
+    this.cornerOn = null
     this.emit({ kind: 'whistle', player: -1, power: 2, signal: 'end', team: 0, x: this.ball.x, z: this.ball.z })
     this.strokeLive = null
     this.highBall = null
@@ -927,10 +973,21 @@ export class Match {
     if (this.events.length > 64) this.events.splice(0, this.events.length - 64)
   }
 
+  /** A human taker's time is up (not in a training or shoot-out, which have no match clock). */
+  private tookTooLong(): boolean {
+    this.takeLeft = null
+    if (this.training || this.session) return false
+    const charging = this.charging || this.passCharging || this.others.some((h) => h.charging || h.passCharging)
+    const left = TAKE_SECONDS + (charging ? TAKE_EXTRA : 0) - this.phaseTime
+    if (left <= 0) return true
+    if (left <= TAKE_WARNING) this.takeLeft = left
+    return false
+  }
+
   private handleAiStrike(dt: number): void {
     // Training: while the result of an attempt shows, nobody plays the ball.
     if (this.training && this.trainingResetAt > 0) return
-    if (this.phase === 'set' && this.phaseTime > 1 && !this.isHuman(this.taker)) {
+    if (this.phase === 'set' && this.phaseTime > 1 && (!this.isHuman(this.taker) || this.tookTooLong())) {
       const taker = this.players[this.taker]
       if (this.restart?.kind === 'stroke') {
         // Penalty stroke: a push towards one corner of the goal, sometimes flicked up.
@@ -1364,7 +1421,9 @@ export class Match {
     if (restart.kind === 'center') squad.teleportFormation(this)
     this.phase = 'set'
     this.phaseTime = 0
+    this.takeLeft = null
     this.restart = restart
+    this.cornerOn = restart.kind === 'corner' ? { goalPositive: restart.x > 0 } : null
     control.resetCharge(this)
     this.whistleCool = 0.5
     this.clearCarrier()

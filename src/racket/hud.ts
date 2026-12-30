@@ -5,6 +5,7 @@
 import type { Device } from '../sim/types'
 import type { OpponentTeam } from '../sim/teams'
 import { FULL_CHARGE, type RacketGame } from './sim'
+import { t as tr, tm } from '../i18n/i18n'
 
 export class RacketHud {
   private readonly root: HTMLElement
@@ -35,10 +36,10 @@ export class RacketHud {
       <div class="rshout"></div>
       <div class="rcue"></div>
       <div class="rrally"></div>
-      <div class="rpower"><span>KRACHT</span><div class="rtrack"><div class="rfill"></div></div></div>
+      <div class="rpower"><span>${tr('KRACHT')}</span><div class="rtrack"><div class="rfill"></div></div></div>
       <div class="rend"></div>
       <div class="rhint"></div>
-      <button class="rpause" title="Pauze (Esc)"><span></span><span></span></button>`
+      <button class="rpause" title="${tr('Pauze (Esc)')}"><span></span><span></span></button>`
     parent.appendChild(this.root)
     for (const t of [0, 1]) {
       const row = this.root.querySelector(`.rrow.t${t}`) as HTMLElement
@@ -64,8 +65,8 @@ export class RacketHud {
 
   show(game: RacketGame, opponent: OpponentTeam): void {
     this.root.classList.add('on')
-    ;(this.root.querySelector('[data-rtitle]') as HTMLElement).textContent = `${game.sport === 'tennis' ? 'TENNIS' : 'PADEL'} · eerste tot ${game.target} games`
-    ;(this.root.querySelector('[data-rname0]') as HTMLElement).textContent = game.doubles ? 'GANTOISE (jij + partner)' : 'GANTOISE (jij)'
+    ;(this.root.querySelector('[data-rtitle]') as HTMLElement).textContent = tr(game.sport === 'tennis' ? 'TENNIS · eerste tot {n} games' : 'PADEL · eerste tot {n} games', { n: game.target })
+    ;(this.root.querySelector('[data-rname0]') as HTMLElement).textContent = game.doubles ? tr('GANTOISE (jij + partner)') : tr('GANTOISE (jij)')
     ;(this.root.querySelector('[data-rname1]') as HTMLElement).textContent = opponent.name.toUpperCase()
     this.lastMsg = ''
   }
@@ -90,7 +91,7 @@ export class RacketHud {
       r.pts.textContent = game.pointText(t)
     }
     const shown = game.messageFor(local)
-    const text = shown?.text ?? ''
+    const text = tm(shown?.text ?? '')
     if (text !== this.lastMsg) {
       this.lastMsg = text
       this.msg.textContent = text
@@ -109,38 +110,38 @@ export class RacketHud {
     const done = game.phase === 'done'
     this.end.classList.toggle('on', done)
     if (done) {
-      const again = device === 'gamepad' ? 'A' : device === 'touch' ? 'tik op de groene knop' : 'Enter of spatie'
-      const menu = device === 'gamepad' ? 'Start' : device === 'touch' ? 'de pauzeknop' : 'Esc'
-      const next = canRestart ? `${again}: nog een wedstrijd · ${menu}: menu` : 'Wachten tot de maker van de kamer een nieuwe wedstrijd start'
-      this.end.innerHTML = `<b>${game.winner === local ? 'Gewonnen!' : 'Verloren'}</b> ${game.games[0]} – ${game.games[1]}<small>${next}</small>`
+      const again = device === 'gamepad' ? 'A' : device === 'touch' ? tr('tik op de groene knop') : tr('Enter of spatie')
+      const menu = device === 'gamepad' ? 'Start' : device === 'touch' ? tr('de pauzeknop') : 'Esc'
+      const next = canRestart ? tr('{again}: nog een wedstrijd · {menu}: menu', { again, menu }) : tr('Wachten tot de maker van de kamer een nieuwe wedstrijd start')
+      this.end.innerHTML = `<b>${game.winner === local ? tr('Gewonnen!') : tr('Verloren')}</b> ${game.games[0]} – ${game.games[1]}<small>${next}</small>`
     }
     const me = game.me
     const myServe = game.phase === 'serve' && game.server === me
     // Easy: the moment to let go (and the top of the toss), as a big word low in the middle.
-    const key = device === 'gamepad' ? 'A' : device === 'touch' ? 'SLAAN' : 'SPATIE'
+    const key = device === 'gamepad' ? 'A' : device === 'touch' ? tr('SLAAN') : tr('SPATIE')
     const tossTop = myServe && me.toss !== null && Math.abs(me.toss - 0.56) < 0.14 && game.helpCues
-    const cue = game.pressNow ? 'NU!' : tossTop ? `NU ${key}!` : ''
+    const cue = game.pressNow ? tr('NU!') : tossTop ? tr('NU {key}!', { key }) : ''
     if (this.cue.textContent !== cue) this.cue.textContent = cue
     this.cue.classList.toggle('on', cue !== '')
     // A word about the last shot or the rally, for a moment.
     const sh = game.shout
     if (sh && sh !== this.lastShout && game.time - sh.at < 0.5) {
       this.lastShout = sh
-      this.shout.textContent = sh.text
+      this.shout.textContent = tm(sh.text)
       this.shout.classList.remove('pop')
       void this.shout.offsetWidth
       this.shout.classList.add('pop')
     }
-    const rally = game.phase === 'rally' && game.rally >= 3 ? `RALLY ${game.rally}` : ''
+    const rally = game.phase === 'rally' && game.rally >= 3 ? tr('RALLY {n}', { n: game.rally }) : ''
     if (this.rally.textContent !== rally) this.rally.textContent = rally
     this.rally.classList.toggle('on', rally !== '')
     // Run to the ball (the blue ring shows where, on easy and normal), hold the button to take the
     // racket back, let go when the ball is there. The stick aims while the racket is back.
-    const ring = game.showsGuide && !me.auto ? ' naar de blauwe ring' : ''
-    const run = me.auto ? 'Je loopt vanzelf' : device === 'touch' ? `Joystick: lopen${ring}` : device === 'gamepad' ? `Stick: lopen${ring}` : `Pijltjes of ZQSD: lopen${ring}`
-    if (device === 'gamepad') this.hint.innerHTML = myServe ? '<b>A</b>: bal opgooien · nog eens <b>A</b> als hij bovenaan is · stick: richten' : `${run} · hou <b>A</b> in om uit te halen, <b>laat los</b> als de bal er is (<b>B</b> = lob) · stick richt`
-    else if (device === 'touch') this.hint.innerHTML = myServe ? 'SLAAN: bal opgooien · nog eens SLAAN als hij bovenaan is' : `${run} · hou SLAAN (of LOB) in om uit te halen, laat los als de bal er is`
-    else this.hint.innerHTML = myServe ? '<b>Spatie</b>: bal opgooien · nog eens <b>Spatie</b> als hij bovenaan is · pijltjes: richten' : `${run} · hou <b>Spatie</b> in om uit te halen, <b>laat los</b> als de bal er is (<b>J</b> = lob) · pijltjes richten`
+    const ring = game.showsGuide && !me.auto
+    const run = me.auto ? tr('Je loopt vanzelf') : device === 'touch' ? tr(ring ? 'Joystick: lopen naar de blauwe ring' : 'Joystick: lopen') : device === 'gamepad' ? tr(ring ? 'Stick: lopen naar de blauwe ring' : 'Stick: lopen') : tr(ring ? 'Pijltjes of ZQSD: lopen naar de blauwe ring' : 'Pijltjes of ZQSD: lopen')
+    if (device === 'gamepad') this.hint.innerHTML = myServe ? tr('<b>A</b>: bal opgooien · nog eens <b>A</b> als hij bovenaan is · stick: richten') : `${run} · ${tr('hou <b>A</b> in om uit te halen, <b>laat los</b> als de bal er is (<b>B</b> = lob) · stick richt')}`
+    else if (device === 'touch') this.hint.innerHTML = myServe ? tr('SLAAN: bal opgooien · nog eens SLAAN als hij bovenaan is') : `${run} · ${tr('hou SLAAN (of LOB) in om uit te halen, laat los als de bal er is')}`
+    else this.hint.innerHTML = myServe ? tr('<b>Spatie</b>: bal opgooien · nog eens <b>Spatie</b> als hij bovenaan is · pijltjes: richten') : `${run} · ${tr('hou <b>Spatie</b> in om uit te halen, <b>laat los</b> als de bal er is (<b>J</b> = lob) · pijltjes richten')}`
   }
 
   dispose(): void {

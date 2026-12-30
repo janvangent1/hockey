@@ -11,7 +11,7 @@ import { loadCars, type CarShape } from './cars'
  * and more to come in this file's loader. Each kind is drawn as instanced meshes, so hundreds of
  * them cost a few draw calls. They load after the players; until then, at quality levels from LITE_LEVEL on and
  * with ?simpel, the older, simpler versions are built instead (the stadium is built again when
- * that changes, see main.ts).
+ * that changes, see stage.ts).
  */
 
 /** One spectator figure: frozen in its pose, with the cheer (arms up) as an offset per vertex. */

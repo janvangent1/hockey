@@ -9,6 +9,7 @@ import { penaltyCorner, pointToSegment } from './rules'
 import { clamp, hypot } from './math'
 import type { Player, Role, TeamId } from './types'
 import { otherTeam } from './types'
+import { t as tr } from '../i18n/i18n'
 
 /**
  * Sessions of attempts: the shoot-out, and the trainings next to the gates (which live in
@@ -28,37 +29,37 @@ export type DrillId = 'gates' | 'corner' | 'passing' | 'keeper' | 'shootout'
 
 export const DRILLS: Record<DrillId, { label: string; small: string; help: string; scoreLabel: string; lowerIsBetter: boolean }> = {
   gates: {
-    label: 'Poortjes',
-    small: 'dribbelen op tijd',
-    help: 'Dribbel door de <i>5 poortjes</i> (oranje kegels) en scoor zo snel mogelijk. De tijd start aan de <i>witte lijn</i> · gemist poortje = <i>+2 s</i> · schieten vanuit de cirkel.',
-    scoreLabel: 'tijd',
+    label: tr('Poortjes'),
+    small: tr('dribbelen op tijd'),
+    help: tr('Dribbel door de <i>5 poortjes</i> (oranje kegels) en scoor zo snel mogelijk. De tijd start aan de <i>witte lijn</i> · gemist poortje = <i>+2 s</i> · schieten vanuit de cirkel.'),
+    scoreLabel: tr('tijd'),
     lowerIsBetter: true,
   },
   corner: {
-    label: 'Strafcorner',
-    small: '10 corners',
-    help: 'De bal wordt ingespeeld naar jou, aan de rand van de cirkel. <i>Stop hem buiten de cirkel</i>, dribbel binnen en scoor voor de verdedigers er zijn. <i>10 corners</i>.',
-    scoreLabel: 'goals op 10',
+    label: tr('Strafcorner'),
+    small: tr('10 corners'),
+    help: tr('De bal wordt ingespeeld naar jou, aan de rand van de cirkel. <i>Stop hem buiten de cirkel</i>, dribbel binnen en scoor voor de verdedigers er zijn. <i>10 corners</i>.'),
+    scoreLabel: tr('goals op 10'),
     lowerIsBetter: false,
   },
   passing: {
-    label: 'Passen',
-    small: '60 seconden',
-    help: 'Pass naar de ploegmaat met de <i>gele ring</i>: hij loopt heen en weer en komt naar je pass toe. Hoe verder weg, hoe <i>langer inhouden</i>. Speel om de verdediger heen. <i>60 seconden</i>.',
-    scoreLabel: 'passes',
+    label: tr('Passen'),
+    small: tr('60 seconden'),
+    help: tr('Pass naar de ploegmaat met de <i>gele ring</i>: hij loopt heen en weer en komt naar je pass toe. Hoe verder weg, hoe <i>langer inhouden</i>. Speel om de verdediger heen. <i>60 seconden</i>.'),
+    scoreLabel: tr('passes'),
     lowerIsBetter: false,
   },
   keeper: {
-    label: 'Keeper',
-    small: 'jij in doel',
-    help: 'Jij bent de <i>keeper</i>. Tien aanvallers komen op je af: loop naar de bal en sta in de weg. <i>Tackelen</i> mag ook. Hoeveel hou je er tegen?',
-    scoreLabel: 'gered op 10',
+    label: tr('Keeper'),
+    small: tr('jij in doel'),
+    help: tr('Jij bent de <i>keeper</i>. Tien aanvallers komen op je af: loop naar de bal en sta in de weg. <i>Tackelen</i> mag ook. Hoeveel hou je er tegen?'),
+    scoreLabel: tr('gered op 10'),
     lowerIsBetter: false,
   },
   shootout: {
-    label: 'Shoot-out',
-    small: 'tegen een ploeg',
-    help: 'Vijf pogingen per ploeg: <i>8 seconden</i> om vanaf de 23 m-lijn te scoren tegen de keeper. Valt de tegenstander aan, dan ben <i>jij de keeper</i>. Gelijk? Dan om beurt tot iemand mist.',
+    label: tr('Shoot-out'),
+    small: tr('tegen een ploeg'),
+    help: tr('Vijf pogingen per ploeg: <i>8 seconden</i> om vanaf de 23 m-lijn te scoren tegen de keeper. Valt de tegenstander aan, dan ben <i>jij de keeper</i>. Gelijk? Dan om beurt tot iemand mist.'),
     scoreLabel: '',
     lowerIsBetter: false,
   },

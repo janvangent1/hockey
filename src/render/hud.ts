@@ -1,3 +1,4 @@
+import { esc } from '../ui/escape'
 import type { Match } from '../sim/match'
 import { SHOT_FROM } from '../sim/control'
 import { MODE, PITCH } from '../sim/pitch'
@@ -19,6 +20,7 @@ import { teamShape } from '../sim/player'
 import type { TipId } from '../game/tips'
 import { POSITION_NAME } from '../sim/position-coach'
 import { GLOW_EVENT } from './glow'
+import { LANGS, language, t as tr, tm, type Lang } from '../i18n/i18n'
 
 /**
  * Key labels by physical key (event.code). The game is played mostly in Belgium, so the
@@ -35,13 +37,13 @@ const LOGO = `${import.meta.env.BASE_URL}gantoise-logo.png`
 
 /** One line in the age menu: youth names the penalty corner, senioren the match shape. */
 function ageOption(age: AgeId): string {
-  if (age === 'senior') return 'Senioren · Heren 1 en Dames 1 van Gantoise'
-  return `${age.toUpperCase()} · strafcorner met ${CATEGORIES[age].outdoor.cornerDefenders} verdedigers`
+  if (age === 'senior') return tr('Senioren · Heren 1 en Dames 1 van Gantoise')
+  return tr('{age} · strafcorner met {n} verdedigers', { age: age.toUpperCase(), n: CATEGORIES[age].outdoor.cornerDefenders })
 }
 
 /** The two buttons next to the age: boys and girls, or (senioren) men and women. */
 function genderLabels(age: AgeId): [string, string] {
-  return age === 'senior' ? ['Heren', 'Dames'] : ['Jongens', 'Meisjes']
+  return age === 'senior' ? [tr('Heren'), tr('Dames')] : [tr('Jongens'), tr('Meisjes')]
 }
 
 /**
@@ -70,7 +72,7 @@ export function keyLetter(code: string): string | undefined {
 export function keysOf(b: Bindings, action: KeyAction): string {
   const labels = [...new Set(b[action].map((c) => bindingLabel(c, keyLetter)))]
   // "Shift" covers "Shift rechts" as well.
-  return labels.filter((l) => !labels.some((o) => o !== l && l.startsWith(`${o} `))).join(' of ')
+  return labels.filter((l) => !labels.some((o) => o !== l && l.startsWith(`${o} `))).reduce((a, b) => tr('{a} of {b}', { a, b }))
 }
 
 /** A tip (tips.ts) in words, with the keys or buttons of the device in use. */
@@ -80,26 +82,26 @@ function tipText(id: TipId, device: Device, b: Bindings): string {
   const touch = device === 'touch'
   const btn = (keys: string, padBtn: string, touchBtn: string) => `<b>${pad ? padBtn : touch ? touchBtn : keys}</b>`
   const moveKeys = `${bindingLabel(b.up[0], keyLetter)} ${bindingLabel(b.left[0], keyLetter)} ${bindingLabel(b.down[0], keyLetter)} ${bindingLabel(b.right[0], keyLetter)}`
-  const pass = btn(keysOf(b, 'pass'), 'A', 'GROND')
+  const pass = btn(keysOf(b, 'pass'), 'A', tr('GROND'))
   switch (id) {
     case 'move':
-      return `${btn(`${moveKeys}</b> of de <b>pijltjes`, 'linkerstick', 'joystick')}: lopen`
+      return pad || touch ? tr('<b>{keys}</b>: lopen', { keys: pad ? tr('linkerstick') : 'joystick' }) : tr('<b>{keys}</b> of de <b>pijltjes</b>: lopen', { keys: moveKeys })
     case 'pass':
-      return `Tik ${pass}: pass naar een ploegmaat`
+      return tr('Tik {pass}: pass naar een ploegmaat', { pass })
     case 'shoot':
-      return `In de cirkel! <b>Hou</b> ${pass} <b>in</b> en laat los: schieten`
+      return tr('In de cirkel! <b>Hou</b> {pass} <b>in</b> en laat los: schieten', { pass })
     case 'lift':
-      return `Iemand voor je? Tik ${btn(keysOf(b, 'lift'), 'B', 'LUCHT')}: de bal door de lucht`
+      return tr('Iemand voor je? Tik {lift}: de bal door de lucht', { lift: btn(keysOf(b, 'lift'), 'B', tr('LUCHT')) })
     case 'tackle':
-      return `${pad || touch ? btn('', 'X', 'TACKLE') : k('tackle')}: tackelen, pak de bal af!`
+      return tr('{key}: tackelen, pak de bal af!', { key: pad || touch ? btn('', 'X', tr('TACKLE')) : k('tackle') })
     case 'switch':
-      return `${pad || touch ? btn('', 'LB', 'WISSEL') : k('switch')}: wissel naar een speler dichter bij de bal`
+      return tr('{key}: wissel naar een speler dichter bij de bal', { key: pad || touch ? btn('', 'LB', tr('WISSEL')) : k('switch') })
     case 'sprint':
-      return `Hou ${pad || touch ? btn('', 'RT', 'SPRINT') : k('sprint')} in: sprinten (niet te lang!)`
+      return tr('Hou {key} in: sprinten (niet te lang!)', { key: pad || touch ? btn('', 'RT', tr('SPRINT')) : k('sprint') })
     case 'call':
-      return `Tik ${pass}: vraag de bal aan je ploegmaat`
+      return tr('Tik {pass}: vraag de bal aan je ploegmaat', { pass })
     case 'setpiece':
-      return `Jij neemt de bal: tik ${pass} om hem in te spelen`
+      return tr('Jij neemt de bal: tik {pass} om hem in te spelen', { pass })
   }
 }
 
@@ -146,6 +148,8 @@ export interface MenuHandlers {
   onKeys(): void
   /** Open the sticker album. */
   onAlbum(): void
+  /** Another language: the page loads again in it. */
+  onLanguage(lang: Lang): void
   /** Start "Leer spelen". */
   onLearn(): void
   /** "Mijn speler": the position to play (null = the whole team). */
@@ -225,28 +229,28 @@ export class Hud {
         </div>
         <div class="level" data-level></div>
         <div class="bench" data-bench></div>
-        <div class="subtoast" data-subtoast><b>WISSEL</b><span data-subtext></span></div>
+        <div class="subtoast" data-subtoast><b>${tr('WISSEL##sub')}</b><span data-subtext></span></div>
         <div class="status" data-status></div>
         <div class="playercard">
           <span class="num" data-num>7</span>
           <span class="name" data-name></span>
           <span class="role" data-role></span>
         </div>
-        <button class="pausebtn" data-pause title="Pauze (Esc)"><span></span><span></span></button>
-        <button class="mic gamemic" data-gmic title="Spraak: microfoon aan of uit"><span class="micdot"></span><span data-gmiclabel>Micro uit</span></button>
-        <div class="gamechat" data-gchat><div class="gmsgs" data-gmsgs></div><form data-gsay><input data-gtext maxlength="200" placeholder="Bericht… (Enter = sturen, Esc = terug)" autocomplete="off"></form></div>
+        <button class="pausebtn" data-pause title="${tr('Pauze (Esc)')}"><span></span><span></span></button>
+        <button class="mic gamemic" data-gmic title="${tr('Spraak: microfoon aan of uit')}"><span class="micdot"></span><span data-gmiclabel>${tr('Micro uit')}</span></button>
+        <div class="gamechat" data-gchat><div class="gmsgs" data-gmsgs></div><form data-gsay><input data-gtext maxlength="200" placeholder="${tr('Bericht… (Enter = sturen, Esc = terug)')}" autocomplete="off"></form></div>
         <canvas class="minimap" width="240" height="144"></canvas>
         <div class="power">
-          <div class="prow"><span class="pkind" data-pkind>GROND</span><span class="plabel" data-plabel>PASS</span><div class="track"><div class="fill"></div><i class="shotmark"></i></div></div>
+          <div class="prow"><span class="pkind" data-pkind>${tr('GROND')}</span><span class="plabel" data-plabel>${tr('PASS')}</span><div class="track"><div class="fill"></div><i class="shotmark"></i></div></div>
         </div>
         <div class="staminabar" data-stamina>
-          <span class="slabel">CONDITIE</span>
+          <span class="slabel">${tr('CONDITIE')}</span>
           <div class="strack"><div class="sfill"></div></div>
           <span class="stext" data-stext></span>
         </div>
         <div class="hints" data-hints></div>
         <div class="trainhelp" data-trainhelp>
-          <b data-traintitle>TRAINING</b>
+          <b data-traintitle>${tr('TRAINING')}</b>
           <span data-traintext></span>
         </div>
         <div class="fulltime" data-slot="fulltime"></div>
@@ -264,18 +268,19 @@ export class Hud {
             <h1><img class="mlogo" src="${LOGO}" alt="" />GANTOISE</h1>
             <div class="msports">
               <button data-sport="hockey">Hockey</button>
-              <button data-sport="tennis">Tennis</button>
-              <button data-sport="padel">Padel</button>
+              <button data-sport="tennis">${tr('Tennis')}</button>
+              <button data-sport="padel">${tr('Padel')}</button>
             </div>
             <div class="mbtns">
-              <button class="malb" data-albumbtn title="Stickeralbum">Album</button>
-              <button class="mq" data-helpbtn title="Besturing &amp; regels">?</button>
+              <select class="mlang" data-lang title="Taal · Language · Langue">${(Object.keys(LANGS) as Lang[]).map((l) => `<option value="${l}" title="${LANGS[l]}"${l === language() ? ' selected' : ''}>${l.toUpperCase()}</option>`).join('')}</select>
+              <button class="malb" data-albumbtn title="${tr('Stickeralbum')}">Album</button>
+              <button class="mq" data-helpbtn title="${tr('Besturing &amp; regels')}">?</button>
             </div>
             <div class="mtabs">
-              <button data-tabbtn="match">Wedstrijd<small data-matchsmall>tegen de computer</small></button>
-              <button data-tabbtn="training">Training<small>5 oefeningen</small></button>
-              <button data-tabbtn="tournament">Toernooi<small>4 ploegen, 1 beker</small></button>
-              <button data-tabbtn="multi">Multiplayer<small data-onlinesmall>op deze computer of online</small></button>
+              <button data-tabbtn="match">${tr('Wedstrijd')}<small data-matchsmall>${tr('tegen de computer')}</small></button>
+              <button data-tabbtn="training">${tr('Training')}<small>${tr('5 oefeningen')}</small></button>
+              <button data-tabbtn="tournament">${tr('Toernooi')}<small>${tr('4 ploegen, 1 beker')}</small></button>
+              <button data-tabbtn="multi">${tr('Multiplayer')}<small data-onlinesmall>${tr('op deze computer of online')}</small></button>
             </div>
           </header>
           <div class="mbody">
@@ -283,142 +288,142 @@ export class Hud {
               <div class="mtab mtab-match">
                 <div class="versus">
                   <div><div class="crest home logo" data-cresthome><img src="${LOGO}" alt="Gantoise" /></div><div class="team" data-teamhome>Gantoise</div></div>
-                  <i>tegen</i>
+                  <i>${tr('tegen')}</i>
                   <div><div class="crest away" data-crestaway></div><div class="team" data-teamaway></div></div>
                 </div>
                 <div class="mchips" data-chips></div>
-                <div class="loading" data-loading><div class="lbar"><div class="lfill2"></div></div><span data-loadtext>Spelers laden… 0%</span></div>
+                <div class="loading" data-loading><div class="lbar"><div class="lfill2"></div></div><span data-loadtext>${tr('Spelers laden… {n}%', { n: 0 })}</span></div>
                 <div class="actions">
-                  <button class="primary" data-resume>Verder spelen</button>
-                  <button class="primary" data-start>Start wedstrijd</button>
-                  <button class="secondary" data-learnbtn title="Nieuw? Leer de knoppen in drie korte stappen: dribbelen, passen en een makkelijke wedstrijd">Leer spelen</button>
-                  <button class="secondary" data-tomenu>Naar het menu</button>
-                  <button class="secondary" data-mpleave>Multiplayer verlaten</button>
+                  <button class="primary" data-resume>${tr('Verder spelen')}</button>
+                  <button class="primary" data-start>${tr('Start wedstrijd')}</button>
+                  <button class="secondary" data-learnbtn title="${tr('Nieuw? Leer de knoppen in drie korte stappen: dribbelen, passen en een makkelijke wedstrijd')}">${tr('Leer spelen')}</button>
+                  <button class="secondary" data-tomenu>${tr('Naar het menu')}</button>
+                  <button class="secondary" data-mpleave>${tr('Multiplayer verlaten')}</button>
                 </div>
               </div>
               <div class="mtab mtab-racket">
                 <div class="versus">
                   <div><div class="crest home logo"><img src="${LOGO}" alt="Gantoise" /></div><div class="team">Gantoise</div></div>
-                  <i>tegen</i>
+                  <i>${tr('tegen')}</i>
                   <div><div class="crest away" data-rcrestaway></div><div class="team" data-rteamaway></div></div>
                 </div>
                 <div class="mchips" data-rchips></div>
                 <div class="actions">
-                  <button class="primary" data-rresume>Verder spelen</button>
-                  <button class="primary" data-racketstart>Start wedstrijd</button>
-                  <button class="secondary" data-rquit>Naar het menu</button>
+                  <button class="primary" data-rresume>${tr('Verder spelen')}</button>
+                  <button class="primary" data-racketstart>${tr('Start wedstrijd')}</button>
+                  <button class="secondary" data-rquit>${tr('Naar het menu')}</button>
                 </div>
               </div>
               <div class="mtab mtab-training" data-slot="training"></div>
               <div class="mtab mtab-tournament" data-slot="tournament"></div>
             </div>
             <div class="mset">
-              <div class="mrow" data-show="tennis padel"><span class="pick">Lengte</span>
+              <div class="mrow" data-show="tennis padel"><span class="pick">${tr('Lengte')}</span>
                 <div class="mopts">
-                  <button class="mopt" data-rlen="2" title="Eerste tot 2 games">Kort</button>
-                  <button class="mopt" data-rlen="4" title="Eerste tot 4 games">Normaal</button>
-                  <button class="mopt" data-rlen="6" title="Eerste tot 6 games">Lang</button>
+                  <button class="mopt" data-rlen="2" title="${tr('Eerste tot 2 games')}">${tr('Kort')}</button>
+                  <button class="mopt" data-rlen="4" title="${tr('Eerste tot 4 games')}">${tr('Normaal')}</button>
+                  <button class="mopt" data-rlen="6" title="${tr('Eerste tot 6 games')}">${tr('Lang')}</button>
                 </div>
               </div>
-              <div class="mrow" data-show="tennis padel"><span class="pick">Lopen</span>
+              <div class="mrow" data-show="tennis padel"><span class="pick">${tr('Lopen')}</span>
                 <div class="mopts">
-                  <button class="mopt" data-rauto="0" title="Je loopt zelf naar de bal met de pijltjes of de stick">Zelf</button>
-                  <button class="mopt" data-rauto="1" title="Makkelijker, voor de jongsten: je speler loopt vanzelf naar de bal, jij slaat">Vanzelf</button>
+                  <button class="mopt" data-rauto="0" title="${tr('Je loopt zelf naar de bal met de pijltjes of de stick')}">${tr('Zelf')}</button>
+                  <button class="mopt" data-rauto="1" title="${tr('Makkelijker, voor de jongsten: je speler loopt vanzelf naar de bal, jij slaat')}">${tr('Vanzelf')}</button>
                 </div>
               </div>
-              <div class="mrow" data-show="multi"><span class="pick">Spelen</span>
+              <div class="mrow" data-show="multi"><span class="pick">${tr('Spelen')}</span>
                 <div class="mopts">
-                  <button class="mopt" data-local="coop" title="Met twee op deze computer, samen in Gantoise tegen de computer">Samen</button>
-                  <button class="mopt" data-local="versus" title="Met twee op deze computer: speler 1 met Gantoise, speler 2 met de tegenstander">Tegen elkaar</button>
-                  <button class="mopt" data-onlinebtn title="Via internet, elk op een eigen toestel: met 2 tot en met 4 spelers">Online ›</button>
+                  <button class="mopt" data-local="coop" title="${tr('Met twee op deze computer, samen in Gantoise tegen de computer')}">${tr('Samen')}</button>
+                  <button class="mopt" data-local="versus" title="${tr('Met twee op deze computer: speler 1 met Gantoise, speler 2 met de tegenstander')}">${tr('Tegen elkaar')}</button>
+                  <button class="mopt" data-onlinebtn title="${tr('Via internet, elk op een eigen toestel: met 2 tot en met 4 spelers')}">${tr('Online ›')}</button>
                 </div>
               </div>
-              <div class="mrow" data-show="multi"><span class="pick">Bediening</span>
+              <div class="mrow" data-show="multi"><span class="pick">${tr('Bediening')}</span>
                 <div class="mlocal">
-                  ${[0, 1].map((seat) => `<label><span>Speler ${seat + 1}</span><select data-localsrc="${seat}">${sourceChoices(isTouchDevice()).map((s) => `<option value="${s}">${SOURCE_LABEL[s]}</option>`).join('')}</select></label>`).join('')}
+                  ${[0, 1].map((seat) => `<label><span>${tr('Speler {n}', { n: seat + 1 })}</span><select data-localsrc="${seat}">${sourceChoices(isTouchDevice()).map((s) => `<option value="${s}">${SOURCE_LABEL[s]}</option>`).join('')}</select></label>`).join('')}
                   <small data-localhelp></small>
                 </div>
               </div>
-              <label class="mrow" data-show="match multi training tournament"><span class="pick">Leeftijd</span>
+              <label class="mrow" data-show="match multi training tournament"><span class="pick">${tr('Leeftijd')}</span>
                 <select data-catsel>${AGE_ORDER.map((age) => `<option value="${age}">${ageOption(age)}</option>`).join('')}</select>
               </label>
-              <div class="mrow" data-show="match multi training tournament"><span class="pick">Ploeg</span>
+              <div class="mrow" data-show="match multi training tournament"><span class="pick">${tr('Ploeg')}</span>
                 <div class="mopts two">
-                  <button class="mopt" data-girls="0">Heren</button>
-                  <button class="mopt" data-girls="1">Dames</button>
+                  <button class="mopt" data-girls="0">${tr('Heren')}</button>
+                  <button class="mopt" data-girls="1">${tr('Dames')}</button>
                 </div>
               </div>
-              <div class="mrow" data-show="match multi training tournament"><span class="pick">Spelvorm</span>
+              <div class="mrow" data-show="match multi training tournament"><span class="pick">${tr('Spelvorm')}</span>
                 <div class="mopts">
-                  <button class="mopt" data-mode="outdoor" title="Buiten in het Gantoise-stadion">Veld</button>
-                  <button class="mopt" data-mode="indoor" title="In de blaashal — boarding, snelle bal">Zaal</button>
-                  <button class="mopt mfluo" data-mode="glow" hidden title="Glow-in-the-dark: de zaal in het donker onder blacklights, alles in fluo">Fluo</button>
+                  <button class="mopt" data-mode="outdoor" title="${tr('Buiten in het Gantoise-stadion')}">${tr('Veld')}</button>
+                  <button class="mopt" data-mode="indoor" title="${tr('In de blaashal — boarding, snelle bal')}">${tr('Zaal')}</button>
+                  <button class="mopt mfluo" data-mode="glow" hidden title="${tr('Glow-in-the-dark: de zaal in het donker onder blacklights, alles in fluo')}">${tr('Fluo')}</button>
                 </div>
               </div>
-              <div class="mrow" data-levelrow data-show="match multi training tournament tennis padel"><span class="pick">Niveau</span><div class="mopts">${cards}</div></div>
-              <div class="mrow" data-show="match multi training tennis padel"><span class="pick">Tegenstander</span><div class="mopts two">${opponents}</div></div>
-              <button type="button" class="mmore" data-morebtn data-show="match multi training tournament" title="Tactiek, mijn speler, weer en shoot-out"><span>Meer keuzes</span><small data-moresum></small><i>▾</i></button>
-              <div class="mrow" data-extra data-show="match multi tournament"><span class="pick">Tactiek</span>
+              <div class="mrow" data-levelrow data-show="match multi training tournament tennis padel"><span class="pick">${tr('Niveau')}</span><div class="mopts">${cards}</div></div>
+              <div class="mrow" data-show="match multi training tennis padel"><span class="pick">${tr('Tegenstander')}</span><div class="mopts two">${opponents}</div></div>
+              <button type="button" class="mmore" data-morebtn data-show="match multi training tournament" title="${tr('Tactiek, mijn speler, weer en shoot-out')}"><span>${tr('Meer keuzes')}</span><small data-moresum></small><i>▾</i></button>
+              <div class="mrow" data-extra data-show="match multi tournament"><span class="pick">${tr('Tactiek')}</span>
                 <div class="mpair">
-                  <select data-formation title="Opstelling van Gantoise"></select>
-                  <select data-style title="Speelstijl van Gantoise">${STYLE_ORDER.map((id) => `<option value="${id}" title="${STYLES[id].blurb}">${STYLES[id].label}</option>`).join('')}</select>
+                  <select data-formation title="${tr('Opstelling van Gantoise')}"></select>
+                  <select data-style title="${tr('Speelstijl van Gantoise')}">${STYLE_ORDER.map((id) => `<option value="${id}" title="${STYLES[id].blurb}">${STYLES[id].label}</option>`).join('')}</select>
                 </div>
               </div>
-              <div class="mrow" data-extra data-show="match tournament"><span class="pick">Speler</span>
+              <div class="mrow" data-extra data-show="match tournament"><span class="pick">${tr('Speler')}</span>
                 <div class="mpair one">
-                  <select data-myrole title="Mijn speler: speel de hele wedstrijd één positie, met één speler (niet wisselen)"></select>
+                  <select data-myrole title="${tr('Mijn speler: speel de hele wedstrijd één positie, met één speler (niet wisselen)')}"></select>
                 </div>
               </div>
-              <div class="mrow" data-extra data-show="match multi training tournament"><span class="pick">Weer</span>
+              <div class="mrow" data-extra data-show="match multi training tournament"><span class="pick">${tr('Weer')}</span>
                 <div class="mpair">
-                  <select data-weather title="Weer en tijdstip (in de zaal is het altijd droog)">${WEATHER_ORDER.map((id) => `<option value="${id}">${WEATHER_LABEL[id]}</option>`).join('')}</select>
-                  <select data-shootout data-show="match multi" title="Wat er gebeurt bij een gelijkspel">
-                    <option value="0">Gelijkspel blijft gelijk</option>
-                    <option value="1">Gelijkspel: shoot-out</option>
+                  <select data-weather title="${tr('Weer en tijdstip (in de zaal is het altijd droog)')}">${WEATHER_ORDER.map((id) => `<option value="${id}">${WEATHER_LABEL[id]}</option>`).join('')}</select>
+                  <select data-shootout data-show="match multi" title="${tr('Wat er gebeurt bij een gelijkspel')}">
+                    <option value="0">${tr('Gelijkspel blijft gelijk')}</option>
+                    <option value="1">${tr('Gelijkspel: shoot-out')}</option>
                   </select>
                 </div>
               </div>
             </div>
           </div>
-          <div class="mgpu" data-gpunote><span data-gpuopen></span><button type="button" class="gclose" data-gpuclose title="Niet meer tonen">×</button></div>
+          <div class="mgpu" data-gpunote><span data-gpuopen></span><button type="button" class="gclose" data-gpuclose title="${tr('Niet meer tonen')}">×</button></div>
           <div class="mscrim" data-helpclose></div>
           <div class="mhelp">
-            <h2>Besturing &amp; regels <span><button class="secondary" data-keysbtn>Toetsen aanpassen</button> <button class="secondary" data-helpclose>Sluiten</button></span></h2>
+            <h2>${tr('Besturing &amp; regels')} <span><button class="secondary" data-keysbtn>${tr('Toetsen aanpassen')}</button> <button class="secondary" data-helpclose>${tr('Sluiten')}</button></span></h2>
           <div class="mgpusteps" data-gpusteps></div>
-          <p class="help">← → of 1 / 2 / 3 moeilijkheid · <span data-key="KeyT">T</span> tegenstander · Enter om te starten · Controller: stick + A</p>
-          <p class="help">Lopen: <b><span data-key="KeyW">Z</span> <span data-key="KeyA">Q</span> <span data-key="KeyS">S</span> <span data-key="KeyD">D</span></b> of de <b>pijltjestoetsen</b>, sprinten met <b>Shift</b>.</p>
-          <p class="help"><b>Spatie</b> (of <b><span data-key="KeyK">K</span></b>) / <b>A</b> speelt de bal <b>over de grond</b>, <b><span data-key="KeyJ">J</span></b> / <b>B</b> <b>door de lucht</b>. Tik voor een zachte pass, houd langer in voor een harde pass; helemaal opladen (voorbij het streepje) is een <b>schot</b>. Tackelen: <b><span data-key="KeyL">L</span></b> / <b>X</b>.</p>
-          <p class="help"><b>Muis</b>: wijs een plek aan en hou de <b>linkermuisknop</b> in (rechts = door de lucht): de stick en de pijl draaien mee, de bal gaat naar de muis.</p>
-          <p class="help">Andere speler: <b><span data-key="KeyQ">A</span></b> / <b>Tab</b> / <b>LB</b> — nog eens drukken voor de volgende ploegmaat.</p>
-          <p class="help">Wissels gebeuren vanzelf bij een onderbreking (na een goal, bal uit, …).</p>
+          <p class="help">${tr('← → of 1 / 2 / 3 moeilijkheid · <span data-key="KeyT">T</span> tegenstander · Enter om te starten · Controller: stick + A')}</p>
+          <p class="help">${tr('Lopen: <b><span data-key="KeyW">Z</span> <span data-key="KeyA">Q</span> <span data-key="KeyS">S</span> <span data-key="KeyD">D</span></b> of de <b>pijltjestoetsen</b>, sprinten met <b>Shift</b>.')}</p>
+          <p class="help">${tr('<b>Spatie</b> (of <b><span data-key="KeyK">K</span></b>) / <b>A</b> speelt de bal <b>over de grond</b>, <b><span data-key="KeyJ">J</span></b> / <b>B</b> <b>door de lucht</b>. Tik voor een zachte pass, houd langer in voor een harde pass; helemaal opladen (voorbij het streepje) is een <b>schot</b>. Tackelen: <b><span data-key="KeyL">L</span></b> / <b>X</b>.')}</p>
+          <p class="help">${tr('<b>Muis</b>: wijs een plek aan en hou de <b>linkermuisknop</b> in (rechts = door de lucht): de stick en de pijl draaien mee, de bal gaat naar de muis.')}</p>
+          <p class="help">${tr('Andere speler: <b><span data-key="KeyQ">A</span></b> / <b>Tab</b> / <b>LB</b> — nog eens drukken voor de volgende ploegmaat.')}</p>
+          <p class="help">${tr('Wissels gebeuren vanzelf bij een onderbreking (na een goal, bal uit, …).')}</p>
           <p class="help" data-rulehelp></p>
-          <p class="help"><b>Tennis en padel</b>: loop naar de bal (op makkelijk en normaal toont een <b>blauwe ring</b> waar). <b>Hou</b> slaan (Spatie / A / SLAAN) <b>in</b> om uit te halen: hoe langer, hoe harder. <b>Laat los</b> als de bal bij je is: te vroeg of te laat en je mist hem, of hij gaat naast of in het net; precies goed is <b>PERFECT</b>. Tijdens het uithalen richt je met de pijltjes of de stick (vooruit = dieper). Wie het makkelijker wil, kiest bij <i>Lopen</i> voor <i>Vanzelf</i>. Lob: J / B / LOB. Opslag: één keer drukken gooit de bal op, nog eens drukken als hij bovenaan is. Tennis speel je op het gravel achter het tweede hockeyveld, padel met een computerpartner naast het clubhuis: de bal mag na de stuit tegen het glas.</p>
-          <a class="adminlink" href="/admin" target="_blank" rel="noopener">Beheer (statistieken)</a>
+          <p class="help">${tr('<b>Tennis en padel</b>: loop naar de bal (op makkelijk en normaal toont een <b>blauwe ring</b> waar). <b>Hou</b> slaan (Spatie / A / SLAAN) <b>in</b> om uit te halen: hoe langer, hoe harder. <b>Laat los</b> als de bal bij je is: te vroeg of te laat en je mist hem, of hij gaat naast of in het net; precies goed is <b>PERFECT</b>. Tijdens het uithalen richt je met de pijltjes of de stick (vooruit = dieper). Wie het makkelijker wil, kiest bij <i>Lopen</i> voor <i>Vanzelf</i>. Lob: J / B / LOB. Opslag: één keer drukken gooit de bal op, nog eens drukken als hij bovenaan is. Tennis speel je op het gravel achter het tweede hockeyveld, padel met een computerpartner naast het clubhuis: de bal mag na de stuit tegen het glas.')}</p>
+          <a class="adminlink" href="/admin" target="_blank" rel="noopener">${tr('Beheer (statistieken)')}</a>
           </div>
           <div class="mkeys" data-slot="keys"></div>
           <div class="malbum" data-slot="album"></div>
           <div class="mglow" data-glownews>
             <div>
-              <img src="${import.meta.env.BASE_URL}${GLOW_EVENT.poster}" alt="Affiche van het glow-in-the-dark indoor hockeytoernooi van Gantoise" />
+              <img src="${import.meta.env.BASE_URL}${GLOW_EVENT.poster}" alt="${tr('Affiche van het glow-in-the-dark indoor hockeytoernooi van Gantoise')}" />
               <div class="gtext">
-                <small>Nieuw</small>
+                <small>${tr('Nieuw')}</small>
                 <h2>Glow-in-the-dark</h2>
-                <p>Je speelt nu <b>indoor hockey in fluo</b>: de zaal is donker en blacklights doen alles oplichten wat fluo is: de shirts, de bal en de stickers op de sticks.</p>
-                <h3>Kom naar het echte toernooi</h3>
-                <p>Gantoise houdt een glow-in-the-dark indoor hockeytoernooi in de <b>${GLOW_EVENT.place}</b>, ${GLOW_EVENT.address}.</p>
-                <ul>${GLOW_EVENT.days.map((d) => `<li><b>${d.day}:</b> ${d.teams}</li>`).join('')}<li>Deuren ${GLOW_EVENT.doors} · start toernooi ${GLOW_EVENT.start}</li></ul>
-                <div class="actions"><button class="primary" data-glowclose>Speel in fluo</button></div>
+                <p>${tr('Je speelt nu <b>indoor hockey in fluo</b>: de zaal is donker en blacklights doen alles oplichten wat fluo is: de shirts, de bal en de stickers op de sticks.')}</p>
+                <h3>${tr('Kom naar het echte toernooi')}</h3>
+                <p>${tr('Gantoise houdt een glow-in-the-dark indoor hockeytoernooi in de <b>{place}</b>, {address}.', { place: GLOW_EVENT.place, address: GLOW_EVENT.address })}</p>
+                <ul>${GLOW_EVENT.days.map((d) => `<li><b>${tm(d.day)}:</b> ${d.teams}</li>`).join('')}<li>${tr('Deuren {doors} · start toernooi {start}', { doors: GLOW_EVENT.doors, start: GLOW_EVENT.start })}</li></ul>
+                <div class="actions"><button class="primary" data-glowclose>${tr('Speel in fluo')}</button></div>
               </div>
             </div>
           </div>
           <div class="mpop" data-mpop>
             <div>
-              <h2>Positiespel</h2>
-              <h3>Mijn speler: <span data-mpopwhat></span></h3>
-              <p>Hiermee train je <b>positiespel</b>. Je speelt de hele wedstrijd één speler, op die positie. Wisselen naar een ploegmaat kan niet.</p>
-              <p>Het is belangrijk dat je <b>je positie aanhoudt</b>: blijf zoveel mogelijk op je plek, ook als de bal ver weg is. Zo staat de ploeg goed verdeeld en vinden je ploegmaats je. Heeft een ploegmaat de bal, tik dan op pass om de bal te vragen.</p>
-              <p>Het <b>donkere vlak</b> op het veld toont waar je ongeveer hoort te staan. Het schuift mee op als je ploeg de bal heeft, en zakt terug als de bal verloren is.</p>
-              <div class="actions"><button class="primary" data-mpopok>Begrepen</button><button class="secondary" data-mpopteam>Toch de hele ploeg</button></div>
+              <h2>${tr('Positiespel')}</h2>
+              <h3>${tr('Mijn speler: {name}', { name: '' })}<span data-mpopwhat></span></h3>
+              <p>${tr('Hiermee train je <b>positiespel</b>. Je speelt de hele wedstrijd één speler, op die positie. Wisselen naar een ploegmaat kan niet.')}</p>
+              <p>${tr('Het is belangrijk dat je <b>je positie aanhoudt</b>: blijf zoveel mogelijk op je plek, ook als de bal ver weg is. Zo staat de ploeg goed verdeeld en vinden je ploegmaats je. Heeft een ploegmaat de bal, tik dan op pass om de bal te vragen.')}</p>
+              <p>${tr('Het <b>donkere vlak</b> op het veld toont waar je ongeveer hoort te staan. Het schuift mee op als je ploeg de bal heeft, en zakt terug als de bal verloren is.')}</p>
+              <div class="actions"><button class="primary" data-mpopok>${tr('Begrepen')}</button><button class="secondary" data-mpopteam>${tr('Toch de hele ploeg')}</button></div>
             </div>
           </div>
         </div>
@@ -505,6 +510,8 @@ export class Hud {
     q('[data-helpbtn]').addEventListener('click', () => this.card.classList.toggle('help'))
     q('[data-keysbtn]').addEventListener('click', () => handlers.onKeys())
     q('[data-albumbtn]').addEventListener('click', () => handlers.onAlbum())
+    const lang = q('[data-lang]') as HTMLSelectElement
+    lang.addEventListener('change', () => handlers.onLanguage(lang.value as Lang))
     q('[data-learnbtn]').addEventListener('click', () => handlers.onLearn())
     this.formation = q('[data-formation]') as HTMLSelectElement
     this.style = q('[data-style]') as HTMLSelectElement
@@ -628,7 +635,7 @@ export class Hud {
 
   /** A fixed position was chosen: what it is for, before playing. */
   private explainPosition(): void {
-    const name = (this.myRole.selectedOptions[0]?.textContent ?? '').replace('Mijn speler: ', '')
+    const name = (this.myRole.selectedOptions[0]?.textContent ?? '').replace(tr('Mijn speler: {name}', { name: '' }), '')
     const what = this.root.querySelector('[data-mpopwhat]')
     if (what) what.textContent = name
     this.card.classList.add('mpopopen')
@@ -638,7 +645,7 @@ export class Hud {
   private moreSummary(): void {
     const text = (s: HTMLSelectElement | undefined) => s?.selectedOptions[0]?.textContent ?? ''
     // Multiplayer has no fixed position (the row is hidden there).
-    const role = this.card?.dataset.tab === 'multi' ? '' : text(this.myRole).replace('Mijn speler: ', '')
+    const role = this.card?.dataset.tab === 'multi' ? '' : text(this.myRole).replace(tr('Mijn speler: {name}', { name: '' }), '')
     const parts = [text(this.formation).split(' · ')[0], role, text(this.weather)]
     const el = this.root.querySelector('[data-moresum]')
     if (el) el.textContent = parts.filter(Boolean).join(' · ')
@@ -667,7 +674,7 @@ export class Hud {
   setMic(on: boolean, available = true): void {
     const mic = this.root.querySelector('[data-gmic]') as HTMLElement
     mic.classList.toggle('on', on)
-    ;(this.root.querySelector('[data-gmiclabel]') as HTMLElement).textContent = !available ? 'Geen micro' : on ? 'Micro aan' : 'Micro uit'
+    ;(this.root.querySelector('[data-gmiclabel]') as HTMLElement).textContent = !available ? tr('Geen micro') : on ? tr('Micro aan') : tr('Micro uit')
   }
 
   /** A chat line over the game; it fades after a few seconds. */
@@ -722,7 +729,7 @@ export class Hud {
     }
     box.style.display = 'flex'
     fill.style.transform = `scaleX(${fraction.toFixed(3)})`
-    label.textContent = text ?? `Spelers laden… ${Math.round(fraction * 100)}%`
+    label.textContent = text ?? tr('Spelers laden… {n}%', { n: Math.round(fraction * 100) })
     for (const b of buttons) b.disabled = true
   }
 
@@ -759,17 +766,17 @@ export class Hud {
     const open = this.root.querySelector('[data-gpuopen]') as HTMLElement
     const steps = this.root.querySelector('[data-gpusteps]') as HTMLElement
     this.card.classList.toggle('gpu', advice !== null)
-    open.textContent = advice ? `⚠ ${advice.line} Hoe los ik dat op?` : ''
+    open.textContent = advice ? `⚠ ${advice.line} ${tr('Hoe los ik dat op?')}` : ''
     steps.replaceChildren()
     if (!advice) return
     const title = document.createElement('b')
-    title.textContent = 'Sterke grafische kaart gebruiken'
+    title.textContent = tr('Sterke grafische kaart gebruiken')
     const list = document.createElement('ol')
     for (const s of advice.steps) list.appendChild(Object.assign(document.createElement('li'), { textContent: s }))
     steps.append(title, list)
     if (advice.command) {
       const note = document.createElement('p')
-      note.textContent = 'Of sneller: open PowerShell (Start → typ PowerShell), plak dit commando, druk op Enter en herstart de browser. Het zet dezelfde Windows-instelling, alleen voor deze browser; beheerdersrechten zijn niet nodig.'
+      note.textContent = tr('Of sneller: open PowerShell (Start → typ PowerShell), plak dit commando, druk op Enter en herstart de browser. Het zet dezelfde Windows-instelling, alleen voor deze browser; beheerdersrechten zijn niet nodig.')
       const row = document.createElement('div')
       row.className = 'gcode'
       const code = document.createElement('code')
@@ -777,12 +784,12 @@ export class Hud {
       const copy = document.createElement('button')
       copy.type = 'button'
       copy.className = 'link'
-      copy.textContent = 'Kopieer'
+      copy.textContent = tr('Kopieer')
       const command = advice.command
       copy.onclick = () => {
         void navigator.clipboard?.writeText(command).then(() => {
-          copy.textContent = 'Gekopieerd'
-          window.setTimeout(() => (copy.textContent = 'Kopieer'), 2000)
+          copy.textContent = tr('Gekopieerd')
+          window.setTimeout(() => (copy.textContent = tr('Kopieer')), 2000)
         })
       }
       row.append(code, copy)
@@ -811,8 +818,8 @@ export class Hud {
     this.card.dataset.sport = sport
     for (const el of Array.from(this.card.querySelectorAll('[data-sport]')) as HTMLElement[]) el.classList.toggle('on', el.dataset.sport === sport)
     const q = (s: string) => this.root.querySelector(s) as HTMLElement
-    q('[data-matchsmall]').textContent = sport === 'hockey' ? 'tegen de computer' : sport === 'tennis' ? 'één tegen één' : 'dubbel, met glas'
-    q('[data-onlinesmall]').textContent = sport === 'hockey' ? 'op deze computer of online' : sport === 'tennis' ? 'online, met z\'n tweeën' : 'online, 2 tot en met 4'
+    q('[data-matchsmall]').textContent = sport === 'hockey' ? tr('tegen de computer') : sport === 'tennis' ? tr('één tegen één') : tr('dubbel, met glas')
+    q('[data-onlinesmall]').textContent = sport === 'hockey' ? tr('op deze computer of online') : sport === 'tennis' ? tr('online, met z\'n tweeën') : tr('online, 2 tot en met 4')
     this.setTab(sport === 'hockey' ? 'match' : sport)
   }
 
@@ -838,17 +845,17 @@ export class Hud {
   private summarise(): void {
     const set = this.chosen.mode === 'indoor' ? CATEGORIES[this.chosen.cat]?.indoor : CATEGORIES[this.chosen.cat]?.outdoor
     const n = set?.onField ?? (this.chosen.mode === 'indoor' ? 6 : 8)
-    const venue = this.chosen.mode === 'indoor' ? `${n} tegen ${n} ${this.chosen.glow ? 'in fluo' : 'in de zaal'}` : `${n} tegen ${n} op het veld`
+    const venue = tr(this.chosen.mode !== 'indoor' ? '{n} tegen {m} op het veld' : this.chosen.glow ? '{n} tegen {m} in fluo' : '{n} tegen {m} in de zaal', { n, m: n })
     const cat = CATEGORIES[this.chosen.cat]?.label ?? ''
     // Multiplayer on this computer: together (at the chosen level) or against each other.
     const multi = this.card?.dataset.tab === 'multi'
-    const two = !multi ? [this.chosen.level] : this.localMode === 'versus' ? ['speler 1 tegen speler 2'] : ['met 2 samen', this.chosen.level]
+    const two = !multi ? [this.chosen.level] : this.localMode === 'versus' ? [tr('speler 1 tegen speler 2')] : [tr('met 2 samen'), this.chosen.level]
     const chips = [cat, venue, ...two].filter(Boolean)
     ;(this.root.querySelector('[data-chips]') as HTMLElement).innerHTML = chips.map((c) => `<span>${c}</span>`).join('')
     // Tennis and padel: the same line under the crests.
     const sport = this.card?.dataset.sport
-    const racket = sport === 'padel' ? ['Padel', '2 tegen 2'] : ['Tennis', '1 tegen 1', 'op gravel']
-    const rchips = [...racket, this.chosen.level, `tot ${this.chosen.games} games`].filter(Boolean)
+    const racket = sport === 'padel' ? [tr('Padel'), tr('2 tegen 2')] : [tr('Tennis'), tr('1 tegen 1'), tr('op gravel')]
+    const rchips = [...racket, this.chosen.level, tr('tot {n} games', { n: this.chosen.games })].filter(Boolean)
     ;(this.root.querySelector('[data-rchips]') as HTMLElement).innerHTML = rchips.map((c) => `<span>${c}</span>`).join('')
   }
 
@@ -863,8 +870,8 @@ export class Hud {
     this.card.dataset.localmode = mode
     this.localSelects.forEach((el, seat) => (el.value = sources[seat]))
     const missing = sources.filter((s) => (s === 'pad1' && pads < 1) || (s === 'pad2' && pads < 2))
-    const lines = sources.map((s, seat) => `<b>Speler ${seat + 1}</b> ${SOURCE_HELP[s]}.`)
-    if (missing.length) lines.push(`<em>${missing.map((s) => SOURCE_LABEL[s]).join(' en ')} niet gevonden: sluit hem aan en druk op een knop.</em>`)
+    const lines = sources.map((s, seat) => `<b>${tr('Speler {n}', { n: seat + 1 })}</b> ${SOURCE_HELP[s]}.`)
+    if (missing.length) lines.push(`<em>${tr('{what} niet gevonden: sluit hem aan en druk op een knop.', { what: missing.map((s) => SOURCE_LABEL[s]).join(' + ') })}</em>`)
     ;(this.root.querySelector('[data-localhelp]') as HTMLElement).innerHTML = lines.join('<br>')
     this.summarise()
   }
@@ -884,8 +891,8 @@ export class Hud {
     const help = this.root.querySelector('[data-rulehelp]') as HTMLElement
     help.textContent =
       c.age === 'senior'
-        ? `Senioren (FIH): ${c.outdoor.onField} tegen ${c.outdoor.onField}, ${c.outdoor.periods} kwarten. Strafcorner met ${c.outdoor.cornerDefenders} verdedigers + keeper, de rest voorbij de middellijn. Hoge bal mag, behalve gevaarlijk bij een tegenstander. Zaal: ${c.indoor.onField} tegen ${c.indoor.onField}, geen slaan, wel een strafbal.`
-        : `${c.label}-regels (KBHB): vrije slag op 5 m (zaal 3 m), hoge bal enkel op doel, strafcorner met ${c.outdoor.cornerDefenders} verdedigers + keeper.`
+        ? tr('Senioren (FIH): {n} tegen {n}, {q} kwarten. Strafcorner met {d} verdedigers + keeper, de rest voorbij de middellijn. Hoge bal mag, behalve gevaarlijk bij een tegenstander. Zaal: {i} tegen {i}, geen slaan, wel een strafbal.', { n: c.outdoor.onField, q: c.outdoor.periods, d: c.outdoor.cornerDefenders, i: c.indoor.onField })
+        : tr('{cat}-regels (KBHB): vrije slag op 5 m (zaal 3 m), hoge bal enkel op doel, strafcorner met {n} verdedigers + keeper.', { cat: c.label, n: c.outdoor.cornerDefenders })
   }
 
   private helpFor = ''
@@ -925,7 +932,7 @@ export class Hud {
     this.card.classList.toggle('paused', mode === 'pause')
     if (mode === 'pause') this.setTab('match')
     this.resume.style.display = mode === 'pause' ? 'inline-block' : 'none'
-    this.startBtn.textContent = mode === 'pause' ? 'Opnieuw beginnen' : 'Start wedstrijd'
+    this.startBtn.textContent = mode === 'pause' ? tr('Opnieuw beginnen') : tr('Start wedstrijd')
     // Paused: carrying on is the main button, starting over the quiet one.
     this.startBtn.className = mode === 'pause' ? 'secondary' : 'primary'
     this.startBtn.style.display = this.multiplayer ? 'none' : ''
@@ -944,7 +951,7 @@ export class Hud {
     // Online: carry on or leave; a new match is started by the room's maker at the end.
     const q = (s: string) => this.root.querySelector(s) as HTMLElement
     q('[data-racketstart]').style.display = online ? 'none' : ''
-    q('[data-rquit]').textContent = online ? 'Multiplayer verlaten' : 'Naar het menu'
+    q('[data-rquit]').textContent = online ? tr('Multiplayer verlaten') : tr('Naar het menu')
   }
 
   /** Show the pause buttons on the tennis/padel sheet (or the plain start button). */
@@ -954,7 +961,7 @@ export class Hud {
     q('[data-rquit]').style.display = paused ? '' : 'none'
     if (!paused) q('[data-racketstart]').style.display = ''
     const start = q('[data-racketstart]')
-    start.textContent = paused ? 'Opnieuw beginnen' : 'Start wedstrijd'
+    start.textContent = paused ? tr('Opnieuw beginnen') : tr('Start wedstrijd')
     start.className = paused ? 'secondary' : 'primary'
   }
 
@@ -986,7 +993,7 @@ export class Hud {
 
   /** "Mijn speler": the positions on the field in this game form, and the choice. */
   selectMyRole(roles: readonly { role: Role; label: string }[], role: Role | null): void {
-    this.myRole.innerHTML = `<option value="">Hele ploeg (wisselen)</option>${roles.map((r) => `<option value="${r.role}">Mijn speler: ${POSITION_NAME[r.label] ?? r.label}</option>`).join('')}`
+    this.myRole.innerHTML = `<option value="">${tr('Hele ploeg (wisselen)')}</option>${roles.map((r) => `<option value="${r.role}">${tr('Mijn speler: {name}', { name: POSITION_NAME[r.label] ?? r.label })}</option>`).join('')}`
     // A position that sits out here (the hall): the game puts the user in another one.
     this.myRole.value = role && roles.some((r) => r.role === role) ? role : role ? (roles.find((r) => r.role === 'ST') ?? roles[roles.length - 1]).role : ''
     this.moreSummary()
@@ -1010,7 +1017,7 @@ export class Hud {
     if (html === this.tipShown) return
     this.tipShown = html
     const el = this.root.querySelector('[data-ctip]') as HTMLElement
-    if (html) el.innerHTML = `<span>Tip</span><div>${html}</div>`
+    if (html) el.innerHTML = `<span>${tr('Tip')}</span><div>${html}</div>`
     el.classList.toggle('show', !!html)
   }
 
@@ -1028,41 +1035,41 @@ export class Hud {
     setText(this.home, String(match.score[0]))
     setText(this.away, String(match.score[1]))
     setText(this.level, this.levelText ?? match.difficulty.label.toUpperCase())
-    const bench = match.bench.map((b) => `<span><i>${b.number}</i>${b.name}</span>`).join('')
+    const bench = match.bench.map((b) => `<span><i>${esc(b.number)}</i>${esc(b.name)}</span>`).join('')
     if (bench !== this.lastBench) {
       this.lastBench = bench
-      this.bench.innerHTML = bench ? `<b>BANK</b>${bench}` : ''
+      this.bench.innerHTML = bench ? `<b>${tr('BANK')}</b>${bench}` : ''
     }
     const showSub = match.subNotice !== '' && match.time - match.subNoticeAt < 4
     this.subToast.classList.toggle('show', showSub)
-    if (showSub) setText(this.subText, match.subNotice)
+    if (showSub) setText(this.subText, tm(match.subNotice))
     // Training: one line with goals and lap times instead of the match information.
     document.body.classList.toggle('training', match.training)
     const fmt = (t: number | null) => (t === null ? '–' : `${t.toFixed(1)} s`)
     // During a stoppage the big banner tells the story; the small status line stays quiet.
     const status = match.session
-      ? match.session.status(match)
+      ? tm(match.session.status(match))
       : match.training
-      ? `TRAINING · tijd ${fmt(match.lapTime())} · poortjes ${match.cones.filter((c) => c.state === 'done').length}/${match.cones.length} · laatste ${fmt(match.lastLap)} · beste ${fmt(match.bestLap)} · goals ${match.trainingGoals}`
+      ? tr('TRAINING · tijd {time} · poortjes {gates} · laatste {last} · beste {best} · goals {n}', { time: fmt(match.lapTime()), gates: `${match.cones.filter((c) => c.state === 'done').length}/${match.cones.length}`, last: fmt(match.lastLap), best: fmt(match.bestLap), n: match.trainingGoals })
       : match.stopped
         ? ''
-        : match.hudStatus()
+        : tm(match.hudStatus())
     setStyle(this.status, 'display', status ? 'block' : 'none')
     setText(this.status, status)
     const player = match.players[match.controlled]
     setText(this.num, String(player.number))
     setText(this.name, player.name.toUpperCase())
     // The position and what this player is good at, e.g. "CM · Spelverdeler".
-    setText(this.role, player.role === 'GK' ? player.label : `${player.label} · ${specialityOf(player)}`)
+    setText(this.role, player.role === 'GK' ? tr(player.label) : `${tr(player.label)} · ${specialityOf(player)}`)
     setStyle(this.staminaFill, 'width', `${Math.round(player.stamina * 100)}%`)
     this.stamina.classList.toggle('low', player.stamina < 0.3)
     this.stamina.classList.toggle('tired', player.exhausted > 0)
-    setText(this.staminaText, player.exhausted > 0 ? 'UITGEPUT — je loopt trager' : player.stamina < 0.3 ? 'bijna op' : '')
+    setText(this.staminaText, player.exhausted > 0 ? tr('UITGEPUT — je loopt trager') : player.stamina < 0.3 ? tr('bijna op') : '')
     // On a tablet the buttons are on screen, so the key list is hidden.
     setStyle(this.hints, 'display', device === 'touch' || document.body.classList.contains('touch') ? 'none' : '')
     // The keys come as tips when they are useful (tips.ts); all of them are under "?" in the menu.
-    const lines = [...(this.multiplayer && device !== 'gamepad' ? ['Enter chatten'] : []), device === 'gamepad' ? 'Start menu' : 'Esc menu']
-    const extra = padConnected && device === 'keyboard' ? 'Controller verbonden' : ''
+    const lines = [...(this.multiplayer && device !== 'gamepad' ? [tr('Enter chatten')] : []), device === 'gamepad' ? tr('Start menu') : tr('Esc menu')]
+    const extra = padConnected && device === 'keyboard' ? tr('Controller verbonden') : ''
     const hints = [extra, ...lines].filter(Boolean).map((l) => `<div>${l}</div>`).join('')
     if (hints !== this.lastHints) {
       this.lastHints = hints
@@ -1078,7 +1085,7 @@ export class Hud {
       this.helpFor = drillKey
       this.helpSince = match.time
       if (match.training) {
-        ;(this.root.querySelector('[data-traintitle]') as HTMLElement).textContent = `TRAINING · ${DRILLS[match.drill].label.toUpperCase()}`
+        ;(this.root.querySelector('[data-traintitle]') as HTMLElement).textContent = `${tr('TRAINING')} · ${DRILLS[match.drill].label.toUpperCase()}`
         ;(this.root.querySelector('[data-traintext]') as HTMLElement).innerHTML = DRILLS[match.drill].help
       }
     }
@@ -1094,13 +1101,13 @@ export class Hud {
         if (match.phase === 'goal') this.banner.classList.add(match.goalTeam === 0 ? 'home' : 'away')
         if (result?.good) this.banner.classList.add('home')
       }
-      this.bannerText.textContent = result ? result.title : match.phase === 'goal' && !match.stopped ? 'GOAL!' : banner.toUpperCase()
+      this.bannerText.textContent = result ? tm(result.title) : match.phase === 'goal' && !match.stopped ? tr('GOAL!') : tm(banner).toUpperCase()
       this.scorer.textContent = result
-        ? result.detail
+        ? tm(result.detail)
         : match.stopped
-        ? match.stopDetail
+        ? tm(match.stopDetail)
         : match.phase === 'goal' && match.scorer
-          ? `${match.scorer} scoort voor ${match.teamName(match.goalTeam)}!`
+          ? tr('{name} scoort voor {team}!', { name: match.scorer, team: match.teamName(match.goalTeam) })
           : ''
     }
 
@@ -1110,9 +1117,9 @@ export class Hud {
     const shot = value >= SHOT_FROM
     this.power.classList.toggle('pass', !shot)
     this.power.classList.toggle('air', match.charging)
-    setText(this.powerKind, match.charging ? 'LUCHT' : 'GROND')
+    setText(this.powerKind, match.charging ? tr('LUCHT') : tr('GROND'))
     // Without hitting (the hall) a full charge is a hard push.
-    setText(this.powerLabel, shot ? (rules().hitting ? 'SCHOT' : 'HARDE PUSH') : 'PASS')
+    setText(this.powerLabel, shot ? (rules().hitting ? tr('SCHOT') : tr('HARDE PUSH')) : tr('PASS'))
     setStyle(this.fill, 'width', `${Math.round(value * 100)}%`)
   }
 

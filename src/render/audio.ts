@@ -1,3 +1,4 @@
+import { store } from '../game/storage'
 import type { SimEvent } from '../sim/events'
 import { rules } from '../sim/category'
 
@@ -23,7 +24,7 @@ export class Sound {
   private ctx: AudioContext | null = null
   private master: GainNode | null = null
   private noise: AudioBuffer | null = null
-  muted = localStorage.getItem('fieldhockey.muted') === '1'
+  muted = store.getItem('fieldhockey.muted') === '1'
 
   unlock(): void {
     if (!this.ctx) {
@@ -44,7 +45,7 @@ export class Sound {
 
   toggleMute(): boolean {
     this.muted = !this.muted
-    localStorage.setItem('fieldhockey.muted', this.muted ? '1' : '0')
+    store.setItem('fieldhockey.muted', this.muted ? '1' : '0')
     if (this.master) this.master.gain.value = this.muted ? 0 : 0.8
     return this.muted
   }

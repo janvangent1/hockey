@@ -1,4 +1,5 @@
 import { MODE } from './pitch'
+import { t } from '../i18n/i18n'
 
 /**
  * Weather and time of day for matches on the field (the hall is always dry and lit).
@@ -14,12 +15,12 @@ export type WeatherId = 'sun' | 'cloudy' | 'dusk' | 'rain' | 'night' | 'nightrai
 export const WEATHER_ORDER: WeatherId[] = ['sun', 'cloudy', 'dusk', 'rain', 'night', 'nightrain']
 
 export const WEATHER_LABEL: Record<WeatherId, string> = {
-  sun: 'Zonnig',
-  cloudy: 'Bewolkt',
-  dusk: 'Late namiddag (lage zon)',
-  rain: 'Regen',
-  night: 'Avond (lichten aan)',
-  nightrain: 'Avond met regen',
+  sun: t('Zonnig'),
+  cloudy: t('Bewolkt'),
+  dusk: t('Late namiddag (lage zon)'),
+  rain: t('Regen'),
+  night: t('Avond (lichten aan)'),
+  nightrain: t('Avond met regen'),
 }
 
 export const WEATHER = { id: 'sun' as WeatherId, rain: false, night: false, dusk: false, cloudy: false }

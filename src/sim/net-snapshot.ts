@@ -76,7 +76,7 @@ export function makeSnapshot(m: Match, events: SimEvent[]): NetSnapshot {
     c: r(m.clock),
     ph: m.phase,
     pt: r(m.phaseTime),
-    msg: m.message,
+    msg: m.phase === 'set' ? m.setMessage : m.message,
     st: m.stopTitle,
     sd: m.stopDetail,
     stop: r(m.stopTime),

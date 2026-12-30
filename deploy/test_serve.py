@@ -642,5 +642,57 @@ class CompressedModelTest(unittest.TestCase):
                     server.server_close()
 
 
+class RequestBodyTest(unittest.TestCase):
+    """A body that is not read whole must never be taken for the next request."""
+
+    def setUp(self):
+        self.server = serve.Server(("127.0.0.1", 0), serve.Handler)
+        threading.Thread(target=self.server.serve_forever, daemon=True).start()
+        self.addCleanup(self.server.server_close)
+        self.addCleanup(self.server.shutdown)
+
+    def talk(self, raw: bytes) -> bytes:
+        import socket
+
+        out = b""
+        with socket.create_connection(self.server.server_address, 5) as s:
+            s.sendall(raw)
+            s.settimeout(0.5)
+            try:
+                while chunk := s.recv(65536):
+                    out += chunk
+            except (TimeoutError, ConnectionError):
+                pass
+        return out
+
+    def post(self, headers: bytes, body: bytes) -> bytes:
+        return self.talk(b"POST /api/event HTTP/1.1\r\nHost: x\r\n" + headers + b"\r\n\r\n" + body)
+
+    NEXT = b"GET /api/flags HTTP/1.1\r\nHost: x\r\n\r\n"
+
+    def test_bodies_that_are_refused(self):
+        big = b"x" * serve.MAX_BODY + self.NEXT
+        cases = [
+            (b"Content-Length: %d" % len(big), big, b"413"),
+            (b"Content-Length: abc", self.NEXT, b"400"),
+            (b"Content-Length: -5", self.NEXT, b"400"),
+            (b"Content-Length: 0\r\nContent-Length: 9", self.NEXT, b"400"),
+            (b"Transfer-Encoding: chunked", self.NEXT, b"411"),
+        ]
+        for headers, body, code in cases:
+            with self.subTest(headers=headers):
+                out = self.post(headers, body)
+                self.assertEqual(out.count(b"HTTP/1.1 "), 1, out)
+                self.assertTrue(out.startswith(b"HTTP/1.1 " + code), out)
+
+    def test_get_with_a_body_closes_the_connection(self):
+        out = self.talk(b"GET /api/flags HTTP/1.1\r\nHost: x\r\nContent-Length: %d\r\n\r\n" % len(self.NEXT) + self.NEXT)
+        self.assertEqual(out.count(b"HTTP/1.1 "), 1, out)
+
+    def test_ordinary_requests_share_a_connection(self):
+        out = self.post(b"Content-Length: 2", b"{}" + self.NEXT)
+        self.assertEqual(out.count(b"HTTP/1.1 "), 2, out)
+
+
 if __name__ == "__main__":
     unittest.main()

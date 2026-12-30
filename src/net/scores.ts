@@ -1,6 +1,7 @@
 import type { DrillId } from '../sim/drills'
 import type { GameMode } from '../sim/pitch'
 import type { CategoryId } from '../sim/category'
+import { t } from '../i18n/i18n'
 
 /**
  * The online leaderboard of the trainings (served by deploy/serve.py, /api/scores). One board per
@@ -22,7 +23,7 @@ export function boardKey(drill: DrillId, mode: GameMode, category: CategoryId): 
 /** A score as it is shown: "23.4 s", "7/10", "15 passes". */
 export function formatScore(drill: DrillId, score: number): string {
   if (drill === 'gates') return `${score.toFixed(1)} s`
-  if (drill === 'passing') return `${score} ${score === 1 ? 'pass' : 'passes'}`
+  if (drill === 'passing') return t(score === 1 ? '{n} pass' : '{n} passes', { n: score })
   return `${score}/10`
 }
 

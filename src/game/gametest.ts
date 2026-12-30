@@ -1,3 +1,8 @@
+import { safeStore } from './storage'
+import { esc } from '../ui/escape'
+import { chosenLanguage, decimal, setLanguage, t, tm } from '../i18n/i18n'
+import en from '../i18n/en'
+import fr from '../i18n/fr'
 import { Match } from '../sim/match'
 import { CATEGORIES, category, setCategory } from '../sim/category'
 import { MODE, PITCH, setGameMode } from '../sim/pitch'
@@ -83,6 +88,8 @@ export function runGameTests(): string[] {
   try {
     tactics(failures)
     statistics(failures)
+    browserChecks(failures)
+    languageChecks(failures)
     weather(failures)
     sessions(failures)
     tournament(failures)
@@ -250,6 +257,51 @@ function statistics(failures: string[]): void {
   const guest = new Match()
   guest.applySnapshot(snap)
   check('stats: a guest shows the maker\'s statistics', guest.fullTimeStats().team[0].passes === t[0].passes, failures)
+}
+
+/** A browser that refuses storage must not stop the game; text from others stays text. */
+/** The languages: texts, the referee's messages, and the voices that go with them. */
+function languageChecks(failures: string[]): void {
+  const same = (what: string, got: unknown, want: unknown) => {
+    if (got !== want) failures.push(`language: ${what}: ${JSON.stringify(got)} instead of ${JSON.stringify(want)}`)
+  }
+  const voice = (name: string, lang: string) => ({ name, lang, localService: true, default: false, voiceURI: name }) as SpeechSynthesisVoice
+  const voices = [voice('Google US English', 'en-US'), voice('Microsoft Dena', 'nl-BE'), voice('Microsoft Ryan', 'en-GB'), voice('Microsoft Thomas', 'en-GB'), voice('Microsoft Charline', 'fr-BE'), voice('Microsoft Henri', 'fr-FR')]
+  const speakers = () => pickAnnouncers(voices).map((v) => v.name).join(', ')
+  // (Thomas, a second man from Britain, has to leave the turns to the American woman.)
+  same('no translation', t('Bestaat {n} niet##note', { n: 3 }), 'Bestaat 3 niet')
+  same('a Dutch message', tm('GOAL! · Rust'), 'GOAL! · Rust')
+  same('Dutch decimals', decimal(7.5), '7,5')
+  same('Dutch voice', speakers(), 'Microsoft Dena')
+  same('language in the address', chosenLanguage('?taal=fr'), 'fr')
+  same('unknown language', chosenLanguage('?taal=constructor'), 'nl')
+  try {
+    setLanguage('en', en)
+    same('English', t('Einde {n}e helft', { n: 1 }), en['Einde {n}e helft'].replace('{n}', '1'))
+    same('English message', tm('Rust'), en.Rust)
+    same('English capitals', tm('RUST'), en.Rust.toUpperCase())
+    same('English joined message', tm('Rust — Rust'), `${en.Rust} — ${en.Rust}`)
+    same('English number', tm('3 poortjes gemist (+6 s)'), '3 gates missed (+6 s)')
+    same('a name stays', tm('Lotte'), 'Lotte')
+    same('English decimals', decimal(7.5), '7.5')
+    same('English voices', speakers(), 'Microsoft Ryan, Google US English')
+    setLanguage('fr', fr)
+    same('French message', tm('Rust'), fr.Rust)
+    same('French voices', speakers(), 'Microsoft Charline, Microsoft Henri')
+  } finally {
+    setLanguage('nl', {})
+  }
+}
+
+function browserChecks(failures: string[]): void {
+  const refused = safeStore(() => {
+    throw new Error('SecurityError')
+  })
+  refused.setItem('a', '1')
+  check('storage refused: kept for this visit', refused.getItem('a') === '1' && refused.getItem('b') === null, failures)
+  refused.removeItem('a')
+  check('storage refused: can be removed', refused.getItem('a') === null, failures)
+  check('names from others are plain text', esc('<img src=x onerror="a()">') === '&lt;img src=x onerror=&quot;a()&quot;&gt;' && esc(7) === '7', failures)
 }
 
 function weather(failures: string[]): void {

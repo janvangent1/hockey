@@ -1,3 +1,4 @@
+import { store } from '../game/storage'
 import * as THREE from 'three'
 import type { Match } from '../sim/match'
 import { INTRO, introLine } from '../sim/ceremony'
@@ -46,7 +47,7 @@ export class MatchCamera {
   zoom: number
 
   constructor() {
-    const saved = localStorage.getItem(ZOOM_KEY)
+    const saved = store.getItem(ZOOM_KEY)
     this.zoom = saved !== null && Number.isFinite(Number(saved)) ? clamp01(Number(saved)) : isSmallScreen() ? 1 : 0
     this.camera.position.set(-24, HEIGHT, 0)
     this.camera.lookAt(6, 0, 0)
@@ -58,7 +59,7 @@ export class MatchCamera {
     const next = clamp01(this.zoom + amount)
     if (next === this.zoom) return
     this.zoom = next
-    localStorage.setItem(ZOOM_KEY, next.toFixed(2))
+    store.setItem(ZOOM_KEY, next.toFixed(2))
   }
 
   resize(width: number, height: number): void {

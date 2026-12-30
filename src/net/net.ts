@@ -7,6 +7,7 @@ export type NetMessage = { t: string; [key: string]: any }
 
 import type { CategoryId } from '../sim/category'
 import type { WeatherId } from '../sim/weather'
+import { t } from '../i18n/i18n'
 
 /**
  * Against each other (1 against 1), together against the computer (2 to 4 players), or teams of
@@ -79,8 +80,8 @@ export function againstComputer(room: Pick<RoomView, 'mode' | 'members'>): boole
 export function lineup(room: RoomView): string {
   const n0 = room.members.filter((m) => m.team === 0).length
   const n1 = room.members.filter((m) => m.team === 1).length
-  if (room.mode === 'coop') return `met ${room.members.length}`
-  return n1 === 0 ? `${n0} tegen de computer` : `${n0} tegen ${n1}`
+  if (room.mode === 'coop') return t('met {n}', { n: room.members.length })
+  return n1 === 0 ? t('{n} tegen de computer', { n: n0 }) : t('{a} tegen {b}', { a: n0, b: n1 })
 }
 
 export class Net {
@@ -161,10 +162,10 @@ export class Net {
         window.clearInterval(this.pingTimer)
         this.serverPings.length = 0
         for (const fn of this.handlers.get('disconnected') ?? []) fn({ t: 'disconnected' })
-        if (!opened) reject(new Error('Geen verbinding met de server'))
+        if (!opened) reject(new Error(t('Geen verbinding met de server')))
       }
       ws.onerror = () => {
-        if (!opened) reject(new Error('Geen verbinding met de server'))
+        if (!opened) reject(new Error(t('Geen verbinding met de server')))
       }
     })
   }

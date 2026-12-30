@@ -1,11 +1,11 @@
 import { readStandardPad, applyDeadzone } from '../input/controls'
-import { Match, PASS_MAX_SPEED } from './match'
+import { FULL_TIME_QUIET, Match, PASS_MAX_SPEED, TAKE_SECONDS } from './match'
 import { CELEBRATE_SECONDS, INTRO, introLine } from './ceremony'
 import { makeSubs, SUB_INTERVAL } from './squad'
 import { assistAim, switchControl } from './control'
 import { DIFFICULTIES } from './difficulty'
 import { inCircle, MODE, PITCH, setGameMode } from './pitch'
-import { centerRestart, evaluateBallOut, freeHit, penaltyCorner, restartForFoul } from './rules'
+import { centerRestart, evaluateBallOut, freeHit, penaltyCorner, penaltyStroke, restartForFoul } from './rules'
 import { attacksPositive, clampGoalkeeper, stickPoint } from './player'
 import { CATEGORIES, category, keeperReach, rules, setCategory } from './category'
 import { chooseStrike, desireFor, pickFlank, pressersOf } from './ai'
@@ -257,6 +257,58 @@ function runChecks(): string[] {
   clock.clock = 0.05
   step(clock, 8)
   check('quarter ends when the clock runs out', clock.phase === 'break' || clock.quarter === 2, failures)
+
+  // Full time: hammering pass doesn't throw the end screen away; a press after a quiet moment starts again.
+  const ft = new Match()
+  const hammer = { ...emptyActions(), pass: true, passHeld: true }
+  ft.debugForcePlay()
+  ft.score[0] = 2
+  ft.quarter = PITCH.periods
+  ft.clock = 0.01
+  step(ft, 2)
+  check('full time: the match is over', ft.phase === 'full', failures, ft.phase)
+  for (let i = 0; i < 20; i++) {
+    step(ft, 1, hammer)
+    step(ft, 20)
+  }
+  check('full time: hammering a button keeps the result', ft.phase === 'full' && ft.score[0] === 2, failures)
+  step(ft, Math.ceil(FULL_TIME_QUIET * 60) + 1)
+  step(ft, 1, hammer)
+  check('full time: a press after a quiet moment plays again', ft.phase === 'set' && ft.score[0] === 0, failures)
+
+  // A penalty corner or stroke given before time is played to its end, and then the match is over.
+  for (const [name, restart] of [['corner', penaltyCorner(1, false, 1)], ['stroke', penaltyStroke(1, false)]] as const) {
+    const late = new Match()
+    late.debugForcePlay()
+    late.quarter = PITCH.periods
+    late.clock = 0.3
+    late.applyRestart(restart)
+    let played = false
+    let t = 0
+    for (; t < 60 * 60 && late.phase !== 'full'; t++) {
+      late.step(1 / 60, emptyActions(), BASIS_EAST)
+      if ((late.phase as string) === 'play' && late.clock <= 0) played = true
+    }
+    check(`time is extended for a penalty ${name}`, played, failures)
+    check(`the match ends after the extended ${name}`, late.phase === 'full', failures, `${(t / 60).toFixed(1)} s, ${late.phase}`)
+  }
+  const plain = new Match()
+  plain.debugForcePlay()
+  plain.quarter = PITCH.periods
+  plain.clock = 0.3
+  plain.applyRestart(freeHit(0, 0, 0, plain.team0AttacksPositive))
+  step(plain, 30)
+  check('time is not extended for a free hit', plain.phase === 'full', failures)
+
+  // Nobody can run the clock down at a restart: after a while the ball is played for them.
+  const dawdle = new Match()
+  dawdle.debugForcePlay()
+  dawdle.applyRestart(freeHit(0, 0, 0, dawdle.team0AttacksPositive))
+  check('restart: the user takes it', dawdle.taker === dawdle.controlled, failures)
+  step(dawdle, 60 * (TAKE_SECONDS - 3))
+  check('restart: waits, counting down', dawdle.restartKind() === 'free' && /: [34]$/.test(dawdle.hudStatus()), failures, dawdle.hudStatus())
+  step(dawdle, 60 * 4)
+  check('restart: played for a user who waits too long', dawdle.restartKind() !== 'free' || dawdle.phaseTime < 2, failures)
 
   const switched = new Match()
   switched.debugForcePlay()

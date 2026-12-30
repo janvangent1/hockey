@@ -1,5 +1,6 @@
 import type { DrillId } from '../sim/drills'
 import type { Match } from '../sim/match'
+import { t } from '../i18n/i18n'
 
 /**
  * "Leer spelen": a first lesson for new players, made of the trainings that exist. First dribble
@@ -15,9 +16,9 @@ export interface LearnStep {
 }
 
 export const LEARN_STEPS: readonly LearnStep[] = [
-  { drill: 'gates', label: 'dribbelen en scoren' },
-  { drill: 'passing', label: 'passen' },
-  { drill: null, label: 'een wedstrijd op makkelijk' },
+  { drill: 'gates', label: t('dribbelen en scoren') },
+  { drill: 'passing', label: t('passen') },
+  { drill: null, label: t('een wedstrijd op makkelijk') },
 ]
 
 /** Seconds to enjoy a finished step (its result is on screen) before the next one starts. */
@@ -63,7 +64,7 @@ export class Learn {
   /** "Leer spelen · 1/3 · dribbelen en scoren", or '' without a lesson. */
   label(): string {
     const s = LEARN_STEPS[this.step]
-    return s ? `Leer spelen · ${this.step + 1}/${LEARN_STEPS.length} · ${s.label}` : ''
+    return s ? t('Leer spelen · {step} · {what}', { step: `${this.step + 1}/${LEARN_STEPS.length}`, what: s.label }) : ''
   }
 
   /** Every frame: is the step done, and is it time for the next one? */

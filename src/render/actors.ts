@@ -313,7 +313,7 @@ export class Actors {
   /** No player model is coming (?simpel, or it could not be loaded): the simple players stay. */
   simple = false
 
-  /** A model loaded later (the low-poly one): main.ts prepares its programs behind the menu. */
+  /** A model loaded later (the low-poly one): stage.ts prepares its programs behind the menu. */
   onModelLoaded: (() => void) | null = null
 
   private loadLod(full: BodyTemplate): void {

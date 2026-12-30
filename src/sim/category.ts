@@ -1,5 +1,6 @@
 import { MODE, onModeSet, PITCH } from './pitch'
 import { DAMES_1, HEREN_1, type SquadMember } from './gantoise'
+import { t } from '../i18n/i18n'
 
 /**
  * Age categories. U10 and U12 follow the KBHB / ARBH youth rules. Senioren follow the FIH rules
@@ -146,13 +147,13 @@ function make(id: CategoryId, label: string, age: AgeId, girls: boolean, members
 
 export const CATEGORIES: Record<CategoryId, Category> = {
   // The U10-B4 of Gantoise, for whom the game was made.
-  u10: make('u10', 'U10 jongens', 'u10', false, youth(['Jeroom', 'Cas', 'Victor', 'Walt', 'Gustave', 'Kasper', 'Raphaël', 'Leo', 'Aster', 'Alexandre', 'Julian']), U10_OUTDOOR, U10_INDOOR),
-  u10g: make('u10g', 'U10 meisjes', 'u10', true, youth(['Lotte', 'Fien', 'Noor', 'Lina', 'Marie', 'Elena', 'Juliette', 'Olivia', 'Mila', 'Nore', 'Ines']), U10_OUTDOOR, U10_INDOOR),
-  u12: make('u12', 'U12 jongens', 'u12', false, youth(['Lucas', 'Noah', 'Arthur', 'Louis', 'Jules', 'Mats', 'Finn', 'Lars', 'Vic', 'Emiel']), U12_OUTDOOR, U12_INDOOR),
-  u12g: make('u12g', 'U12 meisjes', 'u12', true, youth(['Hanne', 'Febe', 'Ella', 'Lisa', 'Amber', 'Zoë', 'Lien', 'Sara', 'Camille', 'Margaux']), U12_OUTDOOR, U12_INDOOR),
+  u10: make('u10', t('U10 jongens'), 'u10', false, youth(['Jeroom', 'Cas', 'Victor', 'Walt', 'Gustave', 'Kasper', 'Raphaël', 'Leo', 'Aster', 'Alexandre', 'Julian']), U10_OUTDOOR, U10_INDOOR),
+  u10g: make('u10g', t('U10 meisjes'), 'u10', true, youth(['Lotte', 'Fien', 'Noor', 'Lina', 'Marie', 'Elena', 'Juliette', 'Olivia', 'Mila', 'Nore', 'Ines']), U10_OUTDOOR, U10_INDOOR),
+  u12: make('u12', t('U12 jongens'), 'u12', false, youth(['Lucas', 'Noah', 'Arthur', 'Louis', 'Jules', 'Mats', 'Finn', 'Lars', 'Vic', 'Emiel']), U12_OUTDOOR, U12_INDOOR),
+  u12g: make('u12g', t('U12 meisjes'), 'u12', true, youth(['Hanne', 'Febe', 'Ella', 'Lisa', 'Amber', 'Zoë', 'Lien', 'Sara', 'Camille', 'Margaux']), U12_OUTDOOR, U12_INDOOR),
   // The real first teams: 21 players each, 16 of them on the match sheet (11 start, 5 on the bench).
-  senior: make('senior', 'Heren', 'senior', false, HEREN_1, SENIOR_OUTDOOR, SENIOR_INDOOR),
-  women: make('women', 'Dames', 'senior', true, DAMES_1, SENIOR_OUTDOOR, SENIOR_INDOOR),
+  senior: make('senior', t('Heren'), 'senior', false, HEREN_1, SENIOR_OUTDOOR, SENIOR_INDOOR),
+  women: make('women', t('Dames'), 'senior', true, DAMES_1, SENIOR_OUTDOOR, SENIOR_INDOOR),
 }
 
 export const CATEGORY_ORDER: CategoryId[] = ['u10', 'u10g', 'u12', 'u12g', 'senior', 'women']

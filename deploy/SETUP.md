@@ -92,7 +92,9 @@ Each target keeps its own folder, port, admin password and data (statistics, lea
 
 The test hostname is added once in Cloudflare, the same way as the live one (see above), with **Subdomain** `devhockey` and **URL** `localhost:8768`.
 
-The window remembers the last settings in `deploy/deploy_config.json`, including the SSH and admin passwords. That file is gitignored.
+The window remembers the last settings in `deploy/deploy_config.json` (gitignored). The SSH and admin passwords are not in it: they are kept in the Windows Credential Manager under `gantoise-hockey-deploy` (passwords an older version left in the file move there by themselves). After an update of the script, run the `pip install` line above once more.
+
+The window only connects to a computer whose SSH key is known, in `~/.ssh/known_hosts` or agreed to in the window (kept in `%LOCALAPPDATA%\gantoise-hockey\known_hosts`). If the Pi is installed anew its key changes: remove the old line there first.
 
 ## What gets uploaded
 

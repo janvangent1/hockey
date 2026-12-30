@@ -69,6 +69,8 @@ Online te spelen op **https://hockey.jbouquet.be**.
 |---|---|---|---|
 | ![Uitleg zones](screenshots/19-positiespel-uitleg.png) | ![Zone op het veld](screenshots/20-positiespel-zone.png) | ![Beoordeling](screenshots/21-positiespel-kwart.png) | ![Keeper](screenshots/22-positiespel-keeper.png) |
 
+- **Talen:** het spel is er in het Nederlands, Engels en Frans. Kies de taal bovenaan het startmenu (NL, EN, FR), naast **Album**; het spel laadt dan opnieuw en onthoudt je keuze op dat toestel. Met `?taal=en` of `?taal=fr` achter het adres opent het meteen in die taal. Online leest iedereen de meldingen van de scheidsrechter in de eigen taal, en de omroeper spreekt met een stem van die taal. De namen van de ploegen, en de technische regel onder **F**, blijven Nederlands.
+
 ## Tennis en padel
 
 Gantoise is ook een tennis- en padelclub. Bovenaan in het menu kies je daarom de sport: **Hockey**, **Tennis** of **Padel**, en daaronder wat je wilt doen (wedstrijd, training, online). Tennis en padel worden gespeeld op de echte banen rond het hockeyveld: tennis op het gravel achter het tweede hockeyveld, padel op een padelveld naast het clubhuis. In de stijl van Switch Sports, met toetsenbord, controller of aanraakscherm.
@@ -137,10 +139,13 @@ Het spel volgt de jeugdregels van de KBHB/ARBH. De tabel hieronder is U10. **U12
 | Hoge bal | alleen toegestaan als schot op doel; boven de knie bij een speler = gevaarlijk spel | alleen bij een schot op doel vanuit de cirkel; een hoge pass of een hoge bal van buiten de cirkel is meteen een vrije push voor de tegenstander |
 | Slaan | toegestaan (vol opladen = schot) | verboden, alleen pushen: vol opladen geeft een harde push, de stick blijft laag |
 | Strafcorner | keeper + 3 verdedigers in de goal, de rest in de andere cirkel; iedereen buiten de cirkel en 5 m van de aangever; de bal wordt buiten de cirkel aangenomen, geen goal voor de bal de cirkel uit was | keeper in de goal, 3 verdedigers achter de achterlijn naast de goal aan de kant weg van de aangever (zoals de FIH-zaalregels), de rest aan de overkant |
+| Tijd om bij een strafcorner of strafbal | die wordt eerst uitgespeeld | idem |
 | Bal bewust over eigen achterlijn | strafcorner | idem |
 | Opzettelijke fout in de cirkel (die een goal verhindert) | strafbal | strafcorner (geen strafbal in U10-zaal) |
 | Wissels | altijd, behalve bij een strafcorner | idem |
 | Keeper | mag tot 5 m buiten de cirkel | |
+
+Talm je met een vrije slag, een inpush of een andere hervatting, dan verschijnt een aftelling en neemt je speler ze na 8 seconden zelf.
 
 Twee bewuste afwijkingen:
 - Het spel gebruikt het **volledige veld**. Echte U10-wedstrijden spelen dwars op een half veld. Daarom ligt de lange corner op de 23 m-lijn en niet op de middellijn.
@@ -165,8 +170,8 @@ De tests draaien ook zonder browser:
 
 ```bash
 npx tsc --noEmit                                     # typecontrole (npm run check: dit en npm test samen)
-npm test                                             # spelregels, tennis/padel, toernooi, statistieken, tactiek, trainingen
-python -m unittest discover -s deploy -p "test_*.py" # server: ranglijst en opnieuw verbinden
+npm test                                             # spelregels, tennis/padel, toernooi, statistieken, tactiek, trainingen, talen
+python -m unittest discover -s deploy -p "test_*.py" # server: ranglijst en opnieuw verbinden; deployvenster
 node scripts/playtest.mjs                            # speelt alle trainingen met een 'kind'-bot, op elk niveau, veld en zaal
 ```
 
@@ -236,6 +241,8 @@ IP-adressen worden niet bewaard, alleen tellingen. Er is geen standaardwachtwoor
 
 ```
 src/
+  boot.ts     start: eerst de taal en de tekentechniek, dan main.ts, dat alles aan elkaar knoopt
+  i18n/       de talen: i18n.ts (de Nederlandse tekst is de sleutel), en.ts, fr.ts
   sim/        spelregels en simulatie (los van de weergave, 60 stappen per seconde)
     match.ts    de wedstrijd: klok, stand, spelers bewegen, schoten en passes; de onderdelen hieronder werken erop
     control.ts  de mensen: knoppen, opladen, richten, welke speler je bestuurt
@@ -258,7 +265,8 @@ src/
     drills.ts   shoot-out en de trainingen met pogingen
     weather.ts  regen en avond
     simtest.ts  spelregeltests
-  render/     Three.js-weergave: HUD, geluid, omroeper (announcer.ts), kwaliteit (quality.ts, calibrate.ts), en:
+  render/     Three.js-weergave: HUD, geluid, omroeper (announcer.ts), kwaliteit (quality.ts, calibrate.ts, startcheck.ts: de meting bij het laden), en:
+    stage.ts    het stadion of de hal klaarzetten en de programma's voor de grafische kaart voorbereiden; still.ts (het stilstaande beeld intussen)
     world.ts    veld, doelen, licht en weer; club.ts (de Gantoise-club), hall.ts (de zaal), stands.ts (borden en publiek), turf.ts (veld en lucht)
     actors.ts   alles wat beweegt: spelers (rig.ts, gait.ts, body.ts, realbody.ts), scheidsrechters (umpire.ts), bal, stof (spray.ts)
   camera/     camerastandpunten
@@ -267,12 +275,13 @@ src/
   racket/     tennis en padel: telling, bal, slagen en computerspelers (sim.ts), weergave (view.ts), scorebord (hud.ts), tests (racktest.ts)
   game/       de spelvormen rond de wedstrijd: online spelen (online.ts), tennis en padel (racket-mode.ts),
               trainingen en ranglijst (training.ts), toernooi (tournament.ts, cup.ts), menukeuzes (settings.ts),
-              stickeralbum (album.ts), tips op het juiste moment (tips.ts), Leer spelen (learn.ts), de laadlijn (loading.ts)
+              stickeralbum (album.ts), tips op het juiste moment (tips.ts), Leer spelen (learn.ts), het laden (startup.ts, loading.ts),
+              het menu (menu.ts), het einde van een wedstrijd of periode (match-end.ts), bewaren op het toestel (storage.ts)
   ui/         schermen: einde wedstrijd, opstelling bij de opkomst, training, toernooi, toetsen, album
-scripts/      test.mjs: de tests in Node; playtest.mjs: de trainingen met een bot
+scripts/      test.mjs: de tests in Node; i18n-check.mjs: staat elke tekst in elke taal?; playtest.mjs: de trainingen met een bot
 tools/        meten en testen in de browser, en de 3D-modellen en beelden maken (blender/)
 docs/         onderzoek naar de graphics
-deploy/       serve.py (server, lobby, ranglijst, statistieken, beheer), test_serve.py en het deployvenster
+deploy/       serve.py (server, lobby, ranglijst, statistieken, beheer), het deployvenster, en hun tests
 public/       spelermodellen (models/mh/), stadion en omgeving (models/env/), portretten (players/), openingsbeelden (opening/), sponsorlogo's, publieksgeluiden (sounds/), het Gantoise-logo en de app-iconen
 ```
 
