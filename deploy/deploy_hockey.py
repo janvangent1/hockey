@@ -217,7 +217,8 @@ def neighbor_config(cfg=None):
     return reserved, neighbors, unit_names, blocked_names
 
 
-RESERVED_PORTS, NEIGHBOR_PORTS, NEIGHBOR_UNITS, BLOCKED_FOLDERS = neighbor_config()
+# (Only read here: importing this file, as the tests do, must not move any passwords.)
+RESERVED_PORTS, NEIGHBOR_PORTS, NEIGHBOR_UNITS, BLOCKED_FOLDERS = neighbor_config(_read_file())
 
 
 def validate_remote_dir(remote_dir, username):
