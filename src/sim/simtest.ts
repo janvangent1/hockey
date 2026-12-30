@@ -287,7 +287,10 @@ function runChecks(): string[] {
     let t = 0
     for (; t < 60 * 60 && late.phase !== 'full'; t++) {
       late.step(1 / 60, emptyActions(), BASIS_EAST)
-      if ((late.phase as string) === 'play' && late.clock <= 0) played = true
+      if ((late.phase as string) === 'play' && late.clock <= 0) {
+        if (!played) check(`the status names the extended ${name}`, late.hudStatus().includes(name === 'stroke' ? 'strafbal' : 'strafcorner'), failures, late.hudStatus())
+        played = true
+      }
     }
     check(`time is extended for a penalty ${name}`, played, failures)
     check(`the match ends after the extended ${name}`, late.phase === 'full', failures, `${(t / 60).toFixed(1)} s, ${late.phase}`)

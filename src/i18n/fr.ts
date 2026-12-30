@@ -560,6 +560,7 @@ const texts: Record<string, string> = {
   'Strafbal': 'Stroke',
   'Einde wedstrijd — druk K of A om opnieuw te spelen': 'Fin du match — appuie sur K ou A pour rejouer',
   'Tijd is om — de strafcorner wordt uitgespeeld': 'Temps écoulé — le petit corner est joué jusqu’au bout',
+  'Tijd is om — de strafbal wordt nog genomen': 'Temps écoulé — le stroke est encore tiré',
   'De bal moet eerst {n} m rollen vóór hij de cirkel in mag (nog {left} m)': 'La balle doit d’abord rouler {n} m avant d’entrer dans le cercle (encore {left} m)',
   'speel de bal: {n}': 'joue la balle : {n}',
   'Goal  ·  {team}': 'But  ·  {team}',

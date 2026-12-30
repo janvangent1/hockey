@@ -409,7 +409,7 @@ export class Match {
     if (this.phase === 'goal') return 'Goal!'
     if (this.phase === 'break') return this.message
     if (this.phase === 'set') return this.setMessage
-    if (this.clock <= 0 && this.extended) return 'Tijd is om — de strafcorner wordt uitgespeeld'
+    if (this.clock <= 0 && this.extended) return this.strokeLive ? 'Tijd is om — de strafbal wordt nog genomen' : 'Tijd is om — de strafcorner wordt uitgespeeld'
     if (this.restrict) {
       const left = Math.max(0, PITCH.freeDist - this.restrict.traveled)
       return `De bal moet eerst ${PITCH.freeDist} m rollen vóór hij de cirkel in mag (nog ${left.toFixed(1)} m)`
